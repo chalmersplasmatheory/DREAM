@@ -8,7 +8,11 @@
 
 namespace DREAM::FVM::BC {
     class PXiInternalTrapping : public PXiAdvectionDiffusionBoundaryCondition {
+    public:
+        enum class Mode { FULL, RADIAL_FLUX_ONLY };
+
     private:
+        const Mode mode;
         // List of indices corresponding to trapped particles
         // with negative xi0, at each radius
         PetscInt *nTrappedNegXi_indices=nullptr;   // size nr
@@ -44,7 +48,7 @@ namespace DREAM::FVM::BC {
         const real_t realeps = std::numeric_limits<real_t>::epsilon();
     public:
         PXiInternalTrapping(
-            DREAM::FVM::Grid*, DREAM::FVM::Operator*
+            DREAM::FVM::Grid*, DREAM::FVM::Operator*, Mode mode = Mode::FULL
         );
         virtual ~PXiInternalTrapping();
 

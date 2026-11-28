@@ -20,8 +20,8 @@ using namespace std;
  * Constructor.
  */
 PXiInternalTrapping::PXiInternalTrapping(
-    Grid *g, Operator *oprtr
-) : PXiAdvectionDiffusionBoundaryCondition(g, oprtr) {
+    Grid *g, Operator *oprtr, Mode mode
+) : PXiAdvectionDiffusionBoundaryCondition(g, oprtr), mode(mode) {
     
     SetName("PXiInternalTrapping");
 
@@ -276,7 +276,8 @@ void PXiInternalTrapping::_addElements(
 
         const real_t *deltaRadialFlux = this->oprtr->GetAdvectionDiffusion()->GetRadialJacobianInterpolationCoeffs();
 
-        if(this->nTrappedNegXi_indices[ir] && (set_mode != JACOBIAN_SET_LOWER && set_mode != JACOBIAN_SET_UPPER)) {
+        if (mode == Mode::FULL && nTrappedNegXi_indices[ir] &&
+            set_mode != JACOBIAN_SET_LOWER && set_mode != JACOBIAN_SET_UPPER) {
             // indices indicating in which cells to mirror pitch fluxes
             len_t jm = trappedNegXi_indices[ir][0];
             len_t jp = trappedPosXi_indices[ir][0];
@@ -382,6 +383,9 @@ void PXiInternalTrapping::_addElements(
 bool PXiInternalTrapping::SetJacobianBlock(
     const len_t uqtyId, const len_t derivId, Matrix *jac, const real_t*
 ) {
+    if (mode == Mode::RADIAL_FLUX_ONLY)
+        return false;
+
     if (uqtyId == derivId)
         this->SetMatrixElements(jac, nullptr);
     
@@ -395,6 +399,9 @@ bool PXiInternalTrapping::SetJacobianBlock(
 void PXiInternalTrapping::SetMatrixElements(
     Matrix *mat, real_t *rhs
 ) {
+    if (mode == Mode::RADIAL_FLUX_ONLY)
+        return;
+
     // override diagonal and reset rhs in trapped region
     mat->SetDiagonalConstant(nRowsToReset, rowsToReset, -1.0);
     if(rhs != nullptr)
@@ -420,6 +427,9 @@ void PXiInternalTrapping::SetMatrixElements(
  * and set f(xi0) = f(-xi0) in this region.
  */
 void PXiInternalTrapping::SetVectorElements(real_t *vec, const real_t *f) {
+    if (mode == Mode::RADIAL_FLUX_ONLY)
+        return;
+
     const len_t nr = this->grid->GetNr();
     len_t offset = 0;
 

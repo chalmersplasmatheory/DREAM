@@ -190,6 +190,10 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
             gridtype, eqsys,
             s, true, false
         );
+        if (grid->HasTrapped() && !isReducedEquation)
+            (*transport)->AddBoundaryCondition(new FVM::BC::PXiInternalTrapping(
+                grid, *transport, FVM::BC::PXiInternalTrapping::Mode::RADIAL_FLUX_ONLY
+            ));
     }
 
     // EXTERNAL BOUNDARY CONDITIONS
