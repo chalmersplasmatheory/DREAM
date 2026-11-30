@@ -227,7 +227,7 @@ void PXiExternalKineticKinetic::__SetElements(
         for (len_t j = 0, Jj = 0; j < lnxi; j++) {
 
             // Locate correct J (first J such that uxi[J] >= lxi[j])...
-            while (uxi[Jj] < lxi[j] && Jj < unxi-1)
+            while (Jj < unxi-1 && uxi[Jj] < lxi[j])
                 Jj++;
 
             for (len_t J = 0; J < unxi; J++) {
@@ -275,10 +275,8 @@ void PXiExternalKineticKinetic::__SetElements(
                 if (Ap != nullptr)
                     delta2 = Ap[lidx_f] > 0 ? 1.0 : 0.0;
 
-                if (Jj == 0)
+                if (Jj == 0 || uxi[Jj] <= lxi[j])
                     delta1 = 1.0;
-                else if (uxi[Jj] < lxi[j])
-                    delta1 = 0.0;
                 else
                     delta1 = (lxi[j]-uxi[Jj-1]) / (uxi[Jj]-uxi[Jj-1]);
 
