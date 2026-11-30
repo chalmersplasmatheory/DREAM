@@ -2,6 +2,7 @@
  * Common routines for adding transport terms to equations.
  */
 
+#include "DREAM/Equations/Fluid/HeatTransportAdvection.hpp"
 #include "DREAM/Equations/Fluid/HeatTransportDiffusion.hpp"
 #include "DREAM/Equations/Fluid/HeatTransportRechesterRosenbluth.hpp"
 #include "DREAM/Equations/Fluid/HeatTransportRRAdaptiveMHDLike.hpp"
@@ -319,17 +320,20 @@ bool SimulationGenerator::ConstructTransportTerm(
     // Has advection?
     if (hasCoeff("ar", (kinetic?4:2))) {
         hasNonTrivialTransport = true;
-        auto tt = ConstructTransportTerm_internal<TransportPrescribedAdvective>(
-            path, grid, momtype, s, kinetic, "ar"
-        );
-
-        oprtr->AddTerm(tt);
-
-        // Add boundary condition...
-        TransportAdvectiveBC *abc=nullptr;
-            ConstructTransportBoundaryCondition<TransportAdvectiveBC>(
-                bc, tt, oprtr, path, grid, heat
+        FVM::AdvectionTerm *term;
+        if (heat) {
+            auto *velocity = LoadDataRT_intp(path, grid->GetRadialGrid(), s, "ar", true);
+            term = new HeatTransportAdvection(grid, velocity, eqsys->GetUnknownHandler());
+        } else {
+            term = ConstructTransportTerm_internal<TransportPrescribedAdvective>(
+                path, grid, momtype, s, kinetic, "ar"
             );
+        }
+
+        oprtr->AddTerm(term);
+        auto *abc = ConstructTransportBoundaryCondition<TransportAdvectiveBC>(
+            bc, term, oprtr, path, grid, heat
+        );
 
         // Store B.C. for OtherQuantityHandler
         if (advective_bc != nullptr)

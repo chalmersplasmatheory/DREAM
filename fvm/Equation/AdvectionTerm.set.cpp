@@ -72,10 +72,10 @@
                         S_o = 0;
                     } else if(set==JACOBIAN_SET_CENTER) {
                         S_i *= deltaRadialFlux[ir];
-                        S_o *= 1 - deltaRadialFlux[ir];
+                        S_o *= 1 - deltaRadialFlux[ir+1];
                     } else if(set==JACOBIAN_SET_UPPER) {
                         S_i = 0;
-                        S_o *= deltaRadialFlux[ir];
+                        S_o *= deltaRadialFlux[ir+1];
                     }
 
                     delta = deltar->GetCoefficient(ir,i,j,interp_mode);
