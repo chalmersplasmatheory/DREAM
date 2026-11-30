@@ -51,6 +51,7 @@ namespace DREAM::FVM {
         virtual void SetDiffIntegrand(len_t){}
 
         void AllocateDiffIntegrand();
+        bool HasMovingThreshold() const;
 
     private:
         real_t pThreshold;
@@ -65,7 +66,6 @@ namespace DREAM::FVM {
 
         real_t ThresholdEnvelope(len_t ir, len_t i);
         real_t DiffThresholdEnvelope(len_t ir, len_t i);
-        void AddDiffEnvelope();
 
     public:
         MomentQuantity(
