@@ -341,7 +341,7 @@ bool MomentQuantity::SetJacobianBlock(
     
     len_t offset_n = 0;
     #define X(ID,V) \
-        VAL += (V)*f[offset+(ID)]*diffIntegrand[offset_n + (ID)];
+        VAL += (V)*f[offset+(ID)]*diffIntegrand[offset_n + offset + (ID)];
     #define ApplyX(IR) \
         IND = (IR) + n*nr; \
         jac->SetRow((IR), 1, &IND, &VAL); \
