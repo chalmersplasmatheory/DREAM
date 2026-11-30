@@ -531,7 +531,7 @@ void OtherQuantityHandler::DefineQuantities() {
 
     if (tracked_terms->T_cold_transport) {
         if (tracked_terms->T_cold_transport->GetAdvectionTerms().size() > 0) {
-            DEF_FL_FR("fluid/Wcold_Tcold_Ar", "Net radial heat advection [m/s]",
+            DEF_FL_FR("fluid/Wcold_Tcold_Ar", "Radial heat advection coefficient [J eV^-1 s^-1 m^-2]",
                 const real_t *Ar = this->tracked_terms->T_cold_transport->GetAdvectionCoeffR(0);
                 qd->Store(Ar);
             );
