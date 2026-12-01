@@ -475,6 +475,7 @@ const char *EqsysInitializer::GetQuantityName(
 		switch (qtyId) {
 			case COLLQTYHDL_HOTTAIL: return "CollisionQuantityHandler(hottail)";
 			case COLLQTYHDL_RUNAWAY: return "CollisionQuantityHandler(runawaygrid)";
+			case BOOTSTRAP: return "BootstrapCurrent";
 			case RUNAWAY_FLUID: return "RunawayFluid";
 
 			default: break;
