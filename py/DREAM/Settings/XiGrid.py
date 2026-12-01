@@ -13,6 +13,10 @@ TYPE_BIUNIFORM_THETA = 4
 TYPE_CUSTOM = 5
 TYPE_TRAPPED = 6
 
+# Smallest allowed (non-zero) width of the pitch cell at xi = 1 in the refined
+# trapped/passing grid (same as DXI_PASS_MIN_LOWER in the kernel)
+TRAPPED_DXI_PASS_MIN_LOWER = 1e-10
+
 
 class XiGrid:
     def __init__(self, name, parent, ttype=TYPE_UNIFORM, nxi=0, data=None):
@@ -41,7 +45,11 @@ class XiGrid:
         self.trapped_dxiMax = None
         self.trapped_NxiPass = None
         self.trapped_NxiTrap = None
-        self.trapped_blWidth = None     # Trapped/passing boundary layer width
+        self.trapped_blWidth = None         # Trapped/passing boundary layer width
+        self.trapped_dxiPassMin = 0         # Width of the cell at xi=1 (0 = no refinement)
+        self.trapped_NxiInvGammaMax = None  # Alternative to dxiPassMin (see setTrappedPassingBoundaryLayerGrid)
+        self.trapped_passGrowth = 1.2       # Size ratio of neighbouring cells in the refined passing region
+        self.trapped_refineNegative = False
 
         self.xi_f = None
 
@@ -119,13 +127,51 @@ class XiGrid:
         self.nxi = np.size(self.xi_f) - 1
 
 
-    def setTrappedPassingBoundaryLayerGrid(self, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3):
+    def setTrappedPassingBoundaryLayerGrid(self, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3,
+                                           dxiPassMin=None, NxiInvGammaMax=None, passGrowth=None, refineNegative=False):
+        """
+        See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`.
+        """
+        if dxiPassMin is not None and NxiInvGammaMax is not None:
+            raise DREAMException("XiGrid {}: Only one of 'dxiPassMin' and 'NxiInvGammaMax' may be given.".format(self.name))
+
         self.setType(TYPE_TRAPPED)
 
         self.trapped_dxiMax = float(dxiMax)
         self.trapped_NxiPass = int(NxiPass)
         self.trapped_NxiTrap = int(NxiTrap)
         self.trapped_blWidth = float(boundaryLayerWidth)
+        self.trapped_dxiPassMin = 0.0 if dxiPassMin is None else float(dxiPassMin)
+        self.trapped_NxiInvGammaMax = None if NxiInvGammaMax is None else int(NxiInvGammaMax)
+        self.trapped_passGrowth = 1.2 if passGrowth is None else float(passGrowth)
+        self.trapped_refineNegative = bool(refineNegative)
+
+
+    def getTrappedDxiPassMin(self):
+        """
+        Returns the width of the pitch cell at xi = 1 of the refined
+        trapped/passing grid. If 'NxiInvGammaMax' was given, the width is chosen
+        so that NxiInvGammaMax cells, growing by the factor passGrowth, sum to
+        1/gamma_max, with gamma_max = sqrt(1+pmax^2). For gamma >> 1, 1/gamma
+        is approximately 1-xi of the Rosenbluth-Putvinski avalanche source at
+        the highest momentum.
+
+        The kernel stops refining when the cells reach the width of the
+        unrefined passing cells, (1-max(xi0Trapped))/NxiPass, so if 1/gamma_max
+        is comparable to this width, fewer than NxiInvGammaMax cells may end
+        up in 1 - xi < 1/gamma_max.
+        """
+        if self.trapped_NxiInvGammaMax is None:
+            return self.trapped_dxiPassMin
+
+        pmax = self.parent.pgrid.pmax
+        if pmax is None:
+            raise DREAMException("XiGrid {}: 'pmax' must be set to use 'NxiInvGammaMax'.".format(self.name))
+
+        s = 1/np.sqrt(1 + pmax**2)
+        r = self.trapped_passGrowth
+        c = self.trapped_NxiInvGammaMax
+        return s*(r-1)/(r**c-1)
 
 
     def setType(self, ttype):
@@ -164,6 +210,12 @@ class XiGrid:
             self.trapped_NxiPass = int(scal(data['nxipass']))
             self.trapped_NxiTrap = int(scal(data['nxitrap']))
             self.trapped_blWidth = float(scal(data['boundarylayerwidth']))
+            if 'dxipassmin' in data:
+                self.trapped_dxiPassMin = float(scal(data['dxipassmin']))
+            if 'passgrowth' in data:
+                self.trapped_passGrowth = float(scal(data['passgrowth']))
+            if 'refinenegative' in data:
+                self.trapped_refineNegative = bool(scal(data['refinenegative']))
             
         self.verifySettings()
 
@@ -206,6 +258,9 @@ class XiGrid:
             data['nxipass'] = self.trapped_NxiPass
             data['nxitrap'] = self.trapped_NxiTrap
             data['boundarylayerwidth'] = self.trapped_blWidth
+            data['dxipassmin'] = self.getTrappedDxiPassMin()
+            data['passgrowth'] = self.trapped_passGrowth
+            data['refinenegative'] = self.trapped_refineNegative
 
         return data
 
@@ -254,5 +309,14 @@ class XiGrid:
                 raise DREAMException("XiGrid {}: The trapped/passing grid parameter 'NxiTrap' must be > 0.".format(self.name))
             elif self.trapped_blWidth <= 0:
                 raise DREAMException("XiGrid {}: The trapped/passing grid parameter 'boundaryLayerWidth' must be > 0.".format(self.name))
+            elif self.trapped_dxiPassMin < 0 or 0 < self.trapped_dxiPassMin < TRAPPED_DXI_PASS_MIN_LOWER:
+                raise DREAMException("XiGrid {}: The trapped/passing grid parameter 'dxiPassMin' must be 0 (no refinement) or >= {}.".format(self.name, TRAPPED_DXI_PASS_MIN_LOWER))
+            elif self.trapped_NxiInvGammaMax is not None and self.trapped_NxiInvGammaMax < 1:
+                raise DREAMException("XiGrid {}: The trapped/passing grid parameter 'NxiInvGammaMax' must be > 0.".format(self.name))
+            elif (self.trapped_dxiPassMin > 0 or self.trapped_NxiInvGammaMax is not None) and self.trapped_passGrowth <= 1:
+                raise DREAMException("XiGrid {}: The trapped/passing grid parameter 'passGrowth' must be > 1.".format(self.name))
+            elif self.trapped_NxiInvGammaMax is not None and self.parent.pgrid.pmax is not None \
+                    and self.getTrappedDxiPassMin() < TRAPPED_DXI_PASS_MIN_LOWER:
+                raise DREAMException("XiGrid {}: 'NxiInvGammaMax' = {} gives a width {} of the pitch cell at xi = 1, which is smaller than the minimum {}.".format(self.name, self.trapped_NxiInvGammaMax, self.getTrappedDxiPassMin(), TRAPPED_DXI_PASS_MIN_LOWER))
 
 

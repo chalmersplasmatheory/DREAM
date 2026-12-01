@@ -67,6 +67,9 @@ void SimulationGenerator::DefineOptions_KineticGrid(const string& mod, Settings 
    s->DefineSetting(mod + "/nxipass", "Number of grid points between xi0Trapped_max and +1", (int_t)1);
    s->DefineSetting(mod + "/nxitrap", "Number of grid points between 0 and xi0Trapped_min", (int_t)1);
    s->DefineSetting(mod + "/boundarylayerwidth", "Width of the grid cell containing each trapped-passing boundary (typically << 1)", (real_t)1e-3);
+   s->DefineSetting(mod + "/dxipassmin", "Width of the pitch cell at xi=1 when refining the passing region (trapped/passing grid; 0 = no refinement)", (real_t)0);
+   s->DefineSetting(mod + "/passgrowth", "Size ratio of neighbouring cells in the refined passing region (trapped/passing grid)", (real_t)1.2);
+   s->DefineSetting(mod + "/refinenegative", "Also refine the passing region towards xi=-1 (trapped/passing grid)", (bool)false);
 }
 
 /**
@@ -302,8 +305,13 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
             len_t nxiPass = s->GetInteger(mod + "/nxipass");
             len_t nxiTrap = s->GetInteger(mod + "/nxitrap");
             real_t width  = s->GetReal(mod + "/boundarylayerwidth");
+            real_t dxiPassMin = s->GetReal(mod + "/dxipassmin");
+            real_t passGrowth = s->GetReal(mod + "/passgrowth");
+            bool refineNeg    = s->GetBool(mod + "/refinenegative");
 
-            xgg = new FVM::PXiGrid::XiTrappedPassingBoundaryLayerGridGenerator(dxiMax, nxiPass, nxiTrap, width);
+            xgg = new FVM::PXiGrid::XiTrappedPassingBoundaryLayerGridGenerator(
+                dxiMax, nxiPass, nxiTrap, width, dxiPassMin, passGrowth, refineNeg
+            );
         } break;
 
         default:

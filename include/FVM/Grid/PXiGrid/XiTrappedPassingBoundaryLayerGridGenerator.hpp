@@ -1,6 +1,7 @@
 #ifndef _DREAM_FVM_P_XI_GRID_XI_TRAPPED_PASSING_BOUNDARY_LAYER_GRID_GENERATOR_HPP
 #define _DREAM_FVM_P_XI_GRID_XI_TRAPPED_PASSING_BOUNDARY_LAYER_GRID_GENERATOR_HPP
 
+#include <vector>
 #include "FVM/FVMException.hpp"
 #include "FVM/Grid/MomentumGrid.hpp"
 #include "FVM/Grid/RadialGrid.hpp"
@@ -12,14 +13,29 @@ namespace DREAM::FVM::PXiGrid {
         real_t dxiMax;
         len_t nxiPass, nxiTrap;
         real_t boundaryLayerWidth;
-        
+        // Refinement of the passing region towards xi = 1
+        real_t dxiPassMin, passGrowth;
+        bool refineNegative;
+
         len_t nxi = 0;
 
         bool initialized = false;
     public:
         XiTrappedPassingBoundaryLayerGridGenerator(
             const real_t dxiMax=2, const len_t nxiPass=1, const len_t nxiTrap=1,
-            const real_t boundaryLayerWidth=1e-3
+            const real_t boundaryLayerWidth=1e-3, const real_t dxiPassMin=0,
+            const real_t passGrowth=1.2, const bool refineNegative=false
+        );
+
+        // Smallest allowed dxiPassMin (> 0), to avoid faces that coincide
+        // in floating-point arithmetic
+        static constexpr real_t DXI_PASS_MIN_LOWER = 1e-10;
+        // Largest allowed number of refined cells in the passing region
+        static constexpr len_t MAX_REFINED_CELLS = 1000;
+
+        static std::vector<real_t> PassingRegionFaces(
+            const real_t xiT, const len_t nxiPass, const real_t dxiPassMin,
+            const real_t passGrowth, len_t *nRefined=nullptr
         );
 
         virtual len_t GetNxi() const override { return this->nxi; }
