@@ -137,19 +137,18 @@ Example: refinement towards :math:`\xi_0=1`
 
    # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2),
    # so 1/gamma_max ~ 3.3e-3). Away from xi0 = 1, the cells grow by a factor
-   # 1.2 until they reach the width min((1 - max(xi0T))/NxiPass, dxiMax).
+   # 1.2 until they reach the width dxiMax.
    ds.runawaygrid.setTrappedPassingBoundaryLayerGrid(
-       dxiMax=0.1, NxiPass=4, boundaryLayerWidth=1e-4,
+       dxiMax=0.1, boundaryLayerWidth=1e-4,
        NxiInvGammaMax=8, passGrowth=1.2)
 
    # Alternatively, give the width of the cell at xi0 = 1 directly, and
    # refine towards xi0 = -1 as well (e.g. if the electric field is negative)
    ds.runawaygrid.setTrappedPassingBoundaryLayerGrid(
-       dxiMax=0.1, NxiPass=4, boundaryLayerWidth=1e-4,
+       dxiMax=0.1, boundaryLayerWidth=1e-4,
        dxiPassMin=2e-4, refineNegative=True)
 
-Only one of ``dxiPassMin`` and ``NxiInvGammaMax`` may be given. The refinement
-is not available with the old ``xi0Trapped`` parameter.
+Only one of ``dxiPassMin`` and ``NxiInvGammaMax`` may be given.
 
 Object documentation
 --------------------

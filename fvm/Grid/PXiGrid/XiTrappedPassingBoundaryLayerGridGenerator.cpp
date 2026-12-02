@@ -60,7 +60,7 @@ XiTrappedPassingBoundaryLayerGridGenerator::XiTrappedPassingBoundaryLayerGridGen
  *
  * Without refinement (dxiPassMin = 0), the region consists of nxiPass
  * uniform cells of width du = (1-xiT)/nxiPass (cells wider than dxiMax are
- * split later, in Rebuild(), exactly as in the original implementation).
+ * split later, in Rebuild(), like all other cells of the grid).
  *
  * With refinement, the largest allowed cell width is
  * du = min((1-xiT)/nxiPass, dxiMax), so that no passing cell is split
@@ -132,7 +132,7 @@ vector<real_t> XiTrappedPassingBoundaryLayerGridGenerator::PassingRegionFaces(
     }
 
     // Uniform part: [xiT, x] (without refinement, x = 1 and this gives
-    // nxiPass cells of width du, identical to the original implementation)
+    // the faces 1 - i*du, i = 0, ..., nxiPass-1)
     const real_t rem = x - xiT;
     const len_t n = nUniform(rem);
     for (len_t i = 0; i < n; i++)

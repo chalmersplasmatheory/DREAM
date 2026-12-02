@@ -104,8 +104,8 @@ bool XiTrappedPassingGrid::CheckFaces(
 }
 
 /**
- * Without refinement, the faces must be identical (bit for bit) to those
- * of the original implementation, 1 - i*(1-xiT)/nxiPass.
+ * Without refinement, the faces must be exactly (bit for bit)
+ * 1 - i*(1-xiT)/nxiPass, i = 0, ..., nxiPass-1.
  */
 bool XiTrappedPassingGrid::TestUnrefined() {
     const real_t xiTs[] = {0, 0.1, 0.30860670, 0.5, 0.78783860, 0.95};
@@ -129,7 +129,7 @@ bool XiTrappedPassingGrid::TestUnrefined() {
                 real_t x = 1 - i*(1-xiT) / nxiPass;
                 if (faces[i] != x) {
                     this->PrintError(
-                        "Unrefined passing region differs from the original implementation "
+                        "Unrefined passing region differs from 1 - i*(1-xiT)/nxiPass "
                         "at i = " LEN_T_PRINTF_FMT ": %.17e != %.17e (xiT = %.3f, nxiPass = "
                         LEN_T_PRINTF_FMT ").", i, faces[i], x, xiT, nxiPass
                     );
@@ -249,7 +249,7 @@ bool XiTrappedPassingGrid::Run(bool) {
     bool success = true;
 
     if (TestUnrefined())
-        this->PrintOK("The unrefined passing region is identical to the original implementation.");
+        this->PrintOK("The unrefined passing region has nxiPass uniform cells.");
     else
         success = false;
 
