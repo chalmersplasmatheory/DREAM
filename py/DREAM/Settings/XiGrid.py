@@ -156,10 +156,10 @@ class XiGrid:
         is approximately 1-xi of the Rosenbluth-Putvinski avalanche source at
         the highest momentum.
 
-        The kernel stops refining when the cells reach the width of the
-        unrefined passing cells, (1-max(xi0Trapped))/NxiPass, so if 1/gamma_max
-        is comparable to this width, fewer than NxiInvGammaMax cells may end
-        up in 1 - xi < 1/gamma_max.
+        The kernel stops refining when the cells reach the width
+        min((1-max(xi0Trapped))/NxiPass, dxiMax), so if 1/gamma_max is
+        comparable to this width, fewer than NxiInvGammaMax cells may end up
+        in 1 - xi < 1/gamma_max.
         """
         if self.trapped_NxiInvGammaMax is None:
             return self.trapped_dxiPassMin
@@ -168,10 +168,13 @@ class XiGrid:
         if pmax is None:
             raise DREAMException("XiGrid {}: 'pmax' must be set to use 'NxiInvGammaMax'.".format(self.name))
 
-        s = 1/np.sqrt(1 + pmax**2)
+        # The cells have the widths dxiPassMin*r^i, i = 0, ..., N-1, which sum
+        # to the geometric series dxiPassMin*(r^N-1)/(r-1). Setting this equal
+        # to 1/gammaMax gives dxiPassMin = (r-1)/(gammaMax*(r^N-1)).
+        gammaMax = np.sqrt(1 + pmax**2)
         r = self.trapped_passGrowth
-        c = self.trapped_NxiInvGammaMax
-        return s*(r-1)/(r**c-1)
+        N = self.trapped_NxiInvGammaMax
+        return (r-1)/(gammaMax*(r**N-1))
 
 
     def setType(self, ttype):

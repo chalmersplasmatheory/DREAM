@@ -77,7 +77,9 @@ XiTrappedPassingBoundaryLayerGridGenerator::XiTrappedPassingBoundaryLayerGridGen
  * nxiPass:    Number of uniform cells without refinement.
  * dxiPassMin: Width of the cell at xi0 = 1 (0: no refinement).
  * passGrowth: Size ratio of neighbouring refined cells (> 1).
- * dxiMax:     Largest allowed cell width (only used with refinement).
+ * dxiMax:     Largest allowed cell width. With refinement, no passing cell
+ *             is made wider than this. Without refinement, it is not used
+ *             here, and cells wider than dxiMax are split in Rebuild().
  * nRefined:   If not nullptr, set to the number of refined cells.
  */
 vector<real_t> XiTrappedPassingBoundaryLayerGridGenerator::PassingRegionFaces(

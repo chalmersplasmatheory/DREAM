@@ -162,9 +162,8 @@ class MomentumGrid:
                                             factor passGrowth until they reach the width
                                             min((1-max(xi0Trapped))/NxiPass, dxiMax). The rest of the passing
                                             region is filled with uniform cells no wider than this and no narrower
-                                            than the last refined cell. The number of pitch cells therefore
-                                            increases. The kernel stops with an error if dxiPassMin is too large
-                                            for any cell to be refined.
+                                            than the last refined cell. The kernel stops with an error if
+                                            dxiPassMin is too large for any cell to be refined.
         :param int NxiInvGammaMax:          Alternative to dxiPassMin: choose dxiPassMin so that NxiInvGammaMax
                                             cells cover 1 - xi0 < 1/gamma_max, with gamma_max = sqrt(1+pmax^2).
                                             For gamma >> 1, 1/gamma is approximately 1 - xi0 of the

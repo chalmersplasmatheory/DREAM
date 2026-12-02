@@ -73,9 +73,10 @@ in appropriate locations. To use this grid, call the method
 on the desired momentum grid.
 
 Each radial grid point has its own trapped-passing boundary
-:math:`\xi_{0,{\rm T}}`. Since the pitch grid is the same at all radii, it
-contains a boundary layer for every radius, so the number of pitch cells grows
-with the number of radial grid points. The grid is assembled as follows:
+:math:`\xi_{0,{\rm T}}`. Since the pitch grid is the same at all radial grid
+points, it contains a boundary layer for each of them, so the number of pitch
+cells grows with the number of radial grid points. The grid is assembled as
+follows:
 
 * Each :math:`\pm\xi_{0,{\rm T}}` lies in the middle of a cell of width
   ``boundaryLayerWidth``. This should generally be a very small number; if it
@@ -86,7 +87,7 @@ with the number of radial grid points. The grid is assembled as follows:
 * The deeply trapped region, :math:`|\xi_0| < \min\xi_{0,{\rm T}}`, is split
   into ``NxiTrap`` uniform cells on each side of :math:`\xi_0=0`.
 * Finally, every cell wider than ``dxiMax`` (e.g. between the boundary layers
-  of neighbouring radii) is split into uniform cells.
+  of neighbouring radial grid points) is split into uniform cells.
 
 The number of pitch cells is therefore determined by DREAM, and can be read
 from the output, e.g. as ``do.grid.hottail.xi.size``.
@@ -104,16 +105,18 @@ region is filled with uniform cells. Alternatively, ``NxiInvGammaMax`` sets
 ``dxiPassMin`` so that ``NxiInvGammaMax`` cells cover
 :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where :math:`\gamma_{\rm max}` is the
 Lorentz factor at the maximum momentum of the grid. Only :math:`\xi_0=1` is
-refined, unless ``refineNegative=True``. The trapped region is not affected,
-and the total number of pitch cells increases with the refinement.
+refined, unless ``refineNegative=True``. The trapped region is not affected.
+In cylindrical geometry, :math:`\xi_{0,{\rm T}}=0` at all radial grid points,
+so the grid has no boundary layers and reduces to a pitch grid refined towards
+:math:`\xi_0=1`.
 
 .. note::
 
    The original version of the method
    :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
    required the user to manually specify the location of the trapped-passing
-   boundary at every radius using the ``xi0Trapped`` parameter. In more recent
-   versions, however, the trapped-passing boundary can be automatically
+   boundary at every radial grid point using the ``xi0Trapped`` parameter. In
+   more recent versions, however, the trapped-passing boundary can be automatically
    calculated by DREAM during initialization. This is practically always the
    desired behaviour, in which case ``xi0Trapped`` need not be specified.
 
