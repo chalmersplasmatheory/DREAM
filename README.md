@@ -131,7 +131,7 @@ DREAM development is overseen by the DREAM Developer Council which consists of
 - [Ida Ekmark](https://ft.nephy.chalmers.se/?p=people&id=61), Chalmers University of Technology, Gothenburg, Sweden
 - [Linn Ekman](https://www.kth.se/profile/linnekm?l=en), KTH Royal Institute of Technology, Stockholm, Sweden
 - [Lorenzo Votta](https://www.kth.se/profile/votta?l=en), KTH Royal Institute of Technology, Stockholm, Sweden
-- [Peter Halldestam](https://www.ipp.mpg.de/person/140267/5497846), KTH Royal Institute of Tecchnology, Stockholm, Sweden
+- [Peter Halldestam](https://www.ipp.mpg.de/person/140267/5497846), KTH Royal Institute of Technology, Stockholm, Sweden
 - [Björn Zaar](https://www.chalmers.se/personer/bjornza/), Chalmers University of Technology, Gothenburg, Sweden
 - [Ola Embreus](https://ft.nephy.chalmers.se/?p=people&id=9), Sweden (formally retired 2021, frequent contributor)
 
