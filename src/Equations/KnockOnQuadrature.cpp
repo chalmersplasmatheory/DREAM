@@ -80,50 +80,52 @@ std::vector<real_t> ContactFieldLevels(
     ValidatePitch(xiStar);
     ValidateBetaMax(betaMax);
 
-    // Extra precision limits cancellation for nearly collinear scattering
-    // and nearly equal invariant pitches.
-    const long double primary = primaryPitch;
-    const long double face = secondaryFace;
-    const long double cosine = std::abs(static_cast<long double>(xiStar));
-    const long double primarySquared = primary * primary;
-    const long double faceSquared = face * face;
-    const long double sinSquared = (1 - cosine) * (1 + cosine);
-    const long double reachableLevel = std::min(primarySquared, static_cast<long double>(betaMax));
+    // The levels are written without differences of nearly equal O(1) terms,
+    // so that they are accurate in double precision. (long double is not
+    // wider than double on all platforms, e.g. Apple arm64.)
+    const real_t primary = primaryPitch;
+    const real_t face = secondaryFace;
+    const real_t cosine = std::abs(xiStar);
+    const real_t primarySquared = primary * primary;
+    const real_t faceSquared = face * face;
+    const real_t cosineSquared = cosine * cosine;
+    const real_t sinSquared = (1 - cosine) * (1 + cosine);
+    // 1-u^2 and 1-v^2, without cancellation for |u| and |v| near 1.
+    const real_t primarySinSquared = (1 - primary) * (1 + primary);
+    const real_t faceSinSquared = (1 - face) * (1 + face);
+    const real_t reachableLevel = std::min(primarySquared, betaMax);
 
     std::vector<real_t> levels;
-    const auto addLevel = [&](long double beta) {
-        const real_t level = static_cast<real_t>(beta);
-        // Check again after conversion: rounding can put a root on an endpoint.
-        if (beta > 0 && beta < reachableLevel
-            && level > 0 && level < std::min(primaryPitch * primaryPitch, betaMax)) {
-            levels.push_back(level);
-        }
+    const auto addLevel = [&](real_t beta) {
+        if (beta > 0 && beta < reachableLevel)
+            levels.push_back(beta);
     };
 
     // The face bounces at beta = v^2.
     addLevel(faceSquared);
 
     // Solve the squared contact equation for reachable faces. Extra roots
-    // only split a smooth panel.
+    // only split a smooth panel. Over the common denominator 1-chi^2, the roots
+    //   beta = 1 - (sin_u-sin_v)^2/(1-chi^2) - 2 sin_u sin_v/(1 +/- chi)
+    // become
+    //   beta = [v^2 - (1-u^2) - chi^2 +/- 2 chi sin_u sin_v] / (1-chi^2).
     if (cosine < 1) {
-        const long double primarySin = std::sqrt((1 - primary) * (1 + primary));
-        const long double faceSin = std::sqrt((1 - face) * (1 + face));
-        const long double difference = primarySin - faceSin;
-        for (long double denominator : {1 + cosine, 1 - cosine}) {
-            const long double beta = 1 - difference * difference / sinSquared
-                - 2 * primarySin * faceSin / denominator;
+        const real_t base = faceSquared - primarySinSquared - cosineSquared;
+        const real_t cross = 2 * cosine * std::sqrt(primarySinSquared * faceSinSquared);
+        for (real_t beta : {(base + cross) / sinSquared, (base - cross) / sinSquared}) {
             if (beta <= std::min(primarySquared, faceSquared))
                 addLevel(beta);
         }
     }
 
-    // Contact with a face clipped to local pitch zero. Compare before dividing
-    // to avoid overflow for arbitrarily small nonzero scattering cosine.
-    const long double numerator = primarySquared - sinSquared;
+    // Contact with a face clipped to local pitch zero, at
+    // u^2 - (1-chi^2) = chi^2 - (1-u^2). Compare before dividing to avoid
+    // overflow for arbitrarily small nonzero scattering cosine.
+    const real_t numerator = cosineSquared - primarySinSquared;
     if (cosine > 0 && numerator > 0
-        && numerator < cosine * cosine * reachableLevel
-        && numerator >= cosine * cosine * faceSquared) {
-        addLevel(numerator / (cosine * cosine));
+        && numerator < cosineSquared * reachableLevel
+        && numerator >= cosineSquared * faceSquared) {
+        addLevel(numerator / cosineSquared);
     }
 
     SortUnique(levels);
