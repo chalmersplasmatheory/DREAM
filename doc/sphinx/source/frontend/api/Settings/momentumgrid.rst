@@ -62,8 +62,8 @@ magnetic field strength experienced along the flux surface/orbit, and
 :math:`B_{\rm min}` is the minimum magnetic field strength, at which point the
 particle instantaneously has :math:`\xi = \xi_0`.
 
-To accurately resolve a distribution function in a toroidal magnetic, the set of
-points :math:`\xi_{0,{\rm T}}` referred to as the trapped-passing
+To accurately resolve a distribution function in a toroidal magnetic field, the
+set of points :math:`\xi_{0,{\rm T}}` referred to as the trapped-passing
 boundary---which separates the particles which are trapped from those that are
 passing in momentum space---must be resolved very accurately (i.e. we must place
 grid points very close to these points). DREAM provides a particular grid type
@@ -72,25 +72,29 @@ in appropriate locations. To use this grid, call the method
 :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
 on the desired momentum grid.
 
-Since the grid is automatically assembled based on the location of the
-trapped-passing boundaries, there are limited options for the user to customize
-the grid spacing. The method 
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
-takes four arguments, and typically the user may at least want to specify the
-parameter ``dxiMax`` to indicate to DREAM the maximum allowed size of each grid
-cell. The user can also fine tune the spacing in the fully-trapped and
-fully-passing regions separately using the ``nxiPass`` and ``nxiTrap``
-parameters, which set (half) the number of grid points to place in each of the
-two regions. Finally, the parameter ``boundaryLayerWidth`` indicates how close
-points should be placed to the trapped-passing boundary points
-:math:`\xi_{0,{\rm T}}` in order to resolve them accurately, and should
-generally be a very small number. If the boundary layer width is too large,
-the solution can behave weirdly close to the trapped-passing boundary.
+Each radial grid point has its own trapped-passing boundary
+:math:`\xi_{0,{\rm T}}`. Since the pitch grid is the same at all radii, it
+contains a boundary layer for every radius, so the number of pitch cells grows
+with the number of radial grid points. The grid is assembled as follows:
+
+* Each :math:`\pm\xi_{0,{\rm T}}` lies in the middle of a cell of width
+  ``boundaryLayerWidth``. This should generally be a very small number; if it
+  is too large, the solution can behave weirdly close to the trapped-passing
+  boundary.
+* The passing regions, :math:`\max\xi_{0,{\rm T}} < |\xi_0| \leq 1`, are
+  split into ``NxiPass`` uniform cells each (unless refined, see below).
+* The deeply trapped region, :math:`|\xi_0| < \min\xi_{0,{\rm T}}`, is split
+  into ``NxiTrap`` uniform cells on each side of :math:`\xi_0=0`.
+* Finally, every cell wider than ``dxiMax`` (e.g. between the boundary layers
+  of neighbouring radii) is split into uniform cells.
+
+The number of pitch cells is therefore determined by DREAM, and can be read
+from the output, e.g. as ``do.grid.hottail.xi.size``.
 
 Runaway electrons are often concentrated very close to :math:`\xi_0=1`. For
 example, the Rosenbluth-Putvinski avalanche source lies at
 :math:`1-\xi_0\approx 1/\gamma` for :math:`\gamma\gg 1`. A uniform passing
-region can only resolve this with a large ``nxiPass``. The passing region can
+region can only resolve this with a large ``NxiPass``. The passing region can
 instead be refined towards :math:`\xi_0=1` by giving ``dxiPassMin``, the width of the
 cell at :math:`\xi_0=1`. The following cells grow by the factor
 ``passGrowth`` (default 1.2) until they reach the width
