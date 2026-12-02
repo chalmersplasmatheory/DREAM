@@ -11,7 +11,7 @@ namespace DREAMTESTS::FVM {
 
         bool CheckFaces(
             const std::vector<real_t>&, const real_t, const len_t,
-            const real_t, const real_t, const len_t
+            const real_t, const real_t, const real_t, const len_t
         );
         bool TestUnrefined();
         bool TestRefined();

@@ -4,6 +4,7 @@
  * with and without refinement towards xi0 = 1.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "FVM/FVMException.hpp"
@@ -22,19 +23,21 @@ using Generator = DREAM::FVM::PXiGrid::XiTrappedPassingBoundaryLayerGridGenerato
  *   - the faces start at xi0 = 1, decrease strictly and lie above xiT,
  *   - the first cell has width dxiPassMin,
  *   - the refined cells grow by exactly the factor passGrowth,
- *   - no cell is wider than du = (1-xiT)/nxiPass,
+ *   - no cell is wider than du = min((1-xiT)/nxiPass, dxiMax), so that no
+ *     passing cell is split by the dxiMax criterion in Rebuild(),
  *   - the cell widths never decrease away from xi0 = 1 (including the
  *     last cell, which ends at xiT), and increase by at most a factor
  *     2*passGrowth at the transition to the uniform cells.
  */
 bool XiTrappedPassingGrid::CheckFaces(
     const vector<real_t>& faces, const real_t xiT, const len_t nxiPass,
-    const real_t dxiPassMin, const real_t passGrowth, const len_t nRefined
+    const real_t dxiPassMin, const real_t passGrowth, const real_t dxiMax,
+    const len_t nRefined
 ) {
     // Faces near xi0 = 1 are represented with an absolute accuracy of
     // ~1e-16, so very narrow cells are compared with an absolute tolerance
     const real_t tol = 1e-9, atol = 1e-15;
-    const real_t du = (1-xiT) / nxiPass;
+    const real_t du = std::min((1-xiT) / nxiPass, dxiMax);
 
     if (faces.empty() || faces[0] != 1) {
         this->PrintError("Passing region faces do not start at xi0 = 1.");
@@ -58,6 +61,13 @@ bool XiTrappedPassingGrid::CheckFaces(
         } else if (w[i] > du*(1+tol) + atol) {
             this->PrintError(
                 "Cell wider than du at i = " LEN_T_PRINTF_FMT ": %e > %e.", i, w[i], du
+            );
+            return false;
+        } else if (std::ceil(w[i] / dxiMax) > 1) {
+            // Same criterion as in Rebuild()
+            this->PrintError(
+                "Cell at i = " LEN_T_PRINTF_FMT " (width %e) would be split by "
+                "dxiMax = %e.", i, w[i], dxiMax
             );
             return false;
         } else if (i > 0 && w[i] < w[i-1]*(1-tol) - atol) {
@@ -104,7 +114,8 @@ bool XiTrappedPassingGrid::TestUnrefined() {
     for (const real_t xiT : xiTs) {
         for (const len_t nxiPass : nxiPasses) {
             len_t nRefined = 99;
-            vector<real_t> faces = Generator::PassingRegionFaces(xiT, nxiPass, 0, 1.2, &nRefined);
+            // dxiMax is not used without refinement
+            vector<real_t> faces = Generator::PassingRegionFaces(xiT, nxiPass, 0, 1.2, 1e-3, &nRefined);
 
             if (faces.size() != nxiPass || nRefined != 0) {
                 this->PrintError(
@@ -139,21 +150,23 @@ bool XiTrappedPassingGrid::TestRefined() {
     const len_t nxiPasses[] = {1, 4, 20};
     const real_t dxiPassMins[] = {1e-10, 1e-6, 2e-4, 1e-3, 1e-2};
     const real_t passGrowths[] = {1.05, 1.2, 1.5, 2.0};
+    const real_t dxiMaxs[] = {2, 0.1, 0.03, 0.01, 0.005, 1.0/3};
 
     len_t nChecked = 0;
     for (const real_t xiT : xiTs)
     for (const len_t nxiPass : nxiPasses)
     for (const real_t dxiPassMin : dxiPassMins)
-    for (const real_t passGrowth : passGrowths) {
-        const real_t du = (1-xiT) / nxiPass;
+    for (const real_t passGrowth : passGrowths)
+    for (const real_t dxiMax : dxiMaxs) {
+        const real_t du = std::min((1-xiT) / nxiPass, dxiMax);
         len_t nRefined;
         vector<real_t> faces;
 
         try {
-            faces = Generator::PassingRegionFaces(xiT, nxiPass, dxiPassMin, passGrowth, &nRefined);
+            faces = Generator::PassingRegionFaces(xiT, nxiPass, dxiPassMin, passGrowth, dxiMax, &nRefined);
         } catch (DREAM::FVM::FVMException&) {
             // At least one cell can always be refined if dxiPassMin <= du/2
-            if (dxiPassMin <= du/2) {
+            if (dxiPassMin <= du*(1-1e-9)/2) {
                 this->PrintError(
                     "Refinement failed although dxiPassMin = %e <= du/2 = %e.",
                     dxiPassMin, du/2
@@ -167,7 +180,7 @@ bool XiTrappedPassingGrid::TestRefined() {
             this->PrintError("No refined cells for dxiPassMin = %e, du = %e.", dxiPassMin, du);
             return false;
         }
-        if (!CheckFaces(faces, xiT, nxiPass, dxiPassMin, passGrowth, nRefined))
+        if (!CheckFaces(faces, xiT, nxiPass, dxiPassMin, passGrowth, dxiMax, nRefined))
             return false;
 
         nChecked++;
@@ -194,6 +207,11 @@ bool XiTrappedPassingGrid::TestInvalid() {
     // dxiPassMin larger than the unrefined passing cells (du = 0.05)
     if (!throws([]() { Generator::PassingRegionFaces(0.8, 4, 0.06, 1.2); })) {
         this->PrintError("dxiPassMin > du was not rejected.");
+        return false;
+    }
+    // dxiPassMin larger than dxiMax (du = 0.05 > dxiMax = 0.01)
+    if (!throws([]() { Generator::PassingRegionFaces(0.8, 4, 0.02, 1.2, 0.01); })) {
+        this->PrintError("dxiPassMin > dxiMax was not rejected.");
         return false;
     }
     // Too many refined cells

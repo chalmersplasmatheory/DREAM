@@ -93,13 +93,11 @@ example, the Rosenbluth-Putvinski avalanche source lies at
 region can only resolve this with a large ``nxiPass``. The passing region can
 instead be refined towards :math:`\xi_0=1` by giving ``dxiPassMin``, the width of the
 cell at :math:`\xi_0=1`. The following cells grow by the factor
-``passGrowth`` (default 1.2) until they reach the width of the unrefined
-passing cells, :math:`(1-\max\xi_{0,{\rm T}})/n_{\xi,\rm pass}`. The rest of
-the passing region is filled with uniform cells which are no narrower than the
-last refined cell, so the cell widths never decrease away from
-:math:`\xi_0=1`. DREAM stops with an error if ``dxiPassMin`` is too large for
-any cell to be refined. Alternatively,
-``NxiInvGammaMax`` sets ``dxiPassMin`` so that ``NxiInvGammaMax`` cells cover
+``passGrowth`` (default 1.2) until they reach the width
+:math:`\min[(1-\max\xi_{0,{\rm T}})/n_{\xi,\rm pass}, \Delta\xi_{\rm max}]`,
+where :math:`\Delta\xi_{\rm max}` is ``dxiMax``, and the rest of the passing
+region is filled with uniform cells. Alternatively, ``NxiInvGammaMax`` sets
+``dxiPassMin`` so that ``NxiInvGammaMax`` cells cover
 :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where :math:`\gamma_{\rm max}` is the
 Lorentz factor at the maximum momentum of the grid. Only :math:`\xi_0=1` is
 refined, unless ``refineNegative=True``. The trapped region is not affected,
@@ -135,7 +133,7 @@ Example: refinement towards :math:`\xi_0=1`
 
    # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2),
    # so 1/gamma_max ~ 3.3e-3). Away from xi0 = 1, the cells grow by a factor
-   # 1.2 until they reach the width (1 - max(xi0T))/NxiPass.
+   # 1.2 until they reach the width min((1 - max(xi0T))/NxiPass, dxiMax).
    ds.runawaygrid.setTrappedPassingBoundaryLayerGrid(
        dxiMax=0.1, NxiPass=4, boundaryLayerWidth=1e-4,
        NxiInvGammaMax=8, passGrowth=1.2)
@@ -146,13 +144,8 @@ Example: refinement towards :math:`\xi_0=1`
        dxiMax=0.1, NxiPass=4, boundaryLayerWidth=1e-4,
        dxiPassMin=2e-4, refineNegative=True)
 
-Only one of ``dxiPassMin`` and ``NxiInvGammaMax`` may be given. When
-``NxiInvGammaMax`` is used, ``dxiPassMin`` is calculated from the maximum
-momentum of the grid when the settings are written, so ``setPmax`` may be called
-before or after ``setTrappedPassingBoundaryLayerGrid``. The refinement is not
-available with the old ``xi0Trapped`` parameter. As for the unrefined grid, the
-number of pitch cells is determined by DREAM, and can be read from the output
-after the simulation, e.g. as ``do.grid.runaway.xi.size``.
+Only one of ``dxiPassMin`` and ``NxiInvGammaMax`` may be given. The refinement
+is not available with the old ``xi0Trapped`` parameter.
 
 Object documentation
 --------------------

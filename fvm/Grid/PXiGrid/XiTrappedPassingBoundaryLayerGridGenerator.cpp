@@ -59,27 +59,36 @@ XiTrappedPassingBoundaryLayerGridGenerator::XiTrappedPassingBoundaryLayerGridGen
  * the full grid, the region is closed by the boundary layer around xiT).
  *
  * Without refinement (dxiPassMin = 0), the region consists of nxiPass
- * uniform cells of width du = (1-xiT)/nxiPass.
+ * uniform cells of width du = (1-xiT)/nxiPass (cells wider than dxiMax are
+ * split later, in Rebuild(), exactly as in the original implementation).
  *
- * With refinement, the cell at xi0 = 1 has width dxiPassMin and the
- * following cells grow by the factor passGrowth. The remainder of the
- * region, [xiT, x], is split into ceil((x-xiT)/du) uniform cells (of width
- * <= du). A refined cell is only added if it is narrower than du and the
- * uniform cells that would remain are at least as wide as it, so that the
- * cell widths never decrease away from xi0 = 1. At the transition, the
- * width can increase by up to a factor ~2*passGrowth.
+ * With refinement, the largest allowed cell width is
+ * du = min((1-xiT)/nxiPass, dxiMax), so that no passing cell is split
+ * afterwards (which would make the cell widths jump). The cell at xi0 = 1
+ * has width dxiPassMin and the following cells grow by the factor
+ * passGrowth. The remainder of the region, [xiT, x], is split into
+ * ceil((x-xiT)/du) uniform cells (of width <= du). A refined cell is only
+ * added if it is narrower than du and the uniform cells that would remain
+ * are at least as wide as it, so that the cell widths never decrease away
+ * from xi0 = 1. At the transition, the width can increase by up to a
+ * factor ~2*passGrowth.
  *
  * xiT:        Largest trapped-passing boundary (lower end of the region).
  * nxiPass:    Number of uniform cells without refinement.
  * dxiPassMin: Width of the cell at xi0 = 1 (0: no refinement).
  * passGrowth: Size ratio of neighbouring refined cells (> 1).
+ * dxiMax:     Largest allowed cell width (only used with refinement).
  * nRefined:   If not nullptr, set to the number of refined cells.
  */
 vector<real_t> XiTrappedPassingBoundaryLayerGridGenerator::PassingRegionFaces(
     const real_t xiT, const len_t nxiPass, const real_t dxiPassMin,
-    const real_t passGrowth, len_t *nRefined
+    const real_t passGrowth, const real_t dxiMax, len_t *nRefined
 ) {
-    const real_t du = (1-xiT) / nxiPass;   // Width of unrefined passing cells
+    // Largest allowed cell width. With refinement, it is slightly smaller
+    // than dxiMax, so that round-off never makes Rebuild() split a cell.
+    real_t du = (1-xiT) / nxiPass;
+    if (dxiPassMin > 0)
+        du = std::min(du, dxiMax*(1-1e-9));
 
     // Number of uniform cells (of width <= du) needed for the width R
     // (the small offset prevents round-off from adding a cell when R/du is
@@ -115,8 +124,9 @@ vector<real_t> XiTrappedPassingBoundaryLayerGridGenerator::PassingRegionFaces(
             throw FVMException(
                 "XiTrappedPassingBoundaryLayerGridGenerator: The passing region could not "
                 "be refined, since 'dxiPassMin' (%e) is too large compared with the width of "
-                "the unrefined passing cells, (1-max(xi0Trapped))/nxiPass = %e. Decrease "
-                "'dxiPassMin' (or increase 'NxiInvGammaMax'), or increase 'NxiPass'.",
+                "the largest passing cells, min((1-max(xi0Trapped))/nxiPass, dxiMax) = %e. "
+                "Decrease 'dxiPassMin' (or increase 'NxiInvGammaMax'), or increase 'NxiPass' "
+                "or 'dxiMax'.",
                 dxiPassMin, du
             );
     }
@@ -158,7 +168,7 @@ bool XiTrappedPassingBoundaryLayerGridGenerator::Rebuild(
 
     // Insert passing region points [1, +xi0Trapped) and (-xi0Trapped, -1]...
     const vector<real_t> passing = PassingRegionFaces(
-        xi0Trapped_max, nxiPass, this->dxiPassMin, this->passGrowth
+        xi0Trapped_max, nxiPass, this->dxiPassMin, this->passGrowth, this->dxiMax
     );
     for (const real_t x : passing)
         xi_f.push_back(+x);
@@ -167,7 +177,7 @@ bool XiTrappedPassingBoundaryLayerGridGenerator::Rebuild(
     // region, unless only xi0 = 1 is refined
     const bool mirror = (this->dxiPassMin <= 0 || this->refineNegative);
     const vector<real_t> counterPassing = mirror ? passing :
-        PassingRegionFaces(xi0Trapped_max, nxiPass, 0, this->passGrowth);
+        PassingRegionFaces(xi0Trapped_max, nxiPass, 0, this->passGrowth, this->dxiMax);
     for (const real_t x : counterPassing)
         xi_f.push_back(-x);
 

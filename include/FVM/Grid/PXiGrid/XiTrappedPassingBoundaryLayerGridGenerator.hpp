@@ -1,6 +1,7 @@
 #ifndef _DREAM_FVM_P_XI_GRID_XI_TRAPPED_PASSING_BOUNDARY_LAYER_GRID_GENERATOR_HPP
 #define _DREAM_FVM_P_XI_GRID_XI_TRAPPED_PASSING_BOUNDARY_LAYER_GRID_GENERATOR_HPP
 
+#include <limits>
 #include <vector>
 #include "FVM/FVMException.hpp"
 #include "FVM/Grid/MomentumGrid.hpp"
@@ -35,7 +36,9 @@ namespace DREAM::FVM::PXiGrid {
 
         static std::vector<real_t> PassingRegionFaces(
             const real_t xiT, const len_t nxiPass, const real_t dxiPassMin,
-            const real_t passGrowth, len_t *nRefined=nullptr
+            const real_t passGrowth,
+            const real_t dxiMax=std::numeric_limits<real_t>::infinity(),
+            len_t *nRefined=nullptr
         );
 
         virtual len_t GetNxi() const override { return this->nxi; }
