@@ -104,8 +104,7 @@ region is filled with uniform cells. Alternatively, ``NxiInvGammaMax`` sets
 ``dxiPassMin`` so that ``NxiInvGammaMax`` cells cover
 :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where :math:`\gamma_{\rm max}` is the
 Lorentz factor at the maximum momentum of the grid. Only :math:`\xi_0=1` is
-refined, unless ``refineNegative=True``. The trapped region is not affected,
-and the total number of pitch cells increases with the refinement.
+refined, unless ``refineNegative=True``. The trapped region is not affected.
 
 .. note::
 
