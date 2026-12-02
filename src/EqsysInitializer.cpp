@@ -3,6 +3,7 @@
  */
 
 #include <gsl/gsl_interp.h>
+#include <algorithm>
 #include "DREAM/Equations/CollisionQuantityHandler.hpp"
 #include "DREAM/EqsysInitializer.hpp"
 #include "DREAM/IO.hpp"
@@ -114,6 +115,19 @@ void EqsysInitializer::Execute(const real_t t0) {
 			RUNAWAY_FLUID, INITRULE_EVAL_EQUATION, nullptr,
 			id_n_cold, id_n_tot, id_T_cold, id_ions, id_E_field
 		);
+
+    // STEADY_STATE_SOLVE rules are evaluated with the full non-linear solver,
+    // whose Solver::RebuildTerms() rebuilds all special objects (collision
+    // handlers, RunawayFluid, bootstrap). These must be initialized first.
+    for (auto &r : this->rules) {
+        struct initrule *rule = r.second;
+        if (rule->type != INITRULE_STEADY_STATE_SOLVE)
+            continue;
+        for (int_t sid : {COLLQTYHDL_HOTTAIL, COLLQTYHDL_RUNAWAY, RUNAWAY_FLUID, BOOTSTRAP})
+            if (this->HasRuleFor(sid) &&
+                std::find(rule->dependencies.begin(), rule->dependencies.end(), sid) == rule->dependencies.end())
+                rule->dependencies.push_back(sid);
+    }
 
     // Build the 'order' list (sort the rules in order of
     // "least" to "most" dependent)
