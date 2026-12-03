@@ -174,8 +174,9 @@ bool Grid::CheckDeeplyTrappedVolume() {
 }
 /**
  * The stored bounce points of trapped orbits must solve the mirror
- * condition B(theta_b) (1 - xi0^2) = B_min to near machine precision in
- * theta, independent of the size of theta_b.
+ * condition B(theta_b) (1 - xi0^2) = B_min to the tolerance of
+ * FluxSurfaceAverager::FindRoot in theta, independent of the size of
+ * theta_b.
  */
 bool Grid::CheckBouncePointAccuracy() {
     using namespace DREAM::FVM;
@@ -192,6 +193,8 @@ bool Grid::CheckBouncePointAccuracy() {
     DREAM::FVM::Grid grid(&radial, new PXiGrid::PXiMomentumGrid(momentum, 0, &radial));
     grid.Rebuild(0);
 
+    // default absolute tolerance of FluxSurfaceAverager::FindRoot
+    const real_t tolerance = 1e-12;
     real_t worst = 0;
     const real_t h = 1e-6;
     for (len_t ir = 0; ir < radial.GetNr(); ir++) {
@@ -208,7 +211,7 @@ bool Grid::CheckBouncePointAccuracy() {
         }
     }
 
-    if (worst > 1e-10) {
+    if (worst > tolerance) {
         PrintError("A stored bounce point is %.3e off the root of the mirror condition in theta.", worst);
         return false;
     }
