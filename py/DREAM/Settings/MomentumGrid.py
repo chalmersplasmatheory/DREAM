@@ -122,23 +122,67 @@ class MomentumGrid:
         elif thetasep is not None:
             self.xigrid.setBiuniform(thetasep=thetasep,nthetasep=nthetasep,nthetasep_frac=nthetasep_frac)
             
-    def setCustomGrid(self, p_f=None, xi_f=None):
+    def setCustomGrid(self, p_f=None, xi_f=None, insertBoundaryLayers=False, boundaryLayerWidth=1e-4):
         """
         Sets p and xi to an arbitrary meshgrid, where the flux grid points 
         of the respective grids are contained in the lists 'p_f' and 'xi_f'.
         The resolution parameters 'np' and 'nxi' are overwritten by the sizes
         of the two input grids.
 
-        :param float p_f:       Increasing list of momentum flux grid points, with p_f[0]=0.
-        :param float xi_f:      Increasing list of pitch grid points with xi_f[0] = -1 and xi_f[-1] = 1
+        :param float p_f:                   Increasing list of momentum flux grid points, with p_f[0]=0.
+        :param float xi_f:                  Increasing list of pitch grid points with xi_f[0] = -1 and xi_f[-1] = 1
+        :param bool insertBoundaryLayers:   If ``True``, DREAM inserts a narrow cell around each
+                                            trapped-passing boundary into the pitch grid ``xi_f``
+                                            (see :py:meth:`DREAM.Settings.XiGrid.XiGrid.setCustomGridPoints`).
+        :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary.
         """
+        if xi_f is None and insertBoundaryLayers:
+            raise DREAMException("MomentumGrid: 'insertBoundaryLayers' requires 'xi_f'.")
         if p_f is not None:
             self.pgrid.setCustomGridPoints(p_f=p_f)
         if xi_f is not None:
-            self.xigrid.setCustomGridPoints(xi_f=xi_f)
+            self.xigrid.setCustomGridPoints(
+                xi_f=xi_f, insertBoundaryLayers=insertBoundaryLayers,
+                boundaryLayerWidth=boundaryLayerWidth
+            )
 
-    def setTrappedPassingBoundaryLayerGrid(self, xi0Trapped=None, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3,
-                                           dxiPassMin=None, NxiInvGammaMax=None, passGrowth=None, refineNegative=False):
+
+    def setRefinedPitchGridAtXi1(self, dxiMax=None, dxiAtXi1=None, NxiInvGammaMax=None, growthFactor=1.2,
+                                 refineXiMinus1=False, xi_f=None, insertBoundaryLayers=True,
+                                 boundaryLayerWidth=1e-4):
+        """
+        Use a pitch grid refined towards xi0 = 1, with a narrow cell around
+        each trapped-passing boundary.
+
+        The grid to refine is either uniform, with cells no wider than
+        ``dxiMax``, or given by the faces ``xi_f``. Its cells near xi0 = 1
+        are replaced by cells that start with the width ``dxiAtXi1`` at
+        xi0 = 1 and grow by the factor ``growthFactor``, until they are as
+        wide as the cells of the given grid (see
+        :py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1`). DREAM then
+        inserts the trapped-passing boundary layers into the result.
+
+        :param float dxiMax:                Width of the uniform grid to refine (alternative to ``xi_f``).
+        :param float dxiAtXi1:              Width of the cell at xi0 = 1.
+        :param int NxiInvGammaMax:          Alternative to ``dxiAtXi1``: choose ``dxiAtXi1`` so that
+                                            ``NxiInvGammaMax`` cells cover 1 - xi0 < 1/gamma_max, with
+                                            gamma_max = sqrt(1+pmax^2). This is the pitch,
+                                            1 - xi0 = 1 - p/(gamma+1) ~ 1/gamma, at which knock-on
+                                            electrons of momentum pmax are created by primaries moving
+                                            along the field. The runaway beam is typically narrower.
+        :param float growthFactor:          Size ratio (> 1) of neighbouring refined cells.
+        :param bool refineXiMinus1:         If ``True``, also refine towards xi0 = -1.
+        :param xi_f:                        Faces of the pitch grid to refine (alternative to ``dxiMax``).
+        :param bool insertBoundaryLayers:   Insert cells around the trapped-passing boundaries.
+        :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary.
+        """
+        self.xigrid.setRefinedGridAtXi1(
+            dxiMax=dxiMax, dxiAtXi1=dxiAtXi1, NxiInvGammaMax=NxiInvGammaMax,
+            growthFactor=growthFactor, refineXiMinus1=refineXiMinus1, xi_f=xi_f,
+            insertBoundaryLayers=insertBoundaryLayers, boundaryLayerWidth=boundaryLayerWidth
+        )
+
+    def setTrappedPassingBoundaryLayerGrid(self, xi0Trapped=None, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3):
         """
         Designs a custom pitch grid which places tight grid cells 
         straddling each trapped-passing boundary, so that these
@@ -157,32 +201,10 @@ class MomentumGrid:
                                             between (+/-) the minimum xi0Trapped and xi0=0
         :param float boundaryLayerWidth:    Width in pitch of the grid cell containing each
                                             trapped-passing boundary, typically << 1
-        :param float dxiPassMin:            If given, refine the passing region towards xi0 = 1: the cell at
-                                            xi0 = 1 has width dxiPassMin, and the following cells grow by the
-                                            factor passGrowth until they reach the width
-                                            min((1-max(xi0Trapped))/NxiPass, dxiMax). The rest of the passing
-                                            region is filled with uniform cells no wider than this and no narrower
-                                            than the last refined cell. The kernel stops with an error if
-                                            dxiPassMin is too large for any cell to be refined.
-        :param int NxiInvGammaMax:          Alternative to dxiPassMin: choose dxiPassMin so that NxiInvGammaMax
-                                            cells cover 1 - xi0 < 1/gamma_max, with gamma_max = sqrt(1+pmax^2).
-                                            For gamma >> 1, 1/gamma is approximately 1 - xi0 of the
-                                            Rosenbluth-Putvinski avalanche source, and an estimate of the pitch
-                                            width of the runaway beam, at the highest momentum of the grid.
-        :param float passGrowth:            Size ratio (> 1) of neighbouring cells in the refined passing region
-                                            (default: 1.2).
-        :param bool refineNegative:         If ``True``, also refine the passing region towards xi0 = -1
-                                            (by default, only xi0 = 1 is refined).
         """
         if xi0Trapped is None:
-            self.xigrid.setTrappedPassingBoundaryLayerGrid(
-                dxiMax=dxiMax, NxiPass=NxiPass, NxiTrap=NxiTrap, boundaryLayerWidth=boundaryLayerWidth,
-                dxiPassMin=dxiPassMin, NxiInvGammaMax=NxiInvGammaMax, passGrowth=passGrowth, refineNegative=refineNegative
-            )
+            self.xigrid.setTrappedPassingBoundaryLayerGrid(dxiMax=dxiMax, NxiPass=NxiPass, NxiTrap=NxiTrap, boundaryLayerWidth=boundaryLayerWidth)
         else:
-            if dxiPassMin is not None or NxiInvGammaMax is not None or passGrowth is not None or refineNegative:
-                raise DREAMException("MomentumGrid {}: Refinement of the passing region is not supported when 'xi0Trapped' is given.".format(self.name))
-
             # Old method, which requires prior knowledge of 'xi0Trapped'
             if type(xi0Trapped)==list:
                 xi0Trapped = np.array(xi0Trapped)

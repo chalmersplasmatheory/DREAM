@@ -1,5 +1,6 @@
 #ifndef _DREAM_FVM_P_XI_GRID_XI_CUSTOM_GRID_GENERATOR_HPP
 #define _DREAM_FVM_P_XI_GRID_XI_CUSTOM_GRID_GENERATOR_HPP
+#include <vector>
 #include "FVM/FVMException.hpp"
 #include "FVM/Grid/MomentumGrid.hpp"
 #include "FVM/Grid/RadialGrid.hpp"
@@ -8,12 +9,18 @@
 namespace DREAM::FVM::PXiGrid {
     class XiCustomGridGenerator : public XiGridGenerator {
     private:
-        real_t *xif_provided;
+        std::vector<real_t> xif_provided;
         len_t nxi;
+        // Insert cells around the trapped-passing boundaries (see XiBoundaryLayers)
+        bool insertBoundaryLayers;
+        real_t boundaryLayerWidth;
 
         bool initialized = false;
     public:
-        XiCustomGridGenerator(const real_t *xi_f, const len_t nxi);
+        XiCustomGridGenerator(
+            const real_t *xi_f, const len_t nxi,
+            const bool insertBoundaryLayers=false, const real_t boundaryLayerWidth=0
+        );
 
         virtual len_t GetNxi() const { return this->nxi; }
 

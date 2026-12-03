@@ -25,6 +25,7 @@ namespace DREAM {
 			WARNING_RESIDUAL_NOT_CONVERGED,
             WARNING_ABLATION_RATE_NOT_VALID,
             WARNING_ION_DENSITY_TOO_SMALL,
+            WARNING_ASYMMETRIC_TRAPPED_PITCH_GRID,
 
             // [Must always come last]
             MESSAGE_LAST

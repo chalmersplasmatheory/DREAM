@@ -11,6 +11,7 @@
 #include "FVM/Grid/PXiGrid/PBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformThetaGridGenerator.hpp"
@@ -61,15 +62,13 @@ void SimulationGenerator::DefineOptions_KineticGrid(const string& mod, Settings 
     // custom grids
     s->DefineSetting(mod + "/p_f",  "Grid points of the momentum flux grid", 0, (real_t*) nullptr);
     s->DefineSetting(mod + "/xi_f", "Grid points of the pitch flux grid", 0, (real_t*) nullptr);
+    s->DefineSetting(mod + "/insertboundarylayers", "Insert a cell of width 'boundarylayerwidth' around each trapped-passing boundary into the custom pitch grid", (bool)false);
    
    // trapped grid
    s->DefineSetting(mod + "/dximax", "Maximum allowed grid spacing (trapped/passing grid)", (real_t)2);
    s->DefineSetting(mod + "/nxipass", "Number of grid points between xi0Trapped_max and +1", (int_t)1);
    s->DefineSetting(mod + "/nxitrap", "Number of grid points between 0 and xi0Trapped_min", (int_t)1);
    s->DefineSetting(mod + "/boundarylayerwidth", "Width of the grid cell containing each trapped-passing boundary (typically << 1)", (real_t)1e-3);
-   s->DefineSetting(mod + "/dxipassmin", "Width of the pitch cell at xi=1 when refining the passing region (trapped/passing grid; 0 = no refinement)", (real_t)0);
-   s->DefineSetting(mod + "/passgrowth", "Size ratio of neighbouring cells in the refined passing region (trapped/passing grid)", (real_t)1.2);
-   s->DefineSetting(mod + "/refinenegative", "Also refine the passing region towards xi=-1 (trapped/passing grid)", (bool)false);
 }
 
 /**
@@ -297,7 +296,9 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
         case OptionConstants::PXIGRID_XITYPE_CUSTOM:{
             len_t len_xif;
             const real_t *xi_f = s->GetRealArray(mod + "/xi_f", 1, &len_xif);
-            xgg = new FVM::PXiGrid::XiCustomGridGenerator(xi_f, len_xif-1);
+            bool insertBL = s->GetBool(mod + "/insertboundarylayers");
+            real_t width  = s->GetReal(mod + "/boundarylayerwidth");
+            xgg = new FVM::PXiGrid::XiCustomGridGenerator(xi_f, len_xif-1, insertBL, width);
         } break;
 
         case OptionConstants::PXIGRID_XITYPE_TRAPPED: {
@@ -305,13 +306,8 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
             len_t nxiPass = s->GetInteger(mod + "/nxipass");
             len_t nxiTrap = s->GetInteger(mod + "/nxitrap");
             real_t width  = s->GetReal(mod + "/boundarylayerwidth");
-            real_t dxiPassMin = s->GetReal(mod + "/dxipassmin");
-            real_t passGrowth = s->GetReal(mod + "/passgrowth");
-            bool refineNeg    = s->GetBool(mod + "/refinenegative");
 
-            xgg = new FVM::PXiGrid::XiTrappedPassingBoundaryLayerGridGenerator(
-                dxiMax, nxiPass, nxiTrap, width, dxiPassMin, passGrowth, refineNeg
-            );
+            xgg = new FVM::PXiGrid::XiTrappedPassingBoundaryLayerGridGenerator(dxiMax, nxiPass, nxiTrap, width);
         } break;
 
         default:
@@ -325,3 +321,49 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
     return new FVM::PXiGrid::PXiMomentumGrid(pxmgg, 0, rgrid);
 }
 
+
+/**
+ * Warn if a custom pitch grid is not mirror symmetric in the trapped
+ * region. There, the distribution in each cell with xi0 < 0 is set by
+ * interpolating it at -xi0 between the cells with xi0 > 0 (see
+ * PXiInternalTrapping), which is exact only on a symmetric grid. This
+ * must be called after the grids have been built.
+ *
+ * s:           Settings object.
+ * hottailGrid: The (built) hot-tail grid, or nullptr.
+ * runawayGrid: The (built) runaway grid, or nullptr.
+ */
+void SimulationGenerator::VerifyTrappedPitchGridSymmetry(
+    Settings *s, FVM::Grid *hottailGrid, FVM::Grid *runawayGrid
+) {
+    auto isAsymmetric = [s](const string& mod, FVM::Grid *grid) {
+        if (grid == nullptr)
+            return false;
+        if ((enum OptionConstants::momentumgrid_type)s->GetInteger(mod + "/type") != OptionConstants::MOMENTUMGRID_TYPE_PXI)
+            return false;
+        if ((enum OptionConstants::pxigrid_xitype)s->GetInteger(mod + "/xigrid") != OptionConstants::PXIGRID_XITYPE_CUSTOM)
+            return false;
+
+        // The pitch grid is the same at all radii
+        const FVM::MomentumGrid *mg = grid->GetMomentumGrid(0);
+        const FVM::RadialGrid *rg = grid->GetRadialGrid();
+        return !FVM::PXiGrid::XiBoundaryLayers::IsSymmetricInTrappedRegion(
+            mg->GetP2_f(), mg->GetNp2(), rg->GetXi0TrappedBoundary(), rg->GetNr()
+        );
+    };
+
+    // The warning is printed only once per run, so it names all grids
+    string grids;
+    if (isAsymmetric(HOTTAILGRID, hottailGrid))
+        grids = HOTTAILGRID;
+    if (isAsymmetric(RUNAWAYGRID, runawayGrid))
+        grids += (grids.empty() ? "" : " and ") + string(RUNAWAYGRID);
+
+    if (!grids.empty())
+        DREAM::IO::PrintWarning(
+            DREAM::IO::WARNING_ASYMMETRIC_TRAPPED_PITCH_GRID,
+            "%s: The custom pitch grid is not mirror symmetric in the trapped region. "
+            "There, f at xi0 < 0 is interpolated from xi0 > 0, which is exact only "
+            "on a symmetric grid.", grids.c_str()
+        );
+}

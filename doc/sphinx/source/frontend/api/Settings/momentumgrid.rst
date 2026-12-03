@@ -83,7 +83,7 @@ follows:
   is too large, the solution can behave weirdly close to the trapped-passing
   boundary.
 * The passing regions, :math:`\max\xi_{0,{\rm T}} < |\xi_0| \leq 1`, are
-  split into ``NxiPass`` uniform cells each (unless refined, see below).
+  split into ``NxiPass`` uniform cells each.
 * The deeply trapped region, :math:`|\xi_0| < \min\xi_{0,{\rm T}}`, is split
   into ``NxiTrap`` uniform cells on each side of :math:`\xi_0=0`.
 * Finally, every cell wider than ``dxiMax`` (e.g. between the boundary layers
@@ -91,24 +91,6 @@ follows:
 
 The number of pitch cells is therefore determined by DREAM, and can be read
 from the output, e.g. as ``do.grid.hottail.xi.size``.
-
-Runaway electrons are often concentrated very close to :math:`\xi_0=1`. For
-example, the Rosenbluth-Putvinski avalanche source lies at
-:math:`1-\xi_0\approx 1/\gamma` for :math:`\gamma\gg 1`. A uniform passing
-region can only resolve this with a large ``NxiPass``. The passing region can
-instead be refined towards :math:`\xi_0=1` by giving ``dxiPassMin``, the width of the
-cell at :math:`\xi_0=1`. The following cells grow by the factor
-``passGrowth`` (default 1.2) until they reach the width
-:math:`\min[(1-\max\xi_{0,{\rm T}})/n_{\xi,\rm pass}, \Delta\xi_{\rm max}]`,
-where :math:`\Delta\xi_{\rm max}` is ``dxiMax``, and the rest of the passing
-region is filled with uniform cells. Alternatively, ``NxiInvGammaMax`` sets
-``dxiPassMin`` so that ``NxiInvGammaMax`` cells cover
-:math:`1-\xi_0 < 1/\gamma_{\rm max}`, where :math:`\gamma_{\rm max}` is the
-Lorentz factor at the maximum momentum of the grid. Only :math:`\xi_0=1` is
-refined, unless ``refineNegative=True``. The trapped region is not affected.
-In cylindrical geometry, :math:`\xi_{0,{\rm T}}=0` at all radial grid points,
-so the grid has no boundary layers and reduces to a pitch grid refined towards
-:math:`\xi_0=1`.
 
 .. note::
 
@@ -128,8 +110,68 @@ Example
    ...
    ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax=1e-3, boundaryLayerWidth=1e-4)
 
-Example: refinement towards :math:`\xi_0=1`
-*******************************************
+Boundary layers in a custom pitch grid
+**************************************
+The boundary layers can also be inserted into any custom pitch grid, by
+passing ``insertBoundaryLayers=True`` to
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`. DREAM then
+places each :math:`\pm\xi_{0,{\rm T}}` in a narrow cell, of width about
+``boundaryLayerWidth`` (boundaries that are very close may share a cell), and
+changes the given grid as follows:
+
+* In the trapped region at :math:`\xi_0<0`, the faces are replaced by the
+  mirror image of those at :math:`\xi_0>0`. There, the distribution function
+  is set equal to that at :math:`-\xi_0`, so these cells do not add
+  resolution.
+* Faces of this grid next to the boundary layer cells may be moved or
+  removed, but no cell is made wider than the cells of this grid it overlaps.
+  Elsewhere, and at :math:`\xi_0 = -1, 0, 1`, the faces are kept (unless
+  they lie inside a boundary layer cell).
+
+The number of pitch cells is therefore known only from the output, but
+the grid grows by at most four cells per radial grid point compared with the
+grid from the first step.
+The boundary layer cells should be narrow enough to have a negligible
+volume; a width of about :math:`10^{-4}` (the default) is typically
+sufficient.
+
+Refinement towards :math:`\xi_0=1`
+**********************************
+Runaway electrons are often concentrated very close to :math:`\xi_0=1`, in a
+beam that becomes narrower in pitch as the momentum increases. A uniform pitch
+grid can only resolve this with very many cells. The method
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`
+refines a pitch grid towards :math:`\xi_0=1`. The grid to refine is either
+uniform, with cells no wider than ``dxiMax``, or any grid given by its faces
+``xi_f``. Its cells near :math:`\xi_0=1` are replaced by cells that start
+with the width ``dxiAtXi1`` at :math:`\xi_0=1` and grow by the factor
+``growthFactor`` (default 1.2), until they are as wide as the cells of the
+given grid. The face of the given grid next to the refined cells may be
+moved, so that the cell widths keep increasing, and the rest of the given grid
+is kept. With ``refineXiMinus1=True``, the grid is also refined towards
+:math:`\xi_0=-1`.
+The boundary layers are then inserted as described above (unless
+``insertBoundaryLayers=False``). The faces can also be generated without a
+momentum grid, with :py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1`.
+
+Since the cell widths grow geometrically, ``dxiAtXi1`` should be set by the
+narrowest beam, at the largest momenta.
+
+If the beam width is not known in advance, ``NxiInvGammaMax`` can be given
+instead of ``dxiAtXi1``. It sets ``dxiAtXi1`` so that ``NxiInvGammaMax``
+cells cover :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where
+:math:`\gamma_{\rm max}` is the Lorentz factor at the maximum momentum of the
+grid. This scale follows from the kinematics of large-angle collisions: a
+knock-on electron of momentum :math:`p` created by a primary moving along the
+magnetic field, as in the Rosenbluth-Putvinski source, has
+:math:`\xi_0 = p/(\gamma+1)`, i.e. :math:`1-\xi_0 \approx 1/\gamma` for
+:math:`p \gg 1`. Since it depends only on ``pmax``, the same
+``NxiInvGammaMax`` gives a similar resolution of the beam when ``pmax`` is
+changed. The width of the runaway beam can be several times smaller than
+:math:`1/\gamma`, depending on the electric field, the plasma composition and
+how the secondaries are created, so the number of cells across the beam is
+smaller than ``NxiInvGammaMax``.
+
 .. code-block:: python
 
    ds = DREAMSettings()
@@ -138,20 +180,16 @@ Example: refinement towards :math:`\xi_0=1`
    ds.runawaygrid.setNp(200)
    ds.runawaygrid.setPmax(300)
 
-   # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2),
-   # so 1/gamma_max ~ 3.3e-3). Away from xi0 = 1, the cells grow by a factor
-   # 1.2 until they reach the width dxiMax.
-   ds.runawaygrid.setTrappedPassingBoundaryLayerGrid(
-       dxiMax=0.1, boundaryLayerWidth=1e-4,
-       NxiInvGammaMax=8, passGrowth=1.2)
+   # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2))
+   ds.runawaygrid.setRefinedPitchGridAtXi1(dxiMax=0.02, NxiInvGammaMax=8)
 
-   # Alternatively, give the width of the cell at xi0 = 1 directly, and
-   # refine towards xi0 = -1 as well (e.g. if the electric field is negative)
-   ds.runawaygrid.setTrappedPassingBoundaryLayerGrid(
-       dxiMax=0.1, boundaryLayerWidth=1e-4,
-       dxiPassMin=2e-4, refineNegative=True)
+   # Alternatively, give the width of the cell at xi0 = 1, and refine
+   # towards xi0 = -1 as well
+   ds.runawaygrid.setRefinedPitchGridAtXi1(dxiMax=0.02, dxiAtXi1=2e-4, refineXiMinus1=True)
 
-Only one of ``dxiPassMin`` and ``NxiInvGammaMax`` may be given.
+   # Refine a given pitch grid
+   xi_f = np.sin(np.linspace(-np.pi/2, np.pi/2, 41))
+   ds.runawaygrid.setRefinedPitchGridAtXi1(xi_f=xi_f, NxiInvGammaMax=8)
 
 Object documentation
 --------------------
