@@ -109,12 +109,14 @@ def run(args):
                 success = False
 
     # The bicubic spline of psi has an error of order h^4, 1e-9 in psi_n on
-    # this grid; G-EQDSK stores 10 significant digits.
+    # this grid; G-EQDSK stores 10 significant digits. Both flux checks
+    # below carry this error.
+    TOLERANCE = 1e-8
     for name, eq in luke.items():
         sign = -1 if 'reversed' in name else 1
         R, Z = eq['ptx'] + eq['Rp'][0], eq['pty'] + eq['Zp'][0]
         err = np.amax(np.abs(psiExact(R, Z)/PSI_EDGE - psi_n[None,:]))
-        if err > 1e-8:
+        if err > TOLERANCE:
             dreamtests.print_error(f"{name}: traced points are off their flux level by up to {err:.2e} in psi_n.")
             success = False
 
@@ -127,7 +129,7 @@ def run(args):
         Rp, Zp, r = eq['Rp'][0], eq['Zp'][0], eq['ptx'][0,:]
         psi = sign*eq['psi_apRp'].ravel()/eq['ptx'][0,-1]*Rp/(2*np.pi)
         err = np.amax(np.abs(psi - psiExact(Rp+r, Zp+0*r)))/abs(PSI_EDGE)
-        if err > 1e-7:
+        if err > TOLERANCE:
             dreamtests.print_error(f"{name}: the flux in psi_apRp differs from the exact flux by up to {err:.2e} of psi_edge.")
             success = False
 
