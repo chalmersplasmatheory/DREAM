@@ -150,34 +150,26 @@ class EqBase:
             raise ValueError(msg)
 
         if theta is not None:
-            _theta = np.arctan2(R-self.R0, Z-self.Z0)
-            #_theta[-1] = _theta[0] + 2*np.pi
-            i = -1
-            while _theta[i] < 0:
-                _theta[i] += 2*np.pi
-                i -= 1
+            # Geometric angle about (R0, Z0), from +Z towards +R. Unwrap it,
+            # since the contour can start anywhere, also across the jump of
+            # arctan2 below the axis, and run in either direction.
+            _theta = np.unwrap(np.arctan2(R-self.R0, Z-self.Z0))
+            if _theta[-1] < _theta[0]:
+                _theta, R, Z = _theta[::-1], R[::-1], Z[::-1]
+            if not np.isclose(_theta[-1]-_theta[0], 2*np.pi):
+                raise ValueError(f'The flux surface psi_n={psi_n} does not encircle (R0, Z0) once.')
 
-            for i in range(1, _theta.size):
-                # The contour finding routine may sometimes give us the
-                # same point multiple times, so we have to remove them
-                # manually...
-                if _theta[i] == _theta[i-1]:
-                    _tt = np.zeros((_theta.size-1,))
-                    _tt[:i] = _theta[:i]
-                    _tt[i:] = _theta[(i+1):]
-
-                    _r = np.zeros((_theta.size-1,))
-                    _r[:i] = R[:i]
-                    _r[i:] = R[(i+1):]
-
-                    _z = np.zeros((_theta.size-1,))
-                    _z[:i] = Z[:i]
-                    _z[i:] = Z[(i+1):]
-
-                    _theta = _tt
-                    R = _r
-                    Z = _z
-                    break
+            # The contour finding routine may give the same point more than
+            # once, or two points a roundoff apart where the level equals a
+            # grid value. A surface that is not star-shaped about (R0, Z0)
+            # cannot be described by this angle.
+            dtheta = np.diff(_theta)
+            tol = 1e-12
+            if np.any(dtheta < -tol):
+                raise ValueError(f'The flux surface psi_n={psi_n} is not star-shaped about (R0, Z0).')
+            keep = np.concatenate(([True], dtheta > tol))
+            _theta, R, Z = _theta[keep], R[keep], Z[keep]
+            R[-1], Z[-1] = R[0], Z[0]
 
             _R = CubicSpline(_theta, R, bc_type='periodic')
             _Z = CubicSpline(_theta, Z, bc_type='periodic')
