@@ -399,9 +399,19 @@ bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
  */
 bool Grid::CheckRadialCoordinateFromOutboardPoint() {
     namespace FVM = DREAM::FVM;
-    // theta = 0 lies at the angle 'shift' from the outboard midplane
-    for (const real_t shift : {2.0, M_PI}) {
-        const std::string path = WriteShiftedCircularLUKE(shift);
+    // theta = 0 lies at the angle 'shift' from the outboard midplane. In the
+    // last case it turns from inboard to outboard with radius, so r first
+    // decreases and then increases.
+    const struct {
+        const char *name;
+        std::function<real_t(real_t)> shift;
+    } cases[] = {
+        {"2", [](real_t) { return 2.0; }},
+        {"pi", [](real_t) { return M_PI; }},
+        {"pi (1 - r)", [](real_t r) { return M_PI * (1 - r); }}
+    };
+    for (const auto &c : cases) {
+        const std::string path = WriteShiftedCircularLUKE(c.shift);
         const struct TemporaryFile {
             const std::string &path;
             ~TemporaryFile() { std::remove(path.c_str()); }
@@ -423,12 +433,12 @@ bool Grid::CheckRadialCoordinateFromOutboardPoint() {
         } catch (const FVM::FVMException &ex) {
             rejected = std::string(ex.what()).find("must increase") != std::string::npos;
             if (!rejected) {
-                PrintError("theta = 0 at %g rad from outboard: unexpected error: %s", shift, ex.what());
+                PrintError("theta = 0 at %s rad from outboard: unexpected error: %s", c.name, ex.what());
                 return false;
             }
         }
         if (!rejected) {
-            PrintError("A LUKE file with theta = 0 at %g rad from outboard was accepted.", shift);
+            PrintError("A LUKE file with theta = 0 at %s rad from outboard was accepted.", c.name);
             return false;
         }
     }
