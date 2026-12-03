@@ -14,6 +14,7 @@
 #include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
 #include "FVM/Grid/PXiGrid/PXiMomentumGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiUniformGridGenerator.hpp"
 #include "UnitTest.hpp"
 #include "Grid.hpp"
 
@@ -172,6 +173,147 @@ bool Grid::CheckDeeplyTrappedVolume() {
     return false;
 }
 /**
+ * Write a circular LUKE equilibrium with the outboard midplane, where B is
+ * minimal, at theta = -thetaShift. Returns an empty string on failure.
+ */
+static std::string WriteShiftedCircularLUKE(real_t thetaShift) {
+    constexpr len_t nTheta = 64, nRadius = 17;
+    constexpr double R0 = 3.0;
+    std::array<double, nTheta> theta;
+    std::array<double, nRadius> psi{};
+    std::array<double, nTheta * nRadius> R, Z, Bx, By, Bphi;
+    for (len_t j = 0; j < nTheta; j++) {
+        theta[j] = 2 * M_PI * j / nTheta;
+        const double t = theta[j] + thetaShift;
+        for (len_t i = 0; i < nRadius; i++) {
+            const double r = i / double(nRadius - 1);
+            const len_t k = j * nRadius + i;
+            R[k] = r * std::cos(t);
+            Z[k] = r * std::sin(t);
+            Bphi[k] = R0 / (R0 + R[k]);
+            const double Bp = 0.2 * r / (R0 + R[k]);
+            Bx[k] = -Bp * std::sin(t);
+            By[k] = Bp * std::cos(t);
+        }
+    }
+
+    const char *tmpdir = std::getenv("TMPDIR");
+    std::string path = tmpdir && *tmpdir ? tmpdir : "/tmp";
+    path += "/dream-grid-XXXXXX.h5";
+    const int fd = mkstemps(path.data(), 3);
+    if (fd < 0)
+        return "";
+    close(fd);
+
+    const std::unique_ptr<SFile> sf(SFile::Create(path, SFILE_MODE_WRITE));
+    const sfilesize_t dims[] = {nTheta, nRadius};
+    sf->CreateStruct("equil");
+    sf->WriteString("equil/id", "shifted circular");
+    sf->WriteScalar("equil/Rp", R0);
+    sf->WriteScalar("equil/Zp", 0);
+    sf->WriteList("equil/psi_apRp", psi.data(), nRadius);
+    sf->WriteList("equil/theta", theta.data(), nTheta);
+    sf->WriteMultiArray("equil/ptx", R.data(), 2, dims);
+    sf->WriteMultiArray("equil/pty", Z.data(), 2, dims);
+    sf->WriteMultiArray("equil/ptBx", Bx.data(), 2, dims);
+    sf->WriteMultiArray("equil/ptBy", By.data(), 2, dims);
+    sf->WriteMultiArray("equil/ptBPHI", Bphi.data(), 2, dims);
+    sf->Close();
+    return path;
+}
+
+/**
+ * Moving theta = 0 across the B minimum relabels the same field, so V' and
+ * the bounce averages must not change. In one labelling theta_Bmin > theta_Bmax,
+ * and trapped orbits are stored with theta_b1 > theta_b2.
+ */
+bool Grid::CheckWrappedTrappedOrbitVolume() {
+    namespace FVM = DREAM::FVM;
+    const real_t shift = 0.05;
+    const std::string paths[] = {WriteShiftedCircularLUKE(-shift), WriteShiftedCircularLUKE(shift)};
+    const struct TemporaryFiles {
+        const std::string *paths;
+        ~TemporaryFiles() { for (len_t k = 0; k < 2; k++) std::remove(paths[k].c_str()); }
+    } files{paths};
+    if (paths[0].empty() || paths[1].empty()) {
+        PrintError("Unable to create a temporary LUKE equilibrium.");
+        return false;
+    }
+
+    const len_t nr = 4, nxi = 10;
+    {
+        std::unique_ptr<FVM::RadialGrid> radial[2];
+        std::unique_ptr<FVM::Grid> grid[2];
+        for (len_t k = 0; k < 2; k++) {
+            radial[k] = std::make_unique<FVM::RadialGrid>(
+                new FVM::NumericBRadialGridGenerator(nr, 0, 0.9, paths[k])
+            );
+            auto *momentum = new FVM::PXiGrid::MomentumGridGenerator(
+                new FVM::PXiGrid::PUniformGridGenerator(2, 0, 2),
+                new FVM::PXiGrid::XiUniformGridGenerator(nxi)
+            );
+            grid[k] = std::make_unique<FVM::Grid>(
+                radial[k].get(), new FVM::PXiGrid::PXiMomentumGrid(momentum, 0, radial[k].get())
+            );
+            grid[k]->Rebuild(0);
+        }
+
+        // V' and the bounce averages a p-xi grid stores (except {xi}, which
+        // vanishes on trapped orbits), on the distribution grid and on the
+        // radial, p and xi flux grids. Cells whose trapped flag differs between
+        // the labellings (pitch within roundoff of xi0T) are skipped.
+        struct Quantity {
+            const char *name;
+            const real_t *(FVM::Grid::*get)(const len_t) const;
+            int face;  // 0: distribution grid, 1: p flux grid, 2: xi flux grid, 3: radial flux grid
+        };
+        const Quantity quantities[] = {
+            {"V'", &FVM::Grid::GetVp, 0}, {"V'_f1", &FVM::Grid::GetVp_f1, 1}, {"V'_f2", &FVM::Grid::GetVp_f2, 2},
+            {"V'_fr", &FVM::Grid::GetVp_fr, 3},
+            {"{xi^2/B}_f1", &FVM::Grid::GetBA_xi2OverB_f1, 1}, {"{xi^2/B}_f2", &FVM::Grid::GetBA_xi2OverB_f2, 2},
+            {"{B^3}_f1", &FVM::Grid::GetBA_B3_f1, 1}, {"{B^3}_f2", &FVM::Grid::GetBA_B3_f2, 2}
+        };
+        const len_t np = 2;
+        for (const Quantity &q : quantities)
+            for (len_t ir = 0; ir < nr + (q.face == 3); ir++) {
+                const real_t *a = ((*grid[0]).*q.get)(ir), *b = ((*grid[1]).*q.get)(ir);
+                const len_t n1 = np + (q.face == 1), n2 = nxi + (q.face == 2);
+                real_t scale = 0;
+                for (len_t k = 0; k < n1*n2; k++)
+                    scale = std::max(scale, std::abs(a[k]));
+                for (len_t j = 0; j < n2; j++)
+                    for (len_t i = 0; i < n1; i++) {
+                        auto trapped = [&](const FVM::Grid &g) {
+                            switch (q.face) {
+                                case 0: return g.IsTrapped(ir, i, j);
+                                case 1: return g.IsTrapped_f1(ir, i, j);
+                                case 2: return g.IsTrapped_f2(ir, i, j);
+                                default: return g.IsTrapped_fr(ir, i, j);
+                            }
+                        };
+                        if (trapped(*grid[0]) != trapped(*grid[1]))
+                            continue;
+                        const real_t ref = a[j*n1 + i], wrapped = b[j*n1 + i];
+                        // Bounce points are found to 1e-7*(1+|theta|), so the two labellings
+                        // differ by about N*delta/W ~ 30*7e-7/0.3 ~ 7e-5 for N = 30 trapped
+                        // quadrature points and orbit widths W above 0.3.
+                        if (std::abs(wrapped - ref) > 1e-4 * scale) {
+                            PrintError(
+                                "%s at ir = " LEN_T_PRINTF_FMT ", i = " LEN_T_PRINTF_FMT
+                                ", j = " LEN_T_PRINTF_FMT " changes from %.8g to %.8g when theta = 0 moves across B_min.",
+                                q.name, ir, i, j, ref, wrapped
+                            );
+                            return false;
+                        }
+                    }
+            }
+    }
+
+    PrintOK("V' and bounce averages do not depend on where theta = 0 lies relative to B_min.");
+    return true;
+}
+
+/**
  * Run all Grid tests.
  * Returns 'true' if all tests passed. 'false' otherwise.
  */
@@ -193,6 +335,9 @@ bool Grid::Run(bool) {
         success = false;
 
     if (!CheckDeeplyTrappedVolume())
+        success = false;
+
+    if (!CheckWrappedTrappedOrbitVolume())
         success = false;
 
     // TODO
