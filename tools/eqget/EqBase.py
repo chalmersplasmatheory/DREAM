@@ -651,13 +651,19 @@ class EqBase:
         psi_n = np.linspace(0, 1, npsi+1)[1:]
 
         Rp, Zp = self.R0, self.Z0
-        psi_apRp = 2*np.pi * self.psi(Rp+self.rho(psi_n), self.Z0) * self.a_minor / Rp
 
         ptx = np.zeros((psi_n.size, ntheta))
         pty = np.zeros((psi_n.size, ntheta))
         for i in range(npsi):
             ptx[i,:], pty[i,:] = self.get_flux_surface(psi_n[i], theta=theta)
 
+        # DREAM divides psi_apRp by the outboard minor radius of the last
+        # surface (ptx at theta = 0) and expects 2*pi*psi/Rp, with psi the
+        # poloidal flux per radian, taken where ptx is (COCOS >= 11 stores
+        # the total flux)
+        psi = self.psi(ptx[:,0], pty[:,0], grid=False)
+        psi /= (2*np.pi)**self.cocos()['exp_Bp']
+        psi_apRp = 2*np.pi * psi * (ptx[-1,0]-Rp) / Rp
 
         ptBx = self.get_Br(ptx, pty)
         ptBy = self.get_Bz(ptx, pty)
