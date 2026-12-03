@@ -89,12 +89,18 @@ void NBIHandler::ConfigureFromSettings(
         this->energy_fractions[i] = energy_fractions[i];
     }
 
-    // Compute the beam basis vectors e1 and e2. The beam is sampled along its full
-    // length from P0 (s = 0) to s_max; samples in vacuum are skipped in the deposition.
-    this->s_start = 0;
-    this->s_stop = s_max;
+    // Compute the beam basis vectors e1 and e2 and the start and stop of the beam in beam coordinates, initialized to extreme values
+    this->s_start = 1e10;
+    this->s_stop = 0;
     PrecomputeBeamBasisVectors();
     PrecomputeFluxSurfaces();
+
+    if (s_start > s_stop) 
+        throw DREAMException("Beam does not intersect with any flux surface.");
+    if (s_max < s_stop) 
+        throw DREAMException("Beam does not extend all the way through the plasma.");
+    if (s_start < 0) 
+        throw DREAMException("Beam starts in the plasma (s_start < 0).");
 
     this->j_B_profile = j_B_profile;
     this->Power_Profile = Power_Profile;
@@ -129,22 +135,6 @@ void NBIHandler::ConfigureFromSettings(
     //Precompute the ir-flux surface mapping
     PrecomputeBeamMapLUT();
 
-    // Check that every pencil beam starts and ends outside the plasma (vacuum = nr),
-    // and that at least one sample lies inside the plasma
-    bool hitsPlasma = false;
-    for (len_t it = 0; it < n_beam_theta; ++it) {
-        for (len_t irad = 0; irad < n_beam_radius; ++irad) {
-            if (ir_lut[lut_index(it, irad, 0)] != nr)
-                throw DREAMException("NBI: Beam starts inside the plasma. Move P0 outside the plasma.");
-            if (ir_lut[lut_index(it, irad, n_beam_s - 1)] != nr)
-                throw DREAMException("NBI: Beam does not extend all the way through the plasma. Increase s_max.");
-            for (len_t is = 0; is < n_beam_s; ++is)
-                if (ir_lut[lut_index(it, irad, is)] != nr)
-                    hitsPlasma = true;
-        }
-    }
-    if (!hitsPlasma)
-        throw DREAMException("NBI: Beam does not intersect the plasma.");
 
     // Trapezoidal integration to get total beam current, if a jB_profile is set
     this->I_B = 0.0;
@@ -200,7 +190,7 @@ real_t NBIHandler::Calculate_jB_IB(real_t r_B, real_t theta_B) {
 }
 
 /**
- * Precomputes the flux surfaces in R and Z.
+ * Precomputes the flux surfaces in R and Z. Also find the start and end of the beam in beam coordinates.
  */
 void NBIHandler::PrecomputeFluxSurfaces() {
 
@@ -212,6 +202,25 @@ void NBIHandler::PrecomputeFluxSurfaces() {
             real_t R = R0 + radialGrid->GetFluxSurfaceRMinusR0_theta(ir, theta);
             real_t Z = radialGrid->GetFluxSurfaceZMinusZ0_theta(ir, theta);
             cachedFluxSurfaces[ir][itheta] = {R, Z};
+
+            real_t nphi = 200;
+            real_t dphi = 2.0 * M_PI / nphi;
+            if (ir == nr) {
+                for (real_t iphi = 0; iphi < nphi; ++iphi) {
+                    real_t phi = iphi * dphi;
+                    real_t x = R * std::cos(phi);
+                    real_t y = R * std::sin(phi);
+                    real_t z = Z;
+                    real_t r_B, theta_B, s_B;
+                    CartesianToCylindrical(x, y, z, r_B, theta_B, s_B);
+                    if (r_B < r_beam) {
+                        if (s_B > s_stop)
+                            s_stop = s_B;
+                        if (s_B < s_start)
+                            s_start = s_B;
+                    }
+                }
+            }
         }
     }
 }
@@ -653,6 +662,8 @@ void NBIHandler::ComputeDepositionProfile(FVM::UnknownQuantityHandler* unknowns,
                 real_t survivalProb = std::exp(-I_s);
 
                 real_t dV_beam_prime = beam_radius * d_beam_theta * d_beam_s;
+                // Model: H = jB/IB * (1/lambda) * exp(-I_s). We use the exact loss over the step instead,
+                // so no energy is lost to the discretisation.
                 real_t H_r_theta_phi = jB_divided_IB * (survivalProbBefore - survivalProb) / d_beam_s;
                 Deposition_profile[ir_now] += H_r_theta_phi;
 
