@@ -124,9 +124,9 @@ real_t RadialGridGenerator::FindMagneticFieldExtremum(
 
     // The search above covers one half plane, [0, pi] or [pi, 2*pi], chosen
     // from a guess. When it returns an edge of that half plane (theta = 0 or
-    // pi), the extremum can lie just above the edge, in the other half plane:
-    // the field then keeps decreasing (for sgn = 1) above the edge, and the
-    // stored B_min is too high. Continue the search there.
+    // pi), the extremum can lie just across the edge, in the other half
+    // plane: the field then keeps decreasing (for sgn = 1) past the edge, and
+    // the stored B_min is too high. Continue the search on that side.
     real_t edge;
     if (theta < 2*EPSABS || theta > 2*M_PI - 2*EPSABS)
         edge = 0;
@@ -145,6 +145,12 @@ real_t RadialGridGenerator::FindMagneticFieldExtremum(
     const real_t f_above = gsl_func.function(edge + d, gsl_func.params);
     if (f_above < f_edge)
         return MinimizeOnInterval(&gsl_func, edge + d, edge, edge + M_PI);
+
+    // the half plane below the edge, where theta = 0 is the same angle as 2*pi
+    const real_t lower = (edge == 0) ? M_PI : 0, upper = lower + M_PI;
+    const real_t f_below = gsl_func.function(upper - d, gsl_func.params);
+    if (f_below < f_edge)
+        return MinimizeOnInterval(&gsl_func, upper - d, lower, upper);
     return edge;
 }
 

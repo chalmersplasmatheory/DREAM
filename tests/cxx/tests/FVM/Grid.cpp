@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <unistd.h>
@@ -178,7 +179,7 @@ bool Grid::CheckDeeplyTrappedVolume() {
  * Write a circular LUKE equilibrium with the outboard midplane, where B is
  * minimal, at theta = -thetaShift. Returns an empty string on failure.
  */
-static std::string WriteShiftedCircularLUKE(real_t thetaShift) {
+static std::string WriteShiftedCircularLUKE(const std::function<real_t(real_t)> &thetaShift) {
     constexpr len_t nTheta = 64, nRadius = 17;
     constexpr double R0 = 3.0;
     std::array<double, nTheta> theta;
@@ -186,9 +187,9 @@ static std::string WriteShiftedCircularLUKE(real_t thetaShift) {
     std::array<double, nTheta * nRadius> R, Z, Bx, By, Bphi;
     for (len_t j = 0; j < nTheta; j++) {
         theta[j] = 2 * M_PI * j / nTheta;
-        const double t = theta[j] + thetaShift;
         for (len_t i = 0; i < nRadius; i++) {
             const double r = i / double(nRadius - 1);
+            const double t = theta[j] + thetaShift(r);
             const len_t k = j * nRadius + i;
             R[k] = r * std::cos(t);
             Z[k] = r * std::sin(t);
@@ -222,6 +223,9 @@ static std::string WriteShiftedCircularLUKE(real_t thetaShift) {
     sf->WriteMultiArray("equil/ptBPHI", Bphi.data(), 2, dims);
     sf->Close();
     return path;
+}
+static std::string WriteShiftedCircularLUKE(real_t thetaShift) {
+    return WriteShiftedCircularLUKE([thetaShift](real_t) { return thetaShift; });
 }
 
 /**
@@ -322,9 +326,23 @@ bool Grid::CheckWrappedTrappedOrbitVolume() {
  */
 bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
     namespace FVM = DREAM::FVM;
-    // B_min lies at theta = -shift and B_max at pi - shift
-    for (const real_t shift : {-0.03, -0.01, 0.01, 0.03}) {
-        const std::string path = WriteShiftedCircularLUKE(shift);
+    // B_min lies at theta = -shift and B_max at pi - shift. In the last case
+    // the shift changes sign between neighbouring tabulated surfaces, so the
+    // angle interpolated from them and the extremum lie on opposite sides of
+    // theta = 0 and pi on some surfaces.
+    const struct {
+        const char *name;
+        len_t nr;
+        std::function<real_t(real_t)> shift;
+    } cases[] = {
+        {"-0.03", 4, [](real_t) { return 0.03; }},
+        {"-0.01", 4, [](real_t) { return 0.01; }},
+        {"0.01", 4, [](real_t) { return -0.01; }},
+        {"0.03", 4, [](real_t) { return -0.03; }},
+        {"0.1 tanh((r - 0.4)/0.05)", 20, [](real_t r) { return -0.1 * std::tanh((r - 0.4) / 0.05); }}
+    };
+    for (const auto &c : cases) {
+        const std::string path = WriteShiftedCircularLUKE(c.shift);
         const struct TemporaryFile {
             const std::string &path;
             ~TemporaryFile() { std::remove(path.c_str()); }
@@ -334,7 +352,7 @@ bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
             return false;
         }
 
-        const len_t nr = 4, ntheta = 20000;
+        const len_t nr = c.nr, ntheta = 20000;
         auto *generator = new FVM::NumericBRadialGridGenerator(nr, 0, 0.9, path);
         FVM::RadialGrid radial(generator);
         auto *momentum = new FVM::PXiGrid::MomentumGridGenerator(
@@ -346,7 +364,7 @@ bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
             grid.Rebuild(0);
         } catch (const FVM::FVMException &ex) {
             // A B_min above the true minimum gives B/B_min < 1 on the orbit
-            PrintError("Grid construction failed: %s", ex.what());
+            PrintError("B_min at theta = %s: grid construction failed: %s", c.name, ex.what());
             return false;
         }
 
@@ -360,9 +378,9 @@ bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
             const real_t tol = 1e-10 * Bmin;
             if (radial.GetBmin(ir) > Bmin + tol || radial.GetBmax(ir) < Bmax - tol) {
                 PrintError(
-                    "B_min at theta = %g, ir = " LEN_T_PRINTF_FMT ": stored Bmin = %.12g, Bmax = %.12g,"
+                    "B_min at theta = %s, ir = " LEN_T_PRINTF_FMT ": stored Bmin = %.12g, Bmax = %.12g,"
                     " but B ranges from %.12g to %.12g on the flux surface.",
-                    -shift, ir, radial.GetBmin(ir), radial.GetBmax(ir), Bmin, Bmax
+                    c.name, ir, radial.GetBmin(ir), radial.GetBmax(ir), Bmin, Bmax
                 );
                 return false;
             }
