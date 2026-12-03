@@ -80,19 +80,26 @@ std::vector<real_t> ContactFieldLevels(
     ValidatePitch(xiStar);
     ValidateBetaMax(betaMax);
 
-    // The levels are written without differences of nearly equal O(1) terms,
-    // so that they are accurate in double precision. (long double is not
-    // wider than double on all platforms, e.g. Apple arm64.)
-    const real_t primary = primaryPitch;
-    const real_t face = secondaryFace;
+    // The levels are evaluated in double precision, so that their error is
+    // no larger than that caused by rounding the inputs (long double is not
+    // wider than double on all platforms). Differences of nearly equal terms
+    // are avoided where the inputs do not determine them to the same
+    // accuracy. The levels depend only on |u|, |v| and |chi|. With
+    // u = cos(a) and v = cos(g), a and g in [0, pi/2], the differences
+    // 1-|u|, 1-|v| and 1-|chi| are exact for values >= 1/2.
+    const real_t primary = std::abs(primaryPitch);
+    const real_t face = std::abs(secondaryFace);
     const real_t cosine = std::abs(xiStar);
     const real_t primarySquared = primary * primary;
     const real_t faceSquared = face * face;
     const real_t cosineSquared = cosine * cosine;
-    const real_t sinSquared = (1 - cosine) * (1 + cosine);
-    // 1-u^2 and 1-v^2, without cancellation for |u| and |v| near 1.
+    const real_t oneMinusCosine = 1 - cosine;
+    const real_t sinSquared = oneMinusCosine * (1 + cosine);
+    // sin^2(a) = 1-u^2 and sin^2(g) = 1-v^2.
     const real_t primarySinSquared = (1 - primary) * (1 + primary);
     const real_t faceSinSquared = (1 - face) * (1 + face);
+    const real_t primarySin = std::sqrt(primarySinSquared);
+    const real_t faceSin = std::sqrt(faceSinSquared);
     const real_t reachableLevel = std::min(primarySquared, betaMax);
 
     std::vector<real_t> levels;
@@ -105,23 +112,69 @@ std::vector<real_t> ContactFieldLevels(
     addLevel(faceSquared);
 
     // Solve the squared contact equation for reachable faces. Extra roots
-    // only split a smooth panel. Over the common denominator 1-chi^2, the roots
-    //   beta = 1 - (sin_u-sin_v)^2/(1-chi^2) - 2 sin_u sin_v/(1 +/- chi)
-    // become
-    //   beta = [v^2 - (1-u^2) - chi^2 +/- 2 chi sin_u sin_v] / (1-chi^2).
+    // only split a smooth panel. The roots
+    //   beta = 1 - (sin a - sin g)^2/(1-chi^2) - 2 sin a sin g/(1 +/- chi)
+    // factorize as
+    //   beta+ = [cos(a-g) - chi] [cos(a+g) + chi] / (1-chi^2),
+    //   beta- = [cos(a+g) - chi] [cos(a-g) + chi] / (1-chi^2).
+    // For chi >= 1/2, where 1-chi is exact, the factors that can cancel are
+    // written as differences of 1-chi and one of 1-cos(a-g), 1-cos(a+g) and
+    // 1+cos(a+g), which are evaluated without cancellation. Otherwise the
+    // factors are evaluated directly.
     if (cosine < 1) {
-        const real_t base = faceSquared - primarySinSquared - cosineSquared;
-        const real_t cross = 2 * cosine * std::sqrt(primarySinSquared * faceSinSquared);
-        for (real_t beta : {(base + cross) / sinSquared, (base - cross) / sinSquared}) {
+        const real_t cosProduct = primary * face;
+        const real_t sinProduct = primarySin * faceSin;
+        real_t cosDiffMinusChi, cosSumPlusChi, cosSumMinusChi;
+        if (cosine >= 0.5) {
+            // sin(a+g) >= 0, and sin(a-g) = (v^2-u^2)/sin(a+g).
+            const real_t sinSum = primarySin * face + primary * faceSin;
+            const real_t sinDiff = sinSum > 0 ? (face - primary) * (face + primary) / sinSum : 0;
+            // 1-cos(a+g) = 1-uv + sin a sin g, and 1-cos(a-g) = sin^2(a-g)/(1+cos(a-g)).
+            // For sin a sin g = 0 the two are equal; use the same value so
+            // that a root that is exactly zero is computed as zero.
+            const real_t oneMinusCosSum = (1 - primary) + primary * (1 - face) + sinProduct;
+            const real_t oneMinusCosDiff = sinProduct == 0
+                ? oneMinusCosSum
+                : sinDiff * sinDiff / (1 + cosProduct + sinProduct);
+            // 1+cos(a+g) = sin^2(a+g)/(1-cos(a+g)) when cos(a+g) < 0.
+            const real_t onePlusCosSum = cosProduct >= sinProduct
+                ? 1 + (cosProduct - sinProduct)
+                : sinSum * sinSum / oneMinusCosSum;
+            cosDiffMinusChi = oneMinusCosine - oneMinusCosDiff;
+            cosSumPlusChi = onePlusCosSum - oneMinusCosine;
+            cosSumMinusChi = oneMinusCosine - oneMinusCosSum;
+        } else {
+            cosDiffMinusChi = (cosProduct + sinProduct) - cosine;
+            cosSumPlusChi = (cosProduct - sinProduct) + cosine;
+            cosSumMinusChi = (cosProduct - sinProduct) - cosine;
+        }
+        // This factor has no cancellation.
+        const real_t cosDiffPlusChi = (cosProduct + sinProduct) + cosine;
+        // The two factors of each root sum to 2uv. Computing the larger factor
+        // as 2uv minus the smaller keeps beta+ accurate also when both factors
+        // are small (u -> 0, a double root).
+        const auto root = [&](real_t first, real_t second) {
+            const real_t smaller = std::abs(first) <= std::abs(second) ? first : second;
+            return smaller * (2 * cosProduct - smaller) / sinSquared;
+        };
+        const real_t betaPlus = root(cosDiffMinusChi, cosSumPlusChi);
+        // For sin a sin g = 0 the roots coincide; keep them bitwise equal so
+        // that they give one split instead of two that differ by round-off.
+        const real_t betaMinus = sinProduct == 0 ? betaPlus : root(cosSumMinusChi, cosDiffPlusChi);
+        for (real_t beta : {betaPlus, betaMinus}) {
             if (beta <= std::min(primarySquared, faceSquared))
                 addLevel(beta);
         }
     }
 
     // Contact with a face clipped to local pitch zero, at
-    // u^2 - (1-chi^2) = chi^2 - (1-u^2). Compare before dividing to avoid
+    // beta = [chi^2 - (1-u^2)]/chi^2 = [u^2 - (1-chi^2)]/chi^2. The first form
+    // is used for small chi and the second for chi near 1, so that the two
+    // terms are small when they cancel. Compare before dividing to avoid
     // overflow for arbitrarily small nonzero scattering cosine.
-    const real_t numerator = cosineSquared - primarySinSquared;
+    const real_t numerator = cosineSquared >= 0.5
+        ? primarySquared - sinSquared
+        : cosineSquared - primarySinSquared;
     if (cosine > 0 && numerator > 0
         && numerator < cosineSquared * reachableLevel
         && numerator >= cosineSquared * faceSquared) {
@@ -145,52 +198,66 @@ std::vector<real_t> PrimaryPitchSplitPoints(
     ValidatePitch(xiStar);
     ValidateBetaMax(betaMax);
 
-    const long double cosine = std::abs(static_cast<long double>(xiStar));
-    const long double sinSquared = (1 - cosine) * (1 + cosine);
-    const long double sine = std::sqrt(sinSquared);
+    // Evaluated in double precision, with errors no larger than those caused
+    // by rounding the inputs; see ContactFieldLevels.
+    const real_t cosine = std::abs(xiStar);
+    const real_t cosineSquared = cosine * cosine;
+    const real_t sinSquared = (1 - cosine) * (1 + cosine);
+    const real_t sine = std::sqrt(sinSquared);
     const real_t xiT = std::sqrt(betaMax);
     std::vector<real_t> cuts{-xiT, 0, xiT};
-    const auto addSignedCuts = [&](long double pitchSquared) {
+    const auto addSignedCuts = [&](real_t pitchSquared) {
         if (pitchSquared >= 0 && pitchSquared <= 1) {
-            const real_t pitch = static_cast<real_t>(std::sqrt(pitchSquared));
+            const real_t pitch = std::sqrt(pitchSquared);
             cuts.push_back(-pitch);
             cuts.push_back(pitch);
         }
     };
 
-    for (real_t secondaryFace : secondaryFaces) {
-        ValidatePitch(secondaryFace);
-        const long double face = secondaryFace;
-        const long double faceSquared = face * face;
+    for (real_t face : secondaryFaces) {
+        ValidatePitch(face);
+        const real_t faceSquared = face * face;
+        // 1-v^2, without cancellation for |v| near 1.
+        const real_t faceSinSquared = (1 - std::abs(face)) * (1 + std::abs(face));
+        // A face at |v| = sqrt(betaMax) is on the trapped-passing boundary, as
+        // in PoloidalSplitPoints. Its contact at beta = betaMax is the contact
+        // at its bounce, which is added below.
+        const bool onSeparatrix = std::abs(face) == xiT;
 
         // A contact enters or leaves the poloidal domain at a field extremum.
-        for (long double beta : {0.L, static_cast<long double>(betaMax)}) {
-            if (faceSquared < beta)
+        for (real_t beta : {real_t(0), betaMax}) {
+            if (beta > 0 && onSeparatrix)
+                continue;
+            // v^2-beta with a single rounding.
+            const real_t faceAboveBeta = std::fma(face, face, -beta);
+            if (faceAboveBeta < 0)
                 continue;
 
-            const long double localFace = std::copysign(
-                std::sqrt((faceSquared - beta) / (1 - beta)), face
-            );
-            const long double halfWidth = sine * std::sqrt(
-                std::max(0.L, (1 - localFace) * (1 + localFace))
-            );
-            for (long double localPitch : {
+            // Local face pitch and its sine, 1-local^2 = (1-v^2)/(1-beta).
+            const real_t localFace = std::copysign(std::sqrt(faceAboveBeta / (1 - beta)), face);
+            const real_t halfWidth = sine * std::sqrt(faceSinSquared / (1 - beta));
+            for (real_t localPitch : {
                 cosine * localFace - halfWidth, cosine * localFace + halfWidth
             }) {
                 addSignedCuts(beta + (1 - beta) * localPitch * localPitch);
             }
         }
 
-        if (faceSquared <= betaMax) {
+        // Same test as above, so that a face is not taken as both bouncing
+        // and passing at beta = betaMax because of rounding of v^2.
+        if (onSeparatrix || std::fma(face, face, -betaMax) <= 0) {
             // Contact at the face bounce, then coincident bounces.
-            addSignedCuts(sinSquared + cosine * cosine * faceSquared);
+            addSignedCuts(sinSquared + cosineSquared * faceSquared);
             addSignedCuts(faceSquared);
         }
-        const long double numerator = faceSquared - sinSquared;
-        if (cosine > 0 && numerator >= 0 && numerator <= cosine * cosine * betaMax) {
-            // The contact reaches the primary bounce.
-            addSignedCuts(numerator / (cosine * cosine));
-        }
+        // The contact reaches the primary bounce at
+        // u^2 = [v^2 - (1-chi^2)]/chi^2 = [chi^2 - (1-v^2)]/chi^2; the form
+        // whose terms are small when they cancel is used.
+        const real_t numerator = cosineSquared >= 0.5
+            ? faceSquared - sinSquared
+            : cosineSquared - faceSinSquared;
+        if (cosine > 0 && numerator >= 0 && numerator <= cosineSquared * betaMax)
+            addSignedCuts(numerator / cosineSquared);
     }
 
     return SplitPoints(cell, std::move(cuts));

@@ -1,6 +1,7 @@
 #include "KnockOnQuadrature.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -71,6 +72,33 @@ bool KnockOnQuadrature::CheckContactLevels() {
                     }
                 }
             }
+    // Cases prone to cancellation: nearly collinear scattering (chi -> +/-1),
+    // a double root at small u, and v near 1. The references were computed
+    // with 60 significant digits from the same double inputs.
+    struct Reference { real_t u, v, chi, beta; };
+    for (const Reference &r : {
+            Reference{0.6,0.6,1-1e-10,3.59999999967999970705e-1},
+            Reference{0.6,0.6000001,1-1e-9,3.59997247179191204327e-1},
+            Reference{0.6,0.6,-(1-1e-13),3.59999999999967963404e-1},
+            Reference{2e-5,0,1-1e-10,1.99999983501925867287e-10},  // face clipped to zero pitch
+            Reference{1e-6,0.96,0.28,9.99999999999978613213e-13},
+            Reference{1e-6,0.6,0.8,9.99999999999555526729e-13},
+            Reference{0.3,1-1e-12,0.29,6.44260558153068806475e-3}}) {
+        const auto levels=Q::ContactFieldLevels(r.u,r.v,r.chi,betaMax);
+        if (!Contains(levels,r.beta,1e-12*r.beta)) {
+            PrintError("Inaccurate contact: u=%.17g v=%.17g chi=%.17g beta=%.17g",r.u,r.v,r.chi,r.beta);
+            return false;
+        }
+    }
+    // With u=+/-1 or v=+/-1 and v=|chi| (or u=|chi|), the contact is at
+    // beta=0 exactly and must not produce a spurious tiny level.
+    for (const auto &c : {std::array<real_t,3>{1,0.75,0.75},{0.75,1,0.75},{-1,0.65,-0.65}}) {
+        for (real_t level : Q::ContactFieldLevels(c[0],c[1],c[2],betaMax))
+            if (level<1e-12) {
+                PrintError("Spurious level: u=%.17g v=%.17g chi=%.17g beta=%.17g",c[0],c[1],c[2],level);
+                return false;
+            }
+    }
     // Across each panel the local probability must stay zero, partial or full:
     // a support transition inside a panel would mean an omitted contact.
     const std::vector<real_t> faces{-1,-0.9,-0.6,-0.2,0,0.15,0.65,0.95,1};
@@ -123,6 +151,29 @@ bool KnockOnQuadrature::CheckPrimaryPitchSplits() {
     const real_t v=0.3, chi=0.8, d=std::sqrt((1-chi*chi)*(1-v*v));
     const auto cylindrical=Q::PrimaryPitchSplitPoints({-1,1},chi,0,{v});
     if (!Contains(cylindrical,chi*v-d) || !Contains(cylindrical,chi*v+d)) return false;
+    // A contact reaching the primary bounce for nearly perpendicular
+    // scattering and a face near |v|=1, where v^2-(1-chi^2) cancels. The
+    // reference was computed with 60 significant digits.
+    const auto bounce=Q::PrimaryPitchSplitPoints({-1,1},1e-7,0.55,{1-2.5e-15});
+    if (!Contains(bounce,6.99497969026664577940e-1,1e-12)) return false;
+    // Contacts at the field maximum for a face near |v|=1, where 1-v^2 must
+    // not be taken from the rounded local face pitch.
+    const auto edge=Q::PrimaryPitchSplitPoints({-1,1},0.42,0.12,{1-2.2e-16});
+    if (!Contains(edge,5.24625566409013028529e-1,1e-12)
+        || !Contains(edge,5.24625595134304141378e-1,1e-12)) return false;
+    // Faces at |v|=sqrt(betaMax) are on the trapped-passing boundary. Rounding
+    // of v^2 must not split their contact at the field maximum into two
+    // nearby cuts.
+    for (real_t bMax : {0.1295841772600371,0.2,0.46,0.77})
+        for (real_t chi : {0.1,0.55,0.8465877127209988}) {
+            const real_t xT=std::sqrt(bMax);
+            const auto c=Q::PrimaryPitchSplitPoints({-1,1},chi,bMax,{-xT,xT});
+            for (std::size_t i=1; i<c.size(); ++i)
+                if (c[i]-c[i-1]<1e-6) {
+                    PrintError("Nearby cuts: chi=%.17g betaMax=%.17g u=[%.17g,%.17g]",chi,bMax,c[i-1],c[i]);
+                    return false;
+                }
+        }
     // Do not merge two genuine nearby contacts with an absolute tolerance.
     const real_t a=0.2, b=std::nextafter(a,1.0);
     const auto narrow=Q::SplitPoints({0,1},{a,b,a,-1,2});
