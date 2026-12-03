@@ -79,6 +79,9 @@ def run(args):
             success = False
             continue
 
+        # largest |f| among the V' > 0 cells at each radius and momentum
+        scale = np.array([np.amax(np.abs(f[ir,~ignorable[ir],:]), axis=0) for ir in range(f.shape[0])])
+
         err, Smin = 0, np.inf
         for ir, j in zip(*np.nonzero(ignorable)):
             # PXiInternalTrapping mirrors cell j onto the cell containing -xi[j]
@@ -86,12 +89,12 @@ def run(args):
             if abs(xi[jm] + xi[j]) > 1e-12:
                 dreamtests.print_error(f"{source}: the pitch grid has no cell at -xi = {-xi[j]:.6f}; use a symmetric grid.")
                 return False
-            err = max(err, np.amax(np.abs(f[ir,j,:] - f[ir,jm,:])))
+            d = np.abs(f[ir,j,:] - f[ir,jm,:])
+            err = max(err, np.amax(np.divide(d, scale[ir], out=np.where(d > 0, np.inf, 0.0), where=scale[ir] > 0)))
             Smin = min(Smin, np.amax(S[ir,jm,:]))
-        err /= np.amax(np.abs(f))
 
         if err > 1e-12:
-            dreamtests.print_error(f"{source}: f_re in V' = 0 cells differs from the mirror cell by {err:.3e} of max|f|.")
+            dreamtests.print_error(f"{source}: f_re in V' = 0 cells differs from the mirror cell by {err:.3e} of the largest |f| at the same r and p.")
             success = False
         elif not Smin > 0:
             dreamtests.print_error(f"{source}: the source vanishes in a positive-pitch trapped cell.")
