@@ -253,6 +253,15 @@ void NumericBRadialGridGenerator::LoadMagneticFieldData(
     this->input_r = new real_t[this->npsi];
     for (len_t i = 0; i < this->npsi; i++)
         this->input_r[i] = this->R[i];
+    for (len_t i = 1; i < this->npsi; i++)
+        if (this->input_r[i] <= this->input_r[i-1])
+            throw FVMException(
+                "NumericBRadialGrid: The radial coordinate r = R - Rp at theta = 0 must increase "
+                "from one flux surface to the next, but r = %.4e on surface " LEN_T_PRINTF_FMT
+                " and r = %.4e on surface " LEN_T_PRINTF_FMT ". This happens when theta = 0 does "
+                "not point outboard.",
+                this->input_r[i-1], i-1, this->input_r[i], i
+            );
 
     // Turn 'R' and 'Z' into global coordinates (they're given
     // relative to flux surface otherwise)

@@ -374,6 +374,52 @@ bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
 }
 
 /**
+ * DREAM takes the minor radius of each flux surface from ptx at theta
+ * index 0, so it must increase from surface to surface. A file where
+ * theta = 0 points inboard, fully or partly, must be rejected with an
+ * error that says so.
+ */
+bool Grid::CheckRadialCoordinateFromOutboardPoint() {
+    namespace FVM = DREAM::FVM;
+    // theta = 0 lies at the angle 'shift' from the outboard midplane
+    for (const real_t shift : {2.0, M_PI}) {
+        const std::string path = WriteShiftedCircularLUKE(shift);
+        const struct TemporaryFile {
+            const std::string &path;
+            ~TemporaryFile() { std::remove(path.c_str()); }
+        } file{path};
+        if (path.empty()) {
+            PrintError("Unable to create a temporary LUKE equilibrium.");
+            return false;
+        }
+
+        bool rejected = false;
+        try {
+            FVM::RadialGrid radial(new FVM::NumericBRadialGridGenerator(4, 0, 0.9, path));
+            auto *momentum = new FVM::PXiGrid::MomentumGridGenerator(
+                new FVM::PXiGrid::PUniformGridGenerator(2, 0, 2),
+                new FVM::PXiGrid::XiUniformGridGenerator(4)
+            );
+            FVM::Grid grid(&radial, new FVM::PXiGrid::PXiMomentumGrid(momentum, 0, &radial));
+            grid.Rebuild(0);
+        } catch (const FVM::FVMException &ex) {
+            rejected = std::string(ex.what()).find("must increase") != std::string::npos;
+            if (!rejected) {
+                PrintError("theta = 0 at %g rad from outboard: unexpected error: %s", shift, ex.what());
+                return false;
+            }
+        }
+        if (!rejected) {
+            PrintError("A LUKE file with theta = 0 at %g rad from outboard was accepted.", shift);
+            return false;
+        }
+    }
+
+    PrintOK("LUKE files whose r at theta = 0 does not increase are rejected.");
+    return true;
+}
+
+/**
  * Run all Grid tests.
  * Returns 'true' if all tests passed. 'false' otherwise.
  */
@@ -401,6 +447,9 @@ bool Grid::Run(bool) {
         success = false;
 
     if (!CheckFieldExtremaNearHalfPlaneEdge())
+        success = false;
+
+    if (!CheckRadialCoordinateFromOutboardPoint())
         success = false;
 
     // TODO
