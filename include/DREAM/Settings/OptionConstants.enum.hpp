@@ -291,7 +291,8 @@ enum eqterm_avalanche_mode {                        // Avalanche generation is..
     EQTERM_AVALANCHE_MODE_NEGLECT = 1,              // neglected
     EQTERM_AVALANCHE_MODE_FLUID = 2,                // modelled with fluid growth rate formula
     EQTERM_AVALANCHE_MODE_FLUID_HESSLOW = 3,        // modelled with fluid growth rate formula published by Hesslow et al NF 2019
-    EQTERM_AVALANCHE_MODE_KINETIC = 4               // modelled kinetically with RP avalanche source
+    EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI = 4, // modelled kinetically with RP avalanche source
+    EQTERM_AVALANCHE_MODE_BOLTZMANN = 5             // modelled with the field-particle piece of the full boltzmann collision integral
 };
 
 enum eqterm_nonlinear_mode {                        // Non-linear self-collisions are...
@@ -443,9 +444,9 @@ enum eqterm_bootstrap_mode {
     EQTERM_BOOTSTRAP_MODE_REDL_STELLARATOR = 3,
 };
 
-enum eqterm_bootstrap_init_mode { 
-    EQTERM_BOOTSTRAP_INIT_MODE_TOTAL = 1,
-    EQTERM_BOOTSTRAP_INIT_MODE_OHMIC = 2
+enum eqterm_bootstrap_init_mode {                   
+    EQTERM_BOOTSTRAP_INIT_MODE_TOTAL = 1,           // Prescribed/initial current is j_ohm + j_bs (+ j_re)
+    EQTERM_BOOTSTRAP_INIT_MODE_OHMIC = 2            // Prescribed/initial current is only the Ohmic part
 };
 
 enum eqterm_lcfs_loss_mode {                        // Loss term

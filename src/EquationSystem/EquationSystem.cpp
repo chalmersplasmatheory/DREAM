@@ -85,7 +85,10 @@ EquationSystem::~EquationSystem() {
     if (this->SPI != nullptr)
 		delete this->SPI;
 
-	for (auto eqn : this->unknown_equations)
+    if (this->mollerKH != nullptr)
+        delete this->mollerKH;
+
+    for (auto eqn : this->unknown_equations)
 		delete eqn;
     
 	FVM::RadialGrid *rgrid=nullptr;
@@ -221,6 +224,12 @@ void EquationSystem::SetInitialValue(const std::string& name, const real_t *val,
 void EquationSystem::SetInitialValue(const len_t id, const real_t *val, const real_t t0) {
     this->unknowns.SetInitialValue(id, val, t0);
 }
+void EquationSystem::ResetInitialValue(const std::string& name) {
+	this->ResetInitialValue(this->unknowns.GetUnknownID(name));
+}
+void EquationSystem::ResetInitialValue(const len_t id) {
+	this->unknowns.ResetInitialValue(id);
+}
 
 /**
  * Set the equation solver for this system.
@@ -312,6 +321,8 @@ void EquationSystem::Solve() {
     if (this->timingStdout) {
         this->solver->PrintTimings();
         this->REFluid->PrintTimings();
+        if (this->mollerKH != nullptr)
+            this->mollerKH->PrintTimings();
     }
 
 	DREAM::IO::Deinit();
