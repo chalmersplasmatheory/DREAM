@@ -603,7 +603,11 @@ void EvaluateGridRows(
 
     const real_t Hgrid = mgP->GetDp2(l) * primaryMetric;
     if (!(Hgrid > 0) || !std::isfinite(Hgrid))
-        throw DREAMException("Knock-on primary cell has invalid volume.");
+        throw DREAMException(
+            "Knock-on primary cell has invalid volume at ir = " LEN_T_PRINTF_FMT ", l = " LEN_T_PRINTF_FMT
+            ": xi0 in [%.16g, %.16g], V'/p^2 = %.16g, dxi V'/p^2 = %.16g.",
+            ir, l, mgP->GetP2_f(l), mgP->GetP2_f(l + 1), primaryMetric, Hgrid
+        );
 
     const Quadrature::Interval primary{mgP->GetP2_f(l), mgP->GetP2_f(l + 1)};
     const auto targets = BuildTargetPieces(ir, gridK, firstRow, endRow, std::sqrt(geometry.GetBetaMax()));
@@ -677,7 +681,11 @@ real_t KnockOnUtilities::EvaluateOrbitAveragedDelta(
 ) {
     Quadrature::OrbitGeometry geometry(rg->GetFluxSurfaceAverager(),ir);
     Quadrature::GaussLegendreRule rule(poloidalOrder);
-    if (!(Vp1>0)) throw DREAMException("Knock-on orbit average requires positive primary volume.");
+    if (!(Vp1>0))
+        throw DREAMException(
+            "Knock-on orbit average requires positive primary volume: ir = " LEN_T_PRINTF_FMT
+            ", xi0 in [%.16g, %.16g], Vp1 = %.16g.", ir, xi0_f1, xi0_f2, Vp1
+        );
     return EvaluateOrbitNumerator(ir,xi_star,xi01,xi0_f1,xi0_f2,rg,geometry,rule)/Vp1;
 }
 
@@ -691,7 +699,10 @@ real_t KnockOnUtilities::EvaluateOrbitAveragedDeltaWithTrappingCorrection(
     Quadrature::OrbitGeometry geometry(rg->GetFluxSurfaceAverager(),ir);
     Quadrature::GaussLegendreRule rule(poloidalOrder);
     if (!(Vp1>0) || !(xi0_f2>xi0_f1))
-        throw DREAMException("Knock-on orbit average requires positive volume and cell width.");
+        throw DREAMException(
+            "Knock-on orbit average requires positive volume and cell width: ir = " LEN_T_PRINTF_FMT
+            ", xi0 in [%.16g, %.16g], Vp1 = %.16g.", ir, xi0_f1, xi0_f2, Vp1
+        );
     std::vector<OrbitPiece> pieces;
     AddTrappedPieces(pieces,xi0_f1,xi0_f2,0,xi01,rg->GetXi0TrappedBoundary(ir));
     real_t result=0;
