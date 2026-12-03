@@ -694,19 +694,21 @@ class EqBase:
         """
         Locate the (R, Z) coordinates of the O-point.
         """
-        cocos = self.cocos()
-        sBp = cocos['sigma_Bp']
+        # psi has its extremum on the axis: a minimum if it rises towards the
+        # boundary, a maximum otherwise. The direction depends on the sign
+        # of the plasma current, not only on the COCOS convention.
+        s = np.sign(self.psi_bdry - self.psi_axis)
 
-        if scipy.__version__ >= '1.9.0':
+        if tuple(int(v) for v in scipy.__version__.split('.')[:2]) >= (1, 9):
             def jac(x):
                 dpsi_dx = self.psi.partial_derivative(1, 0)
                 dpsi_dy = self.psi.partial_derivative(0, 1)
 
-                return np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
+                return s*np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
         else:
             jac = None
 
-        res = scipy.optimize.minimize(lambda x : self.psi(*x)*sBp, x0=(self.R0, self.Z0), jac=jac)
+        res = scipy.optimize.minimize(lambda x : self.psi(*x)*s, x0=(self.R0, self.Z0), jac=jac)
 
         if res.success:
             return res.x
