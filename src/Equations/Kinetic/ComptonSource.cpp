@@ -181,6 +181,11 @@ real_t ComptonSource::GetSourceFunction(len_t ir, len_t i, len_t j){
         }  
         return scaleFactor * this->photonFlux * EvaluateTotalComptonNumber(pc, &params, &paramsOut);
     }
+
+    // Negative-pitch trapped cells have V' = 0, and their rows only mirror f
+    // (PXiInternalTrapping). Like ParticleSourceTerm, add no source there.
+    if(grid->IsNegativePitchTrappedIgnorableCell(ir, j))
+        return 0;
     
     len_t offset = 0;
     
