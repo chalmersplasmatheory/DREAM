@@ -14,6 +14,7 @@
 #include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
 #include "FVM/Grid/PXiGrid/PXiMomentumGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiUniformGridGenerator.hpp"
 #include "UnitTest.hpp"
 #include "Grid.hpp"
 
@@ -172,6 +173,50 @@ bool Grid::CheckDeeplyTrappedVolume() {
     return false;
 }
 /**
+ * The stored bounce points of trapped orbits must solve the mirror
+ * condition B(theta_b) (1 - xi0^2) = B_min to near machine precision in
+ * theta, independent of the size of theta_b.
+ */
+bool Grid::CheckBouncePointAccuracy() {
+    using namespace DREAM::FVM;
+    static const real_t r[] = {0, 1}, one[] = {1, 1}, zero[] = {0, 0};
+    auto *profiles = new AnalyticBRadialGridGenerator::shape_profiles{
+        2, 2, 2, 2, 2, one, r, zero, r, one, r, zero, r, zero, r
+    };
+    auto *generator = new AnalyticBRadialGridGenerator(3, 0.1, 0.4, 1, 128, profiles);
+    RadialGrid radial(generator);
+    auto *momentum = new PXiGrid::MomentumGridGenerator(
+        new PXiGrid::PUniformGridGenerator(2, 0, 2),
+        new PXiGrid::XiUniformGridGenerator(20)
+    );
+    DREAM::FVM::Grid grid(&radial, new PXiGrid::PXiMomentumGrid(momentum, 0, &radial));
+    grid.Rebuild(0);
+
+    real_t worst = 0;
+    const real_t h = 1e-6;
+    for (len_t ir = 0; ir < radial.GetNr(); ir++) {
+        const real_t Bmin = radial.GetBmin(ir);
+        for (len_t j = 0; j < grid.GetMomentumGrid(ir)->GetNp2(); j++) {
+            const real_t xi0 = grid.GetMomentumGrid(ir)->GetP2(j);
+            if (!grid.IsTrapped(ir, 0, j) || xi0 <= 0)
+                continue;
+            for (const real_t theta : {grid.GetThetaBounce1(ir, 0, j), grid.GetThetaBounce2(ir, 0, j)}) {
+                auto residual = [&](real_t t) { return generator->BAtTheta(ir, t)*(1 - xi0*xi0)/Bmin - 1; };
+                const real_t slope = (residual(theta+h) - residual(theta-h))/(2*h);
+                worst = std::max(worst, std::abs(residual(theta)/slope));
+            }
+        }
+    }
+
+    if (worst > 1e-10) {
+        PrintError("A stored bounce point is %.3e off the root of the mirror condition in theta.", worst);
+        return false;
+    }
+    PrintOK("Stored bounce points solve the mirror condition to %.1e in theta.", worst);
+    return true;
+}
+
+/**
  * Run all Grid tests.
  * Returns 'true' if all tests passed. 'false' otherwise.
  */
@@ -193,6 +238,9 @@ bool Grid::Run(bool) {
         success = false;
 
     if (!CheckDeeplyTrappedVolume())
+        success = false;
+
+    if (!CheckBouncePointAccuracy())
         success = false;
 
     // TODO
