@@ -92,6 +92,9 @@ follows:
 The number of pitch cells is therefore determined by DREAM, and can be read
 from the output, e.g. as ``do.grid.hottail.xi.size``.
 
+DREAM warns if a pitch grid with more than one cell has no boundary layers in
+toroidal geometry.
+
 .. note::
 
    The original version of the method
@@ -112,9 +115,11 @@ Example
 
 Boundary layers in a custom pitch grid
 **************************************
-The boundary layers can also be inserted into any custom pitch grid, by
-passing ``insertBoundaryLayers=True`` to
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`. DREAM then
+The boundary layers can also be inserted into any custom pitch grid, set with
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid` or
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`,
+by calling
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`. DREAM then
 places each :math:`\pm\xi_{0,{\rm T}}` in a narrow cell, of width about
 ``boundaryLayerWidth`` (boundaries that are very close may share a cell), and
 changes the given grid as follows:
@@ -150,8 +155,8 @@ given grid. The face of the given grid next to the refined cells may be
 moved, so that the cell widths keep increasing, and the rest of the given grid
 is kept. With ``refineXiMinus1=True``, the grid is also refined towards
 :math:`\xi_0=-1`.
-The boundary layers are then inserted as described above (unless
-``insertBoundaryLayers=False``). The faces can also be generated without a
+In toroidal geometry, the boundary layers should then be inserted as
+described above. The faces can also be generated without a
 momentum grid, with :py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1`.
 
 Since the cell widths grow geometrically, ``dxiAtXi1`` should be set by the
@@ -182,6 +187,7 @@ smaller than ``NxiInvGammaMax``.
 
    # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2))
    ds.runawaygrid.setRefinedPitchGridAtXi1(dxiMax=0.02, NxiInvGammaMax=8)
+   ds.runawaygrid.setTrappedPassingBoundaryLayers(boundaryLayerWidth=1e-4)
 
    # Alternatively, give the width of the cell at xi0 = 1, and refine
    # towards xi0 = -1 as well

@@ -221,7 +221,7 @@ class XiGrid:
         else:	
             raise DREAMException("XiGrid biuniform  {}: thetasep or xisep must be set.")
 
-    def setCustomGridPoints(self, xi_f, insertBoundaryLayers=False, boundaryLayerWidth=1e-4):
+    def setCustomGridPoints(self, xi_f):
         """
         Set an arbitrary custom grid point distribution
         on the pitch flux grid (i.e. the locations of
@@ -229,24 +229,18 @@ class XiGrid:
         'nxi', which will be taken as the number of cells
         described by the prescribed grid points.
 
-        If ``insertBoundaryLayers`` is ``True``, DREAM inserts a narrow cell
-        around each trapped-passing boundary and adjusts the faces of
-        ``xi_f`` next to these cells. The number of cells is then known only
-        from the output. In the trapped region, the faces at xi0 < 0 are
-        then replaced by the mirror image of those at xi0 > 0. Without
-        boundary layers, ``xi_f`` should be mirror symmetric there (DREAM
-        warns otherwise), since the distribution at xi0 < 0 is set equal to
-        that at -xi0.
+        Unless boundary layers are inserted (see
+        setTrappedPassingBoundaryLayers()), ``xi_f`` should be mirror
+        symmetric in the trapped region (DREAM warns otherwise), since the
+        distribution at xi0 < 0 is there set equal to that at -xi0.
 
-        :param float xi_f:                  List of pitch flux grid points
-        :param bool insertBoundaryLayers:   Insert cells around the trapped-passing boundaries
-        :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary
+        :param float xi_f: List of pitch flux grid points
         """
-        self._setCustomGridPoints(xi_f, insertBoundaryLayers, boundaryLayerWidth)
+        self._setCustomGridPoints(xi_f)
         self.refined = None
 
 
-    def _setCustomGridPoints(self, xi_f, insertBoundaryLayers, boundaryLayerWidth, warn=True):
+    def _setCustomGridPoints(self, xi_f, warn=True):
         """
         Set the custom grid points (see setCustomGridPoints()).
         """
@@ -264,13 +258,10 @@ class XiGrid:
         if warn and self.nxi != 0:
             print("*WARNING* XiGrid: Prescibing custom pitch grid overrides 'nxi'.")
         self.nxi = np.size(self.xi_f) - 1
-        self.custom_insertBoundaryLayers = bool(insertBoundaryLayers)
-        self.custom_blWidth = float(boundaryLayerWidth)
 
 
     def setRefinedGridAtXi1(self, dxiMax=None, dxiAtXi1=None, NxiInvGammaMax=None, growthFactor=1.2,
-                            refineXiMinus1=False, xi_f=None, insertBoundaryLayers=True,
-                            boundaryLayerWidth=1e-4):
+                            refineXiMinus1=False, xi_f=None):
         """
         See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`.
         """
@@ -290,13 +281,19 @@ class XiGrid:
         }
         self.type = TYPE_CUSTOM
         self.xi_f = None
-        self.custom_insertBoundaryLayers = bool(insertBoundaryLayers)
-        self.custom_blWidth = float(boundaryLayerWidth)
 
         # Check the parameters and set 'nxi' now, if possible (the number of
         # cells may still change when boundary layers are inserted)
         if NxiInvGammaMax is None or self.parent.pgrid.pmax is not None:
             self.nxi = self.getRefinedGridFaces().size - 1
+
+
+    def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
+        """
+        See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`.
+        """
+        self.custom_insertBoundaryLayers = bool(insert)
+        self.custom_blWidth = float(boundaryLayerWidth)
 
 
     def getRefinedDxiAtXi1(self):
@@ -371,6 +368,9 @@ class XiGrid:
         """
         self.type = data['xigrid']
         self.nxi  = data['nxi']
+        # Settings written before these options existed have no keys
+        self.custom_insertBoundaryLayers = False
+        self.custom_blWidth = 1e-4
         if self.type == TYPE_BIUNIFORM:
             self.xisep  = data['xisep']
             if 'nxisep' in data:
@@ -387,9 +387,6 @@ class XiGrid:
         elif self.type == TYPE_CUSTOM:
             self.xi_f = data['xi_f']
             self.refined = None
-            # Settings written before these options existed have no keys
-            self.custom_insertBoundaryLayers = False
-            self.custom_blWidth = 1e-4
             if 'insertboundarylayers' in data:
                 self.custom_insertBoundaryLayers = bool(scal(data['insertboundarylayers']))
             if 'boundarylayerwidth' in data:
@@ -409,10 +406,7 @@ class XiGrid:
         this XiGrid object.
         """
         if self.type == TYPE_CUSTOM and self.refined is not None:
-            self._setCustomGridPoints(
-                self.getRefinedGridFaces(), self.custom_insertBoundaryLayers,
-                self.custom_blWidth, warn=False
-            )
+            self._setCustomGridPoints(self.getRefinedGridFaces(), warn=False)
 
         if verify:
             self.verifySettings()
@@ -472,8 +466,7 @@ class XiGrid:
         else:
             raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, self.type))
 
-        if self.type == TYPE_CUSTOM and self.custom_insertBoundaryLayers \
-                and not (0 < self.custom_blWidth < 1):
+        if self.type == TYPE_CUSTOM and self.custom_insertBoundaryLayers and not (0 < self.custom_blWidth < 1):
             raise DREAMException("XiGrid {}: 'boundaryLayerWidth' must be in (0, 1). Given: {}.".format(self.name, self.custom_blWidth))
 
         if self.type == TYPE_BIUNIFORM:

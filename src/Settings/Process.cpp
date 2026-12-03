@@ -42,7 +42,7 @@ Simulation *SimulationGenerator::ProcessSettings(Settings *s) {
     if (runawayGrid)
         runawayGrid->Rebuild(t0);
 
-    VerifyTrappedPitchGridSymmetry(s, hottailGrid, runawayGrid);
+    VerifyTrappedPitchGrid(s, hottailGrid, runawayGrid);
 
     // Load ADAS database
     ADAS *adas = LoadADAS(s);
