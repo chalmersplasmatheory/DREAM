@@ -449,7 +449,7 @@ void SimulationGenerator::ConstructEquation_Ip(
     const len_t id_I_p   = eqsys->GetUnknownID(OptionConstants::UQTY_I_P);
     const len_t id_j_tot = eqsys->GetUnknownID(OptionConstants::UQTY_J_TOT);
 
-    FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
+	FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
 
     /**
      * Set equation for the total plasma current I_p
@@ -470,10 +470,10 @@ void SimulationGenerator::ConstructEquation_Ip(
     eqsys->SetOperator(id_I_p, id_I_p,   eqn_Ip1, "Ip = integral(j_tot)");
     eqsys->SetOperator(id_I_p, id_j_tot, eqn_Ip2);
 
-    eqsys->initializer->AddRule(
-        id_I_p,
-        EqsysInitializer::INITRULE_EVAL_EQUATION,
-        nullptr,
-        id_j_tot
-    );
+	eqsys->initializer->AddRule(
+		id_I_p,
+		EqsysInitializer::INITRULE_EVAL_EQUATION,
+		nullptr,
+		id_j_tot
+	);
 }
