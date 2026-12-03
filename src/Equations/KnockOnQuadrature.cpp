@@ -80,13 +80,12 @@ std::vector<real_t> ContactFieldLevels(
     ValidatePitch(xiStar);
     ValidateBetaMax(betaMax);
 
-    // The levels are evaluated in double precision, so that their error is
-    // no larger than that caused by rounding the inputs (long double is not
-    // wider than double on all platforms). Differences of nearly equal terms
-    // are avoided where the inputs do not determine them to the same
-    // accuracy. The levels depend only on |u|, |v| and |chi|. With
-    // u = cos(a) and v = cos(g), a and g in [0, pi/2], the differences
-    // 1-|u|, 1-|v| and 1-|chi| are exact for values >= 1/2.
+    // The levels are evaluated so that their error is no larger than that
+    // caused by rounding the inputs: differences of nearly equal terms are
+    // avoided where the inputs do not determine them to the same accuracy.
+    // The levels depend only on |u|, |v| and |chi|. With u = cos(a) and
+    // v = cos(g), a and g in [0, pi/2], the differences 1-|u|, 1-|v| and
+    // 1-|chi| are exact for values >= 1/2.
     const real_t primary = std::abs(primaryPitch);
     const real_t face = std::abs(secondaryFace);
     const real_t cosine = std::abs(xiStar);
@@ -198,8 +197,8 @@ std::vector<real_t> PrimaryPitchSplitPoints(
     ValidatePitch(xiStar);
     ValidateBetaMax(betaMax);
 
-    // Evaluated in double precision, with errors no larger than those caused
-    // by rounding the inputs; see ContactFieldLevels.
+    // The cuts are evaluated so that their errors are no larger than those
+    // caused by rounding the inputs; see ContactFieldLevels.
     const real_t cosine = std::abs(xiStar);
     const real_t cosineSquared = cosine * cosine;
     const real_t sinSquared = (1 - cosine) * (1 + cosine);
@@ -243,8 +242,8 @@ std::vector<real_t> PrimaryPitchSplitPoints(
             }
         }
 
-        // Same test as above, so that a face is not taken as both bouncing
-        // and passing at beta = betaMax because of rounding of v^2.
+        // The same test as above, so that each face is either passing or
+        // bouncing at beta = betaMax.
         if (onSeparatrix || std::fma(face, face, -betaMax) <= 0) {
             // Contact at the face bounce, then coincident bounces.
             addSignedCuts(sinSquared + cosineSquared * faceSquared);

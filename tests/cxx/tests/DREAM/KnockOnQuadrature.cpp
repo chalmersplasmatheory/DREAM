@@ -156,14 +156,15 @@ bool KnockOnQuadrature::CheckPrimaryPitchSplits() {
     // reference was computed with 60 significant digits.
     const auto bounce=Q::PrimaryPitchSplitPoints({-1,1},1e-7,0.55,{1-2.5e-15});
     if (!Contains(bounce,6.99497969026664577940e-1,1e-12)) return false;
-    // Contacts at the field maximum for a face near |v|=1, where 1-v^2 must
-    // not be taken from the rounded local face pitch.
+    // Contacts at the field maximum for a face near |v|=1, where the local
+    // face pitch is close to 1. The references were computed with 60
+    // significant digits.
     const auto edge=Q::PrimaryPitchSplitPoints({-1,1},0.42,0.12,{1-2.2e-16});
     if (!Contains(edge,5.24625566409013028529e-1,1e-12)
         || !Contains(edge,5.24625595134304141378e-1,1e-12)) return false;
-    // Faces at |v|=sqrt(betaMax) are on the trapped-passing boundary. Rounding
-    // of v^2 must not split their contact at the field maximum into two
-    // nearby cuts.
+    // Faces at |v|=sqrt(betaMax) are on the trapped-passing boundary, where
+    // the contact at the field maximum is the contact at the face bounce. It
+    // gives a single cut.
     for (real_t bMax : {0.1295841772600371,0.2,0.46,0.77})
         for (real_t chi : {0.1,0.55,0.8465877127209988}) {
             const real_t xT=std::sqrt(bMax);
