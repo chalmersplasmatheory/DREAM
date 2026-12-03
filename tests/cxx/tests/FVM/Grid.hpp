@@ -14,6 +14,7 @@ namespace DREAMTESTS::FVM {
         bool CheckZeroCrossingPitchCell();
         bool CheckDeeplyTrappedVolume();
         bool CheckWrappedTrappedOrbitVolume();
+        bool CheckFieldExtremaNearHalfPlaneEdge();
 
         virtual bool Run(bool) override;
     };

@@ -6,9 +6,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <unistd.h>
 #include <softlib/SFile.h>
+#include "FVM/FVMException.hpp"
 #include "FVM/Grid/NumericBRadialGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
@@ -314,6 +316,64 @@ bool Grid::CheckWrappedTrappedOrbitVolume() {
 }
 
 /**
+ * The stored B_min and B_max must bound B on every flux surface, also when
+ * the extrema lie close to theta = 0 and pi, the edges of the half planes
+ * that the extremum search covers.
+ */
+bool Grid::CheckFieldExtremaNearHalfPlaneEdge() {
+    namespace FVM = DREAM::FVM;
+    // B_min lies at theta = -shift and B_max at pi - shift
+    for (const real_t shift : {-0.03, -0.01, 0.01, 0.03}) {
+        const std::string path = WriteShiftedCircularLUKE(shift);
+        const struct TemporaryFile {
+            const std::string &path;
+            ~TemporaryFile() { std::remove(path.c_str()); }
+        } file{path};
+        if (path.empty()) {
+            PrintError("Unable to create a temporary LUKE equilibrium.");
+            return false;
+        }
+
+        const len_t nr = 4, ntheta = 20000;
+        auto *generator = new FVM::NumericBRadialGridGenerator(nr, 0, 0.9, path);
+        FVM::RadialGrid radial(generator);
+        auto *momentum = new FVM::PXiGrid::MomentumGridGenerator(
+            new FVM::PXiGrid::PUniformGridGenerator(2, 0, 2),
+            new FVM::PXiGrid::XiUniformGridGenerator(10)
+        );
+        FVM::Grid grid(&radial, new FVM::PXiGrid::PXiMomentumGrid(momentum, 0, &radial));
+        try {
+            grid.Rebuild(0);
+        } catch (const FVM::FVMException &ex) {
+            // A B_min above the true minimum gives B/B_min < 1 on the orbit
+            PrintError("Grid construction failed: %s", ex.what());
+            return false;
+        }
+
+        for (len_t ir = 0; ir < nr; ir++) {
+            real_t Bmin = std::numeric_limits<real_t>::max(), Bmax = 0;
+            for (len_t it = 0; it < ntheta; it++) {
+                const real_t B = generator->BAtTheta(ir, 2 * M_PI * it / ntheta);
+                Bmin = std::min(Bmin, B);
+                Bmax = std::max(Bmax, B);
+            }
+            const real_t tol = 1e-10 * Bmin;
+            if (radial.GetBmin(ir) > Bmin + tol || radial.GetBmax(ir) < Bmax - tol) {
+                PrintError(
+                    "B_min at theta = %g, ir = " LEN_T_PRINTF_FMT ": stored Bmin = %.12g, Bmax = %.12g,"
+                    " but B ranges from %.12g to %.12g on the flux surface.",
+                    -shift, ir, radial.GetBmin(ir), radial.GetBmax(ir), Bmin, Bmax
+                );
+                return false;
+            }
+        }
+    }
+
+    PrintOK("The stored B extrema bound B also next to theta = 0 and pi.");
+    return true;
+}
+
+/**
  * Run all Grid tests.
  * Returns 'true' if all tests passed. 'false' otherwise.
  */
@@ -338,6 +398,9 @@ bool Grid::Run(bool) {
         success = false;
 
     if (!CheckWrappedTrappedOrbitVolume())
+        success = false;
+
+    if (!CheckFieldExtremaNearHalfPlaneEdge())
         success = false;
 
     // TODO
