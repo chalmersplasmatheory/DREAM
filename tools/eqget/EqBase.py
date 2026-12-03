@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import re
 from scipy.constants import mu_0
-from scipy.interpolate import CubicSpline, InterpolatedUnivariateSpline, RectBivariateSpline
+from scipy.interpolate import InterpolatedUnivariateSpline, RectBivariateSpline
 import scipy.optimize
 
 
@@ -169,13 +169,24 @@ class EqBase:
                 raise ValueError(f'The flux surface psi_n={psi_n} is not star-shaped about (R0, Z0).')
             keep = np.concatenate(([True], dtheta > tol))
             _theta, R, Z = _theta[keep], R[keep], Z[keep]
-            R[-1], Z[-1] = R[0], Z[0]
 
-            _R = CubicSpline(_theta, R, bc_type='periodic')
-            _Z = CubicSpline(_theta, Z, bc_type='periodic')
-
-            R = _R(theta+np.pi/2)
-            Z = _Z(theta+np.pi/2)
+            # The contour is linear in psi_n between grid nodes and lies
+            # off the level by up to a few 1e-3. Start from its minor
+            # radius, linear in the angle, and move each point along its
+            # ray from (R0, Z0) onto the level of the psi spline.
+            t = theta+np.pi/2
+            s, c = np.sin(t), np.cos(t)
+            r = np.interp(t, _theta, np.hypot(R-self.R0, Z-self.Z0), period=2*np.pi)
+            dpsi = self.psi_bdry - self.psi_axis
+            for _ in range(60):
+                R, Z = self.R0 + r*s, self.Z0 + r*c
+                f = (self.psi(R, Z, grid=False)-self.psi_axis)/dpsi - psi_n
+                if np.amax(np.abs(f)) < 1e-12:
+                    break
+                df = (self.psi(R, Z, dx=1, grid=False)*s + self.psi(R, Z, dy=1, grid=False)*c)/dpsi
+                r = r - f/df
+            else:
+                raise ValueError(f'The flux surface psi_n={psi_n} could not be placed on its level.')
 
         return R, Z
 
