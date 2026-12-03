@@ -178,10 +178,13 @@ class EqBase:
             s, c = np.sin(t), np.cos(t)
             r = np.interp(t, _theta, np.hypot(R-self.R0, Z-self.Z0), period=2*np.pi)
             dpsi = self.psi_bdry - self.psi_axis
+            # psi_n carries the roundoff of psi, which exceeds 1e-12 when
+            # |psi| is large compared to dpsi.
+            tol = max(1e-12, 16*np.finfo(float).eps*max(abs(self.psi_axis), abs(self.psi_bdry))/abs(dpsi))
             for _ in range(60):
                 R, Z = self.R0 + r*s, self.Z0 + r*c
                 f = (self.psi(R, Z, grid=False)-self.psi_axis)/dpsi - psi_n
-                if np.amax(np.abs(f)) < 1e-12:
+                if np.amax(np.abs(f)) < tol:
                     break
                 df = (self.psi(R, Z, dx=1, grid=False)*s + self.psi(R, Z, dy=1, grid=False)*c)/dpsi
                 r = r - f/df
