@@ -355,6 +355,9 @@ void OtherQuantityHandler::DefineQuantities() {
         DEF_FL("fluid/gammaExternalIn", "Inward electron flux at the outer kinetic boundary [s^-1 m^-3]",
             tracked_terms->external_kinetic_boundary->GetFlux(nullptr, nullptr, qd->StoreEmpty());
         );
+        DEF_FL("fluid/gammaExternalRequested", "Inward electron flux before external inventory limiting [s^-1 m^-3]",
+            tracked_terms->external_kinetic_boundary->GetRequestedInflow(qd->StoreEmpty());
+        );
         DEF_FL("fluid/gammaExternalPos", "Net outward flux of the positive external population [s^-1 m^-3]",
             tracked_terms->external_kinetic_boundary->GetFlux(qd->StoreEmpty(), nullptr, nullptr, ExternalKineticBoundary::POSITIVE);
         );

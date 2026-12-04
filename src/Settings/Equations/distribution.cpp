@@ -44,6 +44,9 @@ void SimulationGenerator::DefineOptions_f_general(Settings *s, const string& mod
     s->DefineSetting(mod + "/boundarycondition", "Type of boundary condition to use at pMax.", (int_t)FVM::BC::PXiExternalLoss::BC_PHI_CONST);
 
     s->DefineSetting(mod + "/external_kinetic_boundary", "Enable two-way exchange with a signed external density at pMax.", false);
+    s->DefineSetting(mod + "/external_kinetic_boundary_model",
+        "Return flux model for the two-way external kinetic boundary.",
+        (int_t)ExternalKineticBoundary::FLUX_EXTRAPOLATION);
 
     // Flux limiter settings
     s->DefineSetting(mod + "/adv_interp/r", "Type of interpolation method to use in r-component of advection term of kinetic equation.", (int_t)FVM::AdvectionInterpolationCoefficient::AD_INTERP_CENTRED);
@@ -198,10 +201,13 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     // EXTERNAL BOUNDARY CONDITIONS
     if (addExternalBC && s->GetBool(mod + "/external_kinetic_boundary")) {
         auto *unknowns = eqsys->GetUnknownHandler();
+        const auto model = static_cast<ExternalKineticBoundary::Model>(
+            s->GetInteger(mod + "/external_kinetic_boundary_model")
+        );
         eqn->AddBoundaryCondition(new ExternalKineticBoundary(grid, grid, eqn, id_f, {
             unknowns->GetUnknownID(OptionConstants::UQTY_N_EXTERNAL_POS),
             unknowns->GetUnknownID(OptionConstants::UQTY_N_EXTERNAL_NEG)
-        }, unknowns));
+        }, unknowns, model));
     } else if (addExternalBC) {
 		enum FVM::BC::PXiExternalLoss::bc_type bc =
 			(enum FVM::BC::PXiExternalLoss::bc_type)s->GetInteger(mod + "/boundarycondition");

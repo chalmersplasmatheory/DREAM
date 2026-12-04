@@ -284,26 +284,80 @@ present, or on ``f_hot`` in a hot-tail-only simulation.
 
 .. code-block:: python
 
+   import DREAM.Settings.Equations.DistributionFunction as Dist
    import DREAM.Settings.Solver as Solver
 
    ds.solver.setType(Solver.NONLINEAR)
-   ds.eqsys.f_re.setExternalKineticBoundary()  # Runaway-only or hot-tail plus runaway
+   ds.eqsys.f_re.setExternalKineticBoundary(
+       model=Dist.EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER
+   )
 
-For a hot-tail-only setup, call ``ds.eqsys.f_hot.setExternalKineticBoundary()``.
+For a hot-tail-only setup, apply the same setting to ``ds.eqsys.f_hot``.
 The setting defaults to disabled. Passing ``False`` activates the boundary
 previously selected with ``setBoundaryCondition()``.
 
 The solver stores the external densities as ``n_external_pos`` and
 ``n_external_neg``. Passing particles are tagged by their pitch sign as they
 leave the grid, and the trapped contribution is divided equally between the
-inventories. The return flux is estimated from the previous accepted kinetic
-distribution at the boundary with the current transport coefficients and is
-limited by the inventory for each pitch sign. Each population contributes a
-current at the speed of light in its stored direction. With a runaway grid,
+inventories. Outflow uses the current kinetic distribution. Both return
+models use the last accepted distribution and current transport coefficients.
+
+``EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION`` is the default model. It
+estimates inward flux at the face from the last two kinetic momentum cells.
+
+``EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER`` fits an exponential
+density spectrum for each direction :math:`s`. Let :math:`p_c` be the last
+momentum cell center, :math:`p_b=p_{\rm max}`, and :math:`h=p_b-p_c`. The
+directional share :math:`f_{c,s}(\xi)` of the accepted distribution supplies
+the amplitude. The continuation and its normalization are
+
+.. math::
+
+   f_{{\rm ext},s}(p,\xi)
+       = f_{c,s}(\xi) \left(\frac{p_c}{p}\right)^2
+         \exp\left(-\frac{p-p_c}{p_{0,s}}\right),
+   \qquad
+   n_s = B_{c,s} p_{0,s} \exp\left(-\frac{h}{p_{0,s}}\right).
+
+Here :math:`B_{c,s}` is the pitch-integrated density per unit momentum at
+:math:`p_c` for direction :math:`s`. The :math:`p^{-2}` factor cancels the
+momentum measure. The normalization integrates the density spectrum from
+:math:`p_b` to infinity and uses the current inventory :math:`n_s`. For
+inward advection the boundary evaluates :math:`f_{{\rm ext},s}` at
+:math:`p_b`. Momentum diffusion uses a one-sided difference between the
+analytic values at :math:`p_b` and :math:`p_b+h`. An empty trace or inventory
+supplies zero inflow in that direction.
+
+Both models limit the inward rate independently for each inventory. If
+:math:`I_s` is the requested inward rate and :math:`\Delta t` is the time
+step, the applied rate is
+
+.. math::
+
+   I_{s,\mathrm{applied}} = \frac{n_s}{n_s+\Delta t I_s} I_s.
+
+An empty inventory gives zero applied inflow. The same limited flux enters
+the kinetic and inventory balances with opposite signs. The analytic tail
+supplies the outer-face flux. Interior advection
+stencils use their own boundary values when they reach outside the grid.
+The avalanche relaxation example uses first-order upwind advection, whose
+interior faces use only resolved cells.
+
+.. warning::
+
+   A cut through an occupied runaway plateau can give inaccurate return
+   rates. Each directional exponential uses the same momentum spectrum
+   across its pitch range. This misses the coupled momentum and pitch
+   evolution driven by pitch scattering, electric acceleration and
+   synchrotron losses. Resolve the relevant momentum range when the
+   plateau spectrum or returned population is important to the result.
+
+Each population contributes a current at the speed of light in its stored
+direction. With a runaway grid,
 ``n_re`` includes both the resolved distribution and the external inventory.
-With only the hot-tail grid, ``n_re`` equals the external inventory. Fresh
-inputs and older restart files assign any untagged external population to the
-positive direction.
+With only the hot-tail grid, ``n_re`` equals the external inventory. Any
+untagged initial population outside the grid is assigned to the positive
+direction.
 
 For cold-electron collisional heating and kinetic impact ionization of the
 bulk ions, the exterior contributes as a population at the momentum of the
@@ -327,10 +381,11 @@ this setting.
 
 Add ``fluid/gammaExternal`` for the net outward rate and
 ``fluid/gammaExternalOut`` and ``fluid/gammaExternalIn`` for the two gross rates.
+``fluid/gammaExternalRequested`` gives the inward rate before limiting.
 ``fluid/gammaExternalPos`` and ``fluid/gammaExternalNeg`` give the net outward
-rates for each pitch sign. The ``examples/external-kinetic-boundary`` example
-plots these particle budgets and the resolved distribution during a field
-reversal.
+rates for each pitch sign. The ``examples/external-kinetic-boundary`` examples
+compare these budgets and the kinetic distributions with wide-grid references
+during a double field reversal and the relaxation of an avalanche tail.
 
 
 Initialization

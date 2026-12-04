@@ -293,6 +293,9 @@ void SimulationGenerator::ConstructEquation_n_external(
     const len_t idNegative = eqsys->GetUnknownID(OptionConstants::UQTY_N_EXTERNAL_NEG);
     const std::array<len_t, 2> ids = {idPositive, idNegative};
     const auto *kinetic = eqsys->GetOperator(idF, idF);
+    const auto model = static_cast<ExternalKineticBoundary::Model>(eqsys->GetSettings()->GetInteger(
+        runaway ? "eqsys/f_re/external_kinetic_boundary_model" : "eqsys/f_hot/external_kinetic_boundary_model"
+    ));
 
     for (len_t pole = 0; pole < ids.size(); ++pole) {
         const len_t id = ids[pole];
@@ -304,7 +307,7 @@ void SimulationGenerator::ConstructEquation_n_external(
 
         const auto side = positive ? ExternalKineticBoundary::POSITIVE_DENSITY
             : ExternalKineticBoundary::NEGATIVE_DENSITY;
-        auto *boundary = new ExternalKineticBoundary(fluid, outer, kinetic, idF, ids, unknowns, side);
+        auto *boundary = new ExternalKineticBoundary(fluid, outer, kinetic, idF, ids, unknowns, model, side);
         auto *flux = new FVM::Operator(fluid);
         flux->AddBoundaryCondition(boundary);
         eqsys->SetOperator(id, idF, flux);
@@ -315,13 +318,12 @@ void SimulationGenerator::ConstructEquation_n_external(
     if (!runaway) {
         auto *flux = new FVM::Operator(fluid);
         flux->AddBoundaryCondition(new ExternalKineticBoundary(
-            fluid, outer, kinetic, idF, ids, unknowns, ExternalKineticBoundary::DENSITY
+            fluid, outer, kinetic, idF, ids, unknowns, model, ExternalKineticBoundary::DENSITY
         ));
         eqsys->SetOperator(idNRe, idF, flux);
     }
 
-    // Signed restarts load both inventories from the output. A legacy
-    // restart or fresh input assigns untagged external electrons to +xi.
+    // Assign any untagged external electrons to the positive direction.
     eqsys->initializer->AddRule(idNegative, EqsysInitializer::INITRULE_EVAL_FUNCTION,
         [nr=fluid->GetNr()](FVM::UnknownQuantityHandler*, real_t *initial) {
             std::fill_n(initial, nr, 0);

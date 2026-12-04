@@ -3,6 +3,8 @@
 Run from the DREAM repository root with a built `dreami` and a
 Python environment with DREAM's dependencies and Matplotlib.
 
+## Double field reversal
+
 ```sh
 python examples/external-kinetic-boundary/reversal.py two-pole-demo \
     --binary build/iface/dreami
@@ -16,29 +18,60 @@ parallel momentum in the collisionless limit. The kinetic grid uses the
 nonnegative magnitude p. The two crossings of p=1 are near the positive
 and negative ends of the pitch range, respectively.
 
-Both runs use the same initial packet, time steps, and cell widths. Runaway
-sources and radial transport are disabled.
+All runs use the same initial packet, time steps and cell widths below
+$p=1$. Runaway sources and radial transport are disabled.
 
 | Run | Outer momentum face | Outside p=1 |
 | --- | --- | --- |
 | `wide/` | p=2, `BC_F_0` | The packet remains on the kinetic grid to within the reported numerical loss through p=2 |
-| `cut/` | p=1, `setExternalKineticBoundary()` | The two external densities store particles by pitch sign and limit their return flux |
+| `cut-extrapolation/` | p=1, flux extrapolation | The last two accepted momentum cells supply the inward flux request |
+| `cut-cell-center/` | p=1, cell-center exponential | The last accepted cell anchors the tail, and each directional inventory sets its width |
 
-The script checks the particle balance and the flux into and out of each
-external density. It checks that the wide-grid run retains its seed, and
-that both packets pass through zero parallel momentum between the excursions
-and return near zero by the end of the pulse. The wider grid resolves the
-momentum distribution throughout the excursion. The cut grid reconstructs
-the return flux from its last accepted boundary cells and tracks only density
-outside its kinetic domain. The two runs can therefore differ in their
-distribution shapes and return timing. First-order upwind advection also
-broadens the packets.
+The script checks particle and current balance in each cut-grid run. It
+verifies that both directional inventories load and return most of their
+population and that the packets pass through zero parallel momentum
+between excursions.
 
 | Output | What it shows |
 | --- | --- |
-| `density-budget.png` and `density-budget.pdf` | Field pulse, resolved and total densities, and both cut-grid inventories compared with the wide-grid density in the same momentum and pitch ranges |
+| `density-budget.png` and `density-budget.pdf` | Field pulse, density below p=1, and both directional populations above p=1 |
 | `distribution-contours.png` and `distribution-contours.pdf` | Shared logarithmic contours in parallel and perpendicular momentum at five times, with the p=1 face marked |
-| `summary.json` | Peak pole populations, final resolved fractions and mean parallel momenta, normalized balance errors, and the maximum wide-grid density loss |
-| `cut/` and `wide/` | Settings, DREAM outputs, and native run logs |
+| `summary.json` | Peak directional populations, final resolved fractions and mean parallel momenta, and balance errors |
+| `cut-extrapolation/`, `cut-cell-center/` and `wide/` | Settings, DREAM outputs, and native run logs |
 
 Add `--analyze-only` to regenerate the figures from the saved runs.
+
+## Avalanche-tail relaxation
+
+```sh
+python examples/external-kinetic-boundary/avalanche_relaxation.py avalanche-relaxation \
+    --binary build/iface/dreami
+```
+
+The seed is DREAM's analytic avalanche distribution for fully ionized
+hydrogen at $E=10E_c$. The simulation starts at the quench to $E=0.5E_c$ and
+holds that field fixed. Collisional drag and pitch scattering remain active,
+along with electric advection in momentum and pitch. Runaway sources and
+radiative losses are disabled.
+
+Both grids share the same cells and initial distribution through $p=30m_ec$.
+The wide run extends to $p=320m_ec$. The cut run places the seed above
+$p=30m_ec$ in its external inventory. Both use first-order upwind advection.
+
+| Output | What it shows |
+| --- | --- |
+| `relaxation.png` | Population above the cut, net inward rate, energy spectra at three times, and mean pitch in the last shared cell |
+| `summary.json` | Returned fractions, boundary balance, the effect of the limiter, and the change in pitch and fitted width |
+| `cut-cell-center/` and `wide/` | Settings, DREAM outputs, and native run logs |
+
+The dotted spectra reconstruct the analytic tail from each saved snapshot.
+Add `--analyze-only` to regenerate the figure and summary from saved runs.
+
+The initial inward rates agree within about 2%. At 3.28 s, the cut run
+returns about 93% of the initial exterior population, compared with about
+63% in the wide run. The signed boundary balance closes to roundoff.
+
+**Plateau limitation.** Cutting through an occupied plateau can give
+inaccurate return rates. Pitch scattering, electric acceleration and
+synchrotron losses can change the exterior pitch profile with momentum.
+Resolve the relevant spectrum for quantitative plateau studies.

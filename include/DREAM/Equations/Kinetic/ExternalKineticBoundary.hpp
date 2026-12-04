@@ -2,8 +2,6 @@
 #define _DREAM_EXTERNAL_KINETIC_BOUNDARY_HPP
 
 #include <array>
-#include <cmath>
-#include <limits>
 #include <utility>
 #include <vector>
 #include "FVM/Equation/BoundaryConditions/PXiAdvectionDiffusionBoundaryCondition.hpp"
@@ -19,11 +17,12 @@ class ExternalKineticBoundary : public FVM::BC::PXiAdvectionDiffusionBoundaryCon
 public:
     enum Side { KINETIC, DENSITY, NEGATIVE_DENSITY, POSITIVE_DENSITY };
     enum Pole { POSITIVE, NEGATIVE, BOTH };
+    enum Model : int_t { FLUX_EXTRAPOLATION = 1, EXPONENTIAL_CELL_CENTER = 3 };
 
     ExternalKineticBoundary(
         FVM::Grid *equationGrid, FVM::Grid *distributionGrid,
         const FVM::Operator *, len_t idF, std::array<len_t, 2> idExternal,
-        FVM::UnknownQuantityHandler *, Side side=KINETIC
+        FVM::UnknownQuantityHandler *, Model, Side side=KINETIC
     );
 
     bool GridRebuilt() override;
@@ -44,8 +43,7 @@ public:
     void SetMatrixElements(FVM::Matrix *, real_t *) override {}
     void SetVectorElements(real_t *, const real_t *) override {}
 
-    // Physical rates, positive out of the kinetic grid. No minus sign
-    // from the density equation is included in these diagnostics.
+    // Net rate is positive out of the kinetic grid. Gross rates are magnitudes.
     void GetFlux(real_t *net, real_t *outward=nullptr, real_t *inward=nullptr, Pole=BOTH) const;
     void GetRequestedInflow(real_t *, Pole=BOTH) const;
 
@@ -56,17 +54,29 @@ private:
         // Derivatives with respect to the penultimate and last cells.
         std::array<real_t, 2> dValue, dSlope;
     };
+    struct FluxTrace {
+        real_t value=0, pSlope=0, xiSlope=0;
+
+        real_t Flux(real_t advection, real_t diffusion, real_t crossDiffusion) const {
+            return advection*value - diffusion*pSlope - crossDiffusion*xiSlope;
+        }
+    };
+    struct Inflow {
+        FluxTrace trace;
+        real_t flux=0, dDensity=0;
+    };
     struct Face {
         real_t flux=0, weight=0, kineticScale=0;
         PoleValues fraction{};
-        real_t advectionValue=0, slope=0, pitchSlope=0;
-        // Incoming trace comes from the last accepted distribution, evaluated
-        // with the transport coefficients of the current Newton iterate.
-        real_t acceptedFlux=0, inflow=0;
-        real_t inflowAdvectionValue=0, inflowSlope=0, inflowPitchSlope=0;
+        FluxTrace trace;
+        std::array<Inflow, 2> inflow{};
         // Columns 2*j and 2*j+1 are the last two momentum cells at pitch j.
         std::vector<std::pair<len_t, real_t>> derivative;
     };
+    struct InflowRate {
+        real_t value=0, dDensity=0;
+    };
+    using InflowRates = std::array<InflowRate, 2>;
     struct Reservoir {
         real_t scale=0, dDensity=0, dRate=0;
     };
@@ -76,6 +86,7 @@ private:
     len_t idF;
     std::array<len_t, 2> idExternal;
     FVM::UnknownQuantityHandler *unknowns;
+    Model model;
     Side side;
     real_t dt=0;
     // Retain the two accepted boundary cells through post-step output saving.
@@ -88,11 +99,13 @@ private:
     std::vector<Face> EvaluateFaces(len_t ir, len_t offset, const real_t *f) const;
     std::vector<Face> EvaluateRawFaces(len_t ir, len_t offset, const real_t *f,
         bool accepted=false) const;
-    static PoleValues RequestedInflow(const std::vector<Face>&);
-    Reservoirs LimitInflow(len_t ir, const PoleValues&) const;
+    void EvaluateExponentialInflow(len_t ir, std::vector<Face>&) const;
+    static InflowRates RequestedInflow(const std::vector<Face>&);
+    Reservoirs LimitInflow(len_t ir, const InflowRates&) const;
     Reservoir LimitInflow(real_t density, real_t rate) const;
     real_t AppliedFlux(const Face&, const Reservoirs&) const;
     void AddDistributionJacobian(len_t ir, len_t offset, const std::vector<Face>&, FVM::Matrix*) const;
+    void AddInventoryJacobian(len_t ir, len_t offset, len_t pole, const std::vector<Face>&, FVM::Matrix*) const;
     bool IncludesPole(len_t pole) const {
         return (side != POSITIVE_DENSITY || pole == POSITIVE)
             && (side != NEGATIVE_DENSITY || pole == NEGATIVE);

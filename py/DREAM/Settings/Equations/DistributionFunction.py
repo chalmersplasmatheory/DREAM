@@ -11,6 +11,9 @@ BC_F_0        = 1
 BC_PHI_CONST  = 2
 BC_DPHI_CONST = 3
 
+EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION = 1
+EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER = 3
+
 # Interpolation methods for advection term in kinetic equation
 # (we keep these for backwards compatibility)
 AD_INTERP_CENTRED  = AdvectionInterpolation.AD_INTERP_CENTRED
@@ -62,6 +65,7 @@ class DistributionFunction(UnknownQuantity):
 
         self.boundarycondition = bc
         self.external_kinetic_boundary = False
+        self.external_kinetic_boundary_model = EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION
 
         self.mode = mode
         self.ripplemode = RIPPLE_MODE_NEGLECT
@@ -107,7 +111,7 @@ class DistributionFunction(UnknownQuantity):
         """
         self.boundarycondition = bc
 
-    def setExternalKineticBoundary(self, enabled=True):
+    def setExternalKineticBoundary(self, enabled=True, model=EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION):
         """
         Enable exchange with a pitch-tagged external density at p=pmax.
 
@@ -116,12 +120,17 @@ class DistributionFunction(UnknownQuantity):
         boundary condition at p=pmax.
 
         :param bool enabled: Whether to enable the two-way boundary.
+        :param int model: Return flux model. Select the cell-center exponential to fit the exterior to the directional inventories.
         """
         if enabled:
-            self._verifyExternalKineticBoundary()
+            self._verifyExternalKineticBoundary(model)
         self.external_kinetic_boundary = bool(enabled)
+        self.external_kinetic_boundary_model = model
 
-    def _verifyExternalKineticBoundary(self):
+    def _verifyExternalKineticBoundary(self, model):
+        if model not in (EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION,
+                         EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER):
+            raise EquationException(f"{self.name}: Invalid external kinetic boundary model {model}.")
         if not self.grid.enabled:
             raise EquationException(f"{self.name}: The external kinetic boundary requires an enabled grid.")
         if self.name == 'f_hot' and self.settings.runawaygrid.enabled:
@@ -367,6 +376,9 @@ class DistributionFunction(UnknownQuantity):
         if 'boundarycondition' in data:
             self.boundarycondition = data['boundarycondition']
         self.external_kinetic_boundary = bool(scal(data.get('external_kinetic_boundary', False)))
+        self.external_kinetic_boundary_model = scal(data.get(
+            'external_kinetic_boundary_model', EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION
+        ))
 
         if 'adv_interp' in data:
             self.advectionInterpolation.fromdict(data['adv_interp'])
@@ -421,6 +433,8 @@ class DistributionFunction(UnknownQuantity):
         data = {}
         data['mode'] = self.mode
         data['external_kinetic_boundary'] = self.external_kinetic_boundary
+        if self.external_kinetic_boundary:
+            data['external_kinetic_boundary_model'] = self.external_kinetic_boundary_model
         if self.grid.enabled:
             data['boundarycondition'] = self.boundarycondition
 
@@ -474,7 +488,7 @@ class DistributionFunction(UnknownQuantity):
         Verify that the settings of this unknown are correctly set.
         """
         if self.external_kinetic_boundary:
-            self._verifyExternalKineticBoundary()
+            self._verifyExternalKineticBoundary(self.external_kinetic_boundary_model)
         if self.grid.enabled:
             if self.mode not in [DISTRIBUTION_MODE_NUMERICAL, DISTRIBUTION_MODE_PRESCRIBED]:
                 raise EquationException("{}: Invalid mode set. Must be 'NUMERICAL' or 'PRESCRIBED' when the grid is 'enabled'.".format(self.name))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare both poles of the two-way kinetic boundary with a wider grid."""
+"""Compare return flux models through a double field reversal."""
 
 import argparse
 import json
@@ -39,9 +39,13 @@ DIAGNOSTICS = (
     'gammaExternal', 'gammaExternalOut', 'gammaExternalIn',
     'gammaExternalPos', 'gammaExternalNeg',
 )
+CUT_MODELS = {
+    'cut-extrapolation': Dist.EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION,
+    'cut-cell-center': Dist.EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER,
+}
 
 
-def settings(pmax, external):
+def settings(pmax, model):
     ds = DREAMSettings()
     ds.hottailgrid.setEnabled(False)
     ds.runawaygrid.setPmin(0)
@@ -53,9 +57,9 @@ def settings(pmax, external):
     ds.radialgrid.setMinorRadius(0.22)
     ds.radialgrid.setWallRadius(0.22)
     ds.radialgrid.setNr(1)
-    ds.collisions.collfreq_mode = Collisions.COLLFREQ_MODE_ULTRA_RELATIVISTIC
-    ds.eqsys.n_i.addIon('D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=1e14)
-    ds.eqsys.T_cold.setPrescribedData(1000)
+    ds.collisions.collfreq_mode = Collisions.COLLFREQ_MODE_FULL
+    ds.eqsys.n_i.addIon('D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=5e17)
+    ds.eqsys.T_cold.setPrescribedData(20e3)
     ds.eqsys.E_field.setPrescribedData(FIELD_VALUES, times=FIELD_TIMES)
 
     # Isotropic seed centered on the origin. Both grids share the same cells
@@ -72,21 +76,22 @@ def settings(pmax, external):
     dist.setInitialValue(f[None, :, :], r=[0], p=p, xi=xi)
     dist.setAdvectionInterpolationMethod(ad_int=Dist.AD_INTERP_UPWIND)
     dist.setBoundaryCondition(Dist.BC_F_0)
-    dist.setExternalKineticBoundary(external)
+    if model is not None:
+        dist.setExternalKineticBoundary(model=model)
 
     ds.solver.setType(Solver.NONLINEAR)
     ds.solver.setLinearSolver(Solver.LINEAR_SOLVER_LU)
     ds.timestep.setTmax(FIELD_TIMES[-1])
     ds.timestep.setNt(NSTEPS)
     ds.output.setFilename('output.h5')
-    if external:
+    if model is not None:
         ds.other.include([f'fluid/{name}' for name in DIAGNOSTICS])
     return ds
 
 
-def run_case(binary, case, pmax, external):
+def run_case(binary, case, pmax, model=None):
     case.mkdir(parents=True)
-    settings(pmax, external).save(str(case/'settings.h5'))
+    settings(pmax, model).save(str(case/'settings.h5'))
     with (case/'run.log').open('w') as log:
         result = subprocess.run([str(binary), 'settings.h5'], cwd=case,
                                 stdout=log, stderr=subprocess.STDOUT)
@@ -192,9 +197,9 @@ def save_figure(fig, directory, name):
     fig.savefig(directory/f'{name}.png', bbox_inches='tight', dpi=200)
 
 
-def plot_budget(cut, wide, directory, plt):
-    t = cut['t']*1e3
-    blue, orange, grey, purple = '#0072B2', '#C45114', '#515B65', '#65478B'
+def plot_budget(extrapolation, exponential, wide, directory, plt):
+    t = wide['t']*1e3
+    blue, orange, grey = '#0072B2', '#C45114', '#515B65'
     fig, (field, budget, poles) = plt.subplots(
         3, 1, figsize=(9, 6.8), sharex=True, layout='constrained',
         gridspec_kw={'height_ratios': [1, 1.65, 1.65]},
@@ -205,37 +210,33 @@ def plot_budget(cut, wide, directory, plt):
             ax.axvspan(1e3*FIELD_TIMES[i], 1e3*FIELD_TIMES[i+1], color=grey, alpha=0.13, lw=0)
         ax.grid(axis='y', alpha=0.2)
         ax.set_xlim(0, t[-1])
-    field.plot(t, cut['field'], color=grey, lw=2)
+    field.plot(t, wide['field'], color=grey, lw=2)
     field.axhline(0, color=grey, alpha=0.4, lw=1)
     field.set(ylabel=r'$E$ (V/m)', yticks=[-1, 0, 1])
     for x, label in ((LEG, 'First reversal'), (3*LEG, 'Second reversal')):
         field.annotate(label, (1e3*x, 0), xytext=(1e3*x+0.15, 0.35), color=grey, fontsize=9)
 
-    budget.plot(t, cut['total'], ls=':', lw=2.5, color=purple, label='Cut grid + both external poles')
-    budget.plot(t, wide['resolved'], ls='--', lw=1.5, color=grey, label='Resolved, wide grid')
-    budget.plot(t, cut['resolved'], lw=2.2, color=purple, label='Resolved, cut grid')
-    budget.set(ylabel='Density / initial density', ylim=(0, 1.07))
-    budget.legend(loc='lower center', ncols=1, fontsize=9)
+    below_cut = wide['resolved']-wide['beyond_positive']-wide['beyond_negative']
+    budget.plot(t, below_cut, ls='--', color=grey, label='Wide reference')
+    budget.plot(t, exponential['resolved'], color='#65478B', label='Cell-center exponential')
+    budget.plot(t, extrapolation['resolved'], ls=':', color='#007A6E', label='Flux extrapolation')
+    budget.set(ylabel='Density below $p=1$ / seed', ylim=(0, 1.07))
+    budget.legend(loc='lower center', fontsize=9)
 
-    poles.plot(t, wide['beyond_positive'], ls='--', lw=1.6, color=orange, alpha=0.75,
-               label=r'Wide grid, $p>1$ and $\xi>0$')
-    poles.plot(t, wide['beyond_negative'], ls='--', lw=1.6, color=blue, alpha=0.75,
-               label=r'Wide grid, $p>1$ and $\xi<0$')
-    poles.plot(t, cut['positive'], lw=2.3, color=orange, label=r'Cut grid, external $\xi>0$')
-    poles.plot(t, cut['negative'], lw=2.3, color=blue, label=r'Cut grid, external $\xi<0$')
-    poles.set(xlabel='Time (ms)', ylabel='Density / initial density', ylim=(-0.018, 0.9))
-    handles, labels = poles.get_legend_handles_labels()
-    order = [2, 3, 0, 1]
-    poles.legend([handles[i] for i in order], [labels[i] for i in order],
-                 loc='upper center', ncols=2, fontsize=9)
+    for sign, pitch, color in (('positive', r'$\xi>0$', orange), ('negative', r'$\xi<0$', blue)):
+        poles.plot(t, wide[f'beyond_{sign}'], ls='--', color=color, label=f'Wide, {pitch}')
+        poles.plot(t, exponential[sign], color=color, label=f'Exponential, {pitch}')
+        poles.plot(t, extrapolation[sign], ls=':', color=color, label=f'Extrapolation, {pitch}')
+    poles.set(xlabel='Time (ms)', ylabel='Density above $p=1$ / seed', ylim=(-0.018, 0.9))
+    poles.legend(loc='upper center', ncols=2, fontsize=9)
     save_figure(fig, directory, 'density-budget')
     plt.close(fig)
 
 
-def plot_distribution(cut, wide, snapshots, directory, plt):
+def plot_distribution(extrapolation, exponential, wide, snapshots, directory, plt):
     from matplotlib.colors import LogNorm
 
-    fig, axes = plt.subplots(2, len(snapshots), figsize=(13.2, 5.0), sharex=True,
+    fig, axes = plt.subplots(3, len(snapshots), figsize=(13.2, 6.8), sharex=True,
                              sharey=True, layout='constrained')
     fig.suptitle('Two reversals in momentum space', fontsize=16, fontweight='bold')
     titles = ('Initial packet', 'Positive excursion', 'Crossing near zero', 'Negative excursion', 'End of pulse')
@@ -243,7 +244,7 @@ def plot_distribution(cut, wide, snapshots, directory, plt):
     levels = np.geomspace(1e-4, 1, 21)
     angle = np.linspace(0, np.pi, 301)
 
-    for row, result in enumerate((wide, cut)):
+    for row, result in enumerate((wide, extrapolation, exponential)):
         # Extend the plotted cell averages to the domain faces. In particular,
         # omitting xi=+/-1 leaves a spurious blank wedge along p_parallel.
         p = np.r_[result['p_faces'][0], result['p'], result['p_faces'][-1]][None, :]
@@ -254,8 +255,9 @@ def plot_distribution(cut, wide, snapshots, directory, plt):
             ax = axes[row, col]
             if row == 0:
                 ax.set_title(f"{title}\n{1e3*result['t'][i]:.2f} ms", fontsize=10)
-            else:
+            if row > 0:
                 ax.set_facecolor('#EDF0F3')
+            if row == 2:
                 ax.set_xlabel(r'$p_\parallel/(m_e c)$')
             values = np.pad(result['f'][i]/reference, 1, mode='edge')
             contour = ax.contourf(parallel, perpendicular,
@@ -264,7 +266,8 @@ def plot_distribution(cut, wide, snapshots, directory, plt):
             ax.plot(CUT*np.cos(angle), CUT*np.sin(angle), color='#E3B66B', ls='--', lw=1.2)
             ax.set(xlim=(-1.65, 1.65), ylim=(0, 0.65), xticks=[-1, 0, 1], yticks=[0, 0.3, 0.6])
     axes[0, 0].set_ylabel('Wide grid, $p_\\mathrm{max}=2$\n' + r'$p_\perp/(m_e c)$')
-    axes[1, 0].set_ylabel('Two-way, $p_\\mathrm{max}=1$\n' + r'$p_\perp/(m_e c)$')
+    axes[1, 0].set_ylabel('Flux extrapolation\n' + r'$p_\perp/(m_e c)$')
+    axes[2, 0].set_ylabel('Cell-center exponential\n' + r'$p_\perp/(m_e c)$')
     fig.colorbar(contour, ax=axes, label=r'$f_\mathrm{re}/\max[f_\mathrm{re}(0)]$',
                  ticks=[1e-4, 1e-3, 1e-2, 1e-1, 1])
     save_figure(fig, directory, 'distribution-contours')
@@ -285,12 +288,19 @@ def main():
         binary = args.binary.resolve()
         if not binary.is_file():
             parser.error(f'{binary} is missing. Build dreami or pass --binary.')
-        run_case(binary, directory/'cut', CUT, external=True)
-        run_case(binary, directory/'wide', WIDE, external=False)
+        for name, model in CUT_MODELS.items():
+            run_case(binary, directory/name, CUT, model)
+        run_case(binary, directory/'wide', WIDE)
 
-    cut = read_case(directory/'cut', external=True)
+    extrapolation = read_case(directory/'cut-extrapolation', external=True)
+    exponential = read_case(directory/'cut-cell-center', external=True)
     wide = read_case(directory/'wide', external=False)
-    metrics, snapshots = check(cut, wide)
+    extrapolation_metrics, _ = check(extrapolation, wide)
+    exponential_metrics, snapshots = check(exponential, wide)
+    metrics = {
+        'extrapolation': extrapolation_metrics,
+        'exponential_cell_center': exponential_metrics,
+    }
 
     import matplotlib
     matplotlib.use('Agg')
@@ -298,10 +308,10 @@ def main():
 
     plt.rcParams.update({
         'font.size': 11, 'axes.spines.top': False, 'axes.spines.right': False,
-        'legend.frameon': False, 'pdf.fonttype': 42,
+        'legend.frameon': False, 'pdf.fonttype': 42, 'text.usetex': False,
     })
-    plot_budget(cut, wide, directory, plt)
-    plot_distribution(cut, wide, snapshots, directory, plt)
+    plot_budget(extrapolation, exponential, wide, directory, plt)
+    plot_distribution(extrapolation, exponential, wide, snapshots, directory, plt)
     summary = json.dumps(metrics, indent=2)
     (directory/'summary.json').write_text(summary + '\n')
     print(summary)

@@ -1,20 +1,39 @@
 /**
- * A local continuation at the last momentum face, with a finite reservoir.
- * This is a boundary closure, not an evolved off-grid distribution.
+ * Exchange particles at the outer momentum face with two directional
+ * density reservoirs. Both equations use the same limited face flux.
  */
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <gsl/gsl_sf_lambert.h>
 #include "FVM/Grid/FluxSurfaceAverager.hpp"
 #include "DREAM/Equations/Kinetic/ExternalKineticBoundary.hpp"
 
 using namespace DREAM;
 
+/**
+ * Solve q exp(q) = exp(logArgument) for q >= 0. For a narrow tail,
+ * solve q + log(q) = logArgument directly to avoid overflow.
+ */
+static real_t LambertWFromLog(real_t logArgument) {
+    if (logArgument < 50)
+        return gsl_sf_lambert_W0(std::exp(logArgument));
+
+    // The large-argument asymptotic expansion initializes Newton's method.
+    real_t q = logArgument - std::log(logArgument);
+    for (len_t i = 0; i < 4; ++i)
+        q -= (q + std::log(q) - logArgument)/(1 + 1/q);
+    return q;
+}
+
 ExternalKineticBoundary::ExternalKineticBoundary(
     FVM::Grid *g, FVM::Grid *distributionGrid, const FVM::Operator *op,
     len_t idF, std::array<len_t, 2> idExternal,
-    FVM::UnknownQuantityHandler *unknowns, Side side
+    FVM::UnknownQuantityHandler *unknowns, Model model, Side side
 ) : PXiAdvectionDiffusionBoundaryCondition(g, op), distributionGrid(distributionGrid),
-    idF(idF), idExternal(idExternal), unknowns(unknowns), side(side) {
+    idF(idF), idExternal(idExternal), unknowns(unknowns), model(model), side(side) {
+    if (model != FLUX_EXTRAPOLATION && model != EXPONENTIAL_CELL_CENTER)
+        throw FVM::OperatorException("Invalid external kinetic boundary model.");
     SetName("ExternalKineticBoundary");
     GridRebuilt();
 }
@@ -22,8 +41,13 @@ ExternalKineticBoundary::ExternalKineticBoundary(
 bool ExternalKineticBoundary::GridRebuilt() {
     pitchOffset.resize(distributionGrid->GetNr());
     for (len_t ir = 0, offset = 0; ir < distributionGrid->GetNr(); ++ir) {
-        if (distributionGrid->GetNp1(ir) < 2)
+        const auto *mg = distributionGrid->GetMomentumGrid(ir);
+        const len_t np = mg->GetNp1();
+        if (np < 2)
             throw FVM::OperatorException("The external kinetic boundary requires at least two momentum cells.");
+        if (model == EXPONENTIAL_CELL_CENTER
+            && !(mg->GetP1(np-1) > 0 && mg->GetP1_f(np) > mg->GetP1(np-1)))
+            throw FVM::OperatorException("The exponential external boundary requires 0 < p_center < p_max.");
         pitchOffset[ir] = offset;
         offset += distributionGrid->GetNp2(ir);
     }
@@ -33,6 +57,7 @@ bool ExternalKineticBoundary::GridRebuilt() {
     return PXiAdvectionDiffusionBoundaryCondition::GridRebuilt();
 }
 
+/** Integrate each pitch cell's share of the positive-direction inventory. */
 void ExternalKineticBoundary::BuildPoleFractions() {
     auto *grid = distributionGrid;
     auto *rg = grid->GetRadialGrid();
@@ -80,6 +105,7 @@ void ExternalKineticBoundary::BuildPoleFractions() {
     }
 }
 
+/** Capture the accepted boundary cells for the full attempted time step. */
 bool ExternalKineticBoundary::Rebuild(real_t t, FVM::UnknownQuantityHandler *u) {
     unknowns = u;
     // BoundaryCondition::Rebuild has no dt argument. The previous accepted
@@ -165,8 +191,7 @@ std::vector<ExternalKineticBoundary::Face> ExternalKineticBoundary::EvaluateRawF
 
     std::vector<Face> faces(nxi);
     for (len_t j = 0; j < nxi; ++j) {
-        // These rows are constrained by the trapped-particle mirror, and
-        // have no independent inventory. Omit them on BOTH sides.
+        // The trapped-particle mirror accounts for these rows.
         if (distributionGrid->IsNegativePitchTrappedIgnorableCell(ir, j))
             continue;
         const len_t cell = j*np + np-1, face = j*(np+1) + np;
@@ -183,54 +208,151 @@ std::vector<ExternalKineticBoundary::Face> ExternalKineticBoundary::EvaluateRawF
         result.kineticScale = faceVolume / (volume*mg->GetDp1(np-1));
         const real_t positive = positiveFraction[pitchOffset[ir] + j];
         result.fraction = {positive, 1-positive};
-        // Use the adjacent cell for both advection directions. Keep the
-        // reconstructed slope and face trace for the diffusive flux.
-        result.advectionValue = std::max(real_t(0), accepted
+        // Use the adjacent cell for advection and the reconstruction for diffusion.
+        result.trace.value = std::max(real_t(0), accepted
             ? acceptedBoundaryValues.at(ir)[2*j+1] : f[offset+cell]);
-        result.slope = trace.slope;
-        result.flux = a*result.advectionValue - d*trace.slope;
-        for (len_t k = 0; k < 2; ++k) {
-            const real_t dAdvectionValue = k == 1 && result.advectionValue > 0 ? 1 : 0;
-            result.derivative.emplace_back(2*j+k, a*dAdvectionValue - d*trace.dSlope[k]);
+        result.trace.pSlope = trace.slope;
+        if (!accepted) {
+            const real_t dAdvectionValue = result.trace.value > 0 ? a : 0;
+            result.derivative.emplace_back(2*j, -d*trace.dSlope[0]);
+            result.derivative.emplace_back(2*j+1, dAdvectionValue - d*trace.dSlope[1]);
         }
         if (j > 0 && j+1 < nxi) {
             const real_t width = mg->GetP2(j+1) - mg->GetP2(j-1);
-            result.pitchSlope = (traces[j+1].value - traces[j-1].value) / width;
-            result.flux -= dx*result.pitchSlope;
-            for (len_t k = 0; k < 2; ++k) {
-                result.derivative.emplace_back(2*(j+1)+k, -dx*traces[j+1].dValue[k]/width);
-                result.derivative.emplace_back(2*(j-1)+k, +dx*traces[j-1].dValue[k]/width);
+            result.trace.xiSlope = (traces[j+1].value - traces[j-1].value) / width;
+            if (!accepted) {
+                for (len_t k = 0; k < 2; ++k) {
+                    result.derivative.emplace_back(2*(j+1)+k, -dx*traces[j+1].dValue[k]/width);
+                    result.derivative.emplace_back(2*(j-1)+k, +dx*traces[j-1].dValue[k]/width);
+                }
             }
         }
+        result.flux = result.trace.Flux(a, d, dx);
     }
     return faces;
 }
 
-/** Split outgoing and incoming transport before applying the reservoir limit.
- * The accepted buffer is managed by DREAM's timestep save/rollback machinery.
+/**
+ * Evaluate the outgoing flux from the current iterate and the inward
+ * flux from the selected closure, before applying the inventory limiter.
  */
 std::vector<ExternalKineticBoundary::Face> ExternalKineticBoundary::EvaluateFaces(
     len_t ir, len_t offset, const real_t *f
 ) const {
     auto faces = EvaluateRawFaces(ir, offset, f);
-    const auto accepted = EvaluateRawFaces(ir, offset, f, true);
-    for (len_t j=0; j<faces.size(); ++j) {
-        faces[j].acceptedFlux = accepted[j].flux;
-        faces[j].inflow = std::min(real_t(0), accepted[j].flux);
-        faces[j].inflowAdvectionValue = accepted[j].advectionValue;
-        faces[j].inflowSlope = accepted[j].slope;
-        faces[j].inflowPitchSlope = accepted[j].pitchSlope;
+    if (model == EXPONENTIAL_CELL_CENTER) {
+        EvaluateExponentialInflow(ir, faces);
+        return faces;
     }
+
+    const auto accepted = EvaluateRawFaces(ir, offset, f, true);
+    for (len_t j = 0; j < faces.size(); ++j)
+        if (accepted[j].flux < 0)
+            faces[j].inflow.fill({accepted[j].trace, accepted[j].flux, 0});
     return faces;
 }
 
-ExternalKineticBoundary::PoleValues ExternalKineticBoundary::RequestedInflow(
+/**
+ * Match each directional tail to the accepted last momentum cell.
+ * Integrate from pMax to obtain n = Bc p0 exp(-h/p0), where Bc is the
+ * directional density spectrum at the cell center and h = pMax - pCenter.
+ */
+void ExternalKineticBoundary::EvaluateExponentialInflow(len_t ir, std::vector<Face>& faces) const {
+    const auto *mg = distributionGrid->GetMomentumGrid(ir);
+    const len_t np = mg->GetNp1();
+    const real_t pMax = mg->GetP1_f(np);
+    const real_t pCenter = mg->GetP1(np-1);
+    const real_t h = pMax - pCenter;
+    const real_t logCenterMetric = 2*std::log(pCenter/pMax);
+    const real_t logExteriorMetric = -2*std::log1p(h/pMax);
+    const auto &accepted = acceptedBoundaryValues[ir];
+    std::vector<real_t> centerValues(faces.size());
+    for (len_t j = 0; j < faces.size(); ++j)
+        centerValues[j] = std::max(real_t(0), accepted[2*j+1]);
+
+    struct Tail {
+        real_t anchor=0, spectrum=0, relativeSlope=0, dSpectrum=0, dSlope=0;
+    };
+    std::array<Tail, 2> tails{};
+    for (len_t pole = 0; pole < idExternal.size(); ++pole) {
+        const real_t density = unknowns->GetUnknownData(idExternal[pole])[ir];
+        if (density <= 0)
+            continue;
+
+        auto &tail = tails[pole];
+        for (len_t j = 0; j < faces.size(); ++j)
+            tail.anchor += faces[j].weight*faces[j].fraction[pole]*centerValues[j];
+        if (tail.anchor == 0)
+            continue;
+
+        // The weights contain the face metric. Convert the spectrum to pCenter.
+        const real_t logBc = std::log(tail.anchor) + logCenterMetric;
+        // With q = h/p0, the inventory equation is q exp(q) = h*Bc/n.
+        const real_t q = LambertWFromLog(std::log(h) + logBc - std::log(density));
+        tail.spectrum = std::exp(logBc - q);
+        // Use the exterior value at pMax+h for the one-sided diffusion slope.
+        const real_t decrement = std::expm1(logExteriorMetric - q);
+        tail.relativeSlope = decrement/h;
+        // At fixed anchor, the face spectrum is n*q/h and dq/dn = -q/(n*(1+q)).
+        tail.dSpectrum = (q/(1+q))*(q/h);
+        tail.dSlope = tail.dSpectrum*(1+2*decrement)/h;
+    }
+
+    const auto *advection = oprtr->GetAdvectionCoeff1(ir);
+    const auto *diffusion = oprtr->GetDiffusionCoeff11(ir);
+    const auto *crossDiffusion = oprtr->GetDiffusionCoeff12(ir);
+    for (len_t j = 0; j < faces.size(); ++j) {
+        auto &face = faces[j];
+        const real_t centerValue = centerValues[j];
+        if (face.weight == 0 || centerValue == 0)
+            continue;
+
+        real_t pitchSlope = 0;
+        if (j > 0 && j+1 < faces.size()) {
+            // Minmod bounds the pitch slope where the accepted trace is depleted.
+            const real_t left = (centerValue-centerValues[j-1])/(mg->GetP2(j)-mg->GetP2(j-1));
+            const real_t right = (centerValues[j+1]-centerValue)/(mg->GetP2(j+1)-mg->GetP2(j));
+            if (left > 0 && right > 0)
+                pitchSlope = std::min(left, right);
+            else if (left < 0 && right < 0)
+                pitchSlope = std::max(left, right);
+        }
+
+        const len_t index = j*(np+1)+np;
+        const real_t a = advection ? advection[index] : 0;
+        const real_t dpp = diffusion ? diffusion[index] : 0;
+        const real_t dpx = crossDiffusion ? crossDiffusion[index] : 0;
+        for (len_t pole = 0; pole < tails.size(); ++pole) {
+            const auto &tail = tails[pole];
+            if (face.fraction[pole] == 0 || tail.spectrum == 0)
+                continue;
+
+            const real_t shape = centerValue/tail.anchor;
+            const real_t shapeSlope = pitchSlope/tail.anchor;
+            const real_t value = shape*tail.spectrum;
+            const FluxTrace trace{value, value*tail.relativeSlope, shapeSlope*tail.spectrum};
+            const real_t flux = trace.Flux(a, dpp, dpx);
+            if (flux < 0) {
+                const FluxTrace derivative{
+                    shape*tail.dSpectrum, shape*tail.dSlope, shapeSlope*tail.dSpectrum
+                };
+                face.inflow[pole] = {trace, flux, derivative.Flux(a, dpp, dpx)};
+            }
+        }
+    }
+}
+
+/** Integrate each pole's inward rate and its derivative with respect to inventory. */
+ExternalKineticBoundary::InflowRates ExternalKineticBoundary::RequestedInflow(
     const std::vector<Face>& faces
 ) {
-    PoleValues rates{};
+    InflowRates rates{};
     for (const auto &face : faces)
-        for (len_t pole = 0; pole < rates.size(); ++pole)
-            rates[pole] -= face.weight*face.fraction[pole]*face.inflow;
+        for (len_t pole = 0; pole < rates.size(); ++pole) {
+            const real_t weight = face.weight*face.fraction[pole];
+            rates[pole].value -= weight*face.inflow[pole].flux;
+            rates[pole].dDensity -= weight*face.inflow[pole].dDensity;
+        }
     return rates;
 }
 
@@ -238,7 +360,7 @@ ExternalKineticBoundary::PoleValues ExternalKineticBoundary::RequestedInflow(
  * Limit the inward rate of each pole independently at each radius.
  * With I the requested rate from that pole and n its current inventory,
  *     lambda = n / (n + dt*I),  I_actual = lambda*I <= n/dt.
- * The requested rate uses the accepted trace and current coefficients.
+ * Return the scale and its partial derivatives at fixed I and fixed n.
  */
 ExternalKineticBoundary::Reservoir ExternalKineticBoundary::LimitInflow(
     real_t rawDensity, real_t rate
@@ -251,18 +373,17 @@ ExternalKineticBoundary::Reservoir ExternalKineticBoundary::LimitInflow(
     if (denominator == 0)
         return {0, 0, 0};
     const real_t scale = density / denominator;
-    // Choose the right derivative at zero, so an empty reservoir does not
-    // remove its coupling from the Newton system.
+    // At fixed positive request, use the right derivative at zero inventory.
     const real_t dDensity = rawDensity >= 0 ? (requestedDensity/denominator)/denominator : 0;
     return {scale, dDensity, -scale*(dt/denominator)};
 }
 
 ExternalKineticBoundary::Reservoirs ExternalKineticBoundary::LimitInflow(
-    len_t ir, const PoleValues& rates
+    len_t ir, const InflowRates& rates
 ) const {
     Reservoirs reservoirs;
     for (len_t pole = 0; pole < reservoirs.size(); ++pole)
-        reservoirs[pole] = LimitInflow(unknowns->GetUnknownData(idExternal[pole])[ir], rates[pole]);
+        reservoirs[pole] = LimitInflow(unknowns->GetUnknownData(idExternal[pole])[ir], rates[pole].value);
     return reservoirs;
 }
 
@@ -271,7 +392,7 @@ real_t ExternalKineticBoundary::AppliedFlux(const Face& face, const Reservoirs& 
     real_t flux = 0;
     for (len_t pole = 0; pole < reservoirs.size(); ++pole)
         if (IncludesPole(pole))
-            flux += face.fraction[pole]*(outward + reservoirs[pole].scale*face.inflow);
+            flux += face.fraction[pole]*(outward + reservoirs[pole].scale*face.inflow[pole].flux);
     return flux;
 }
 
@@ -284,6 +405,7 @@ real_t ExternalKineticBoundary::Scale(const Face& face) const {
     return side == KINETIC ? face.kineticScale : -face.weight;
 }
 
+/** Add the same transfer to the kinetic and inventory residuals with opposite signs. */
 void ExternalKineticBoundary::AddToVectorElements(real_t *vec, const real_t *f) {
     for (len_t ir = 0, offset = 0; ir < grid->GetNr(); ++ir) {
         const auto faces = EvaluateFaces(ir, offset, f);
@@ -340,6 +462,37 @@ void ExternalKineticBoundary::AddDistributionJacobian(
     }
 }
 
+/**
+ * Differentiate the limited inward flux with respect to its own reservoir.
+ * The inventory sets both the requested exponential flux and the limiter.
+ */
+void ExternalKineticBoundary::AddInventoryJacobian(
+    len_t ir, len_t offset, len_t pole, const std::vector<Face>& faces, FVM::Matrix *jac
+) const {
+    const auto rate = RequestedInflow(faces)[pole];
+    const auto reservoir = LimitInflow(unknowns->GetUnknownData(idExternal[pole])[ir], rate.value);
+    PetscInt column = ir;
+    if (side != KINETIC) {
+        // d(lambda I)/dI = lambda^2 at fixed inventory.
+        const real_t value = rate.value*reservoir.dDensity
+            + reservoir.scale*reservoir.scale*rate.dDensity;
+        jac->SetRow(ir, 1, &column, &value);
+        return;
+    }
+
+    const real_t dScale = reservoir.dDensity + reservoir.dRate*rate.dDensity;
+    for (len_t j = 0; j < faces.size(); ++j) {
+        const auto &face = faces[j];
+        if (face.derivative.empty())
+            continue;
+        const auto &inflow = face.inflow[pole];
+        const real_t value = face.kineticScale*face.fraction[pole]
+            * (reservoir.scale*inflow.dDensity + inflow.flux*dScale);
+        jac->SetRow(Row(ir, offset, j), 1, &column, &value);
+    }
+}
+
+/** Assemble derivatives with respect to the distribution, inventory and coefficients. */
 bool ExternalKineticBoundary::AddToJacobianBlock(
     len_t qtyId, len_t derivId, FVM::Matrix *jac, const real_t *f
 ) {
@@ -352,23 +505,8 @@ bool ExternalKineticBoundary::AddToJacobianBlock(
             const auto faces = EvaluateFaces(ir, offset, f);
             if (derivId == idF)
                 AddDistributionJacobian(ir, offset, faces, jac);
-            else {
-                const real_t rate = RequestedInflow(faces)[pole];
-                const auto reservoir = LimitInflow(unknowns->GetUnknownData(derivId)[ir], rate);
-                PetscInt column = ir;
-                if (side != KINETIC) {
-                    const real_t value = rate*reservoir.dDensity;
-                    jac->SetRow(ir, 1, &column, &value);
-                } else {
-                    for (len_t j = 0; j < faces.size(); ++j) {
-                        const auto &face = faces[j];
-                        if (face.derivative.empty())
-                            continue;
-                        const real_t value = face.kineticScale*face.fraction[pole]*face.inflow*reservoir.dDensity;
-                        jac->SetRow(Row(ir, offset, j), 1, &column, &value);
-                    }
-                }
-            }
+            else
+                AddInventoryJacobian(ir, offset, pole, faces, jac);
             offset += distributionGrid->GetMomentumGrid(ir)->GetNCells();
         }
         return true;
@@ -414,22 +552,25 @@ void ExternalKineticBoundary::AddToVectorElements_c(
         const auto faces = EvaluateFaces(ir, offset, f);
         const auto reservoirs = LimitInflow(ir, RequestedInflow(faces));
         const len_t np = distributionGrid->GetNp1(ir);
-        std::vector<real_t> outwardDerivative(faces.size()), inwardDerivative(faces.size());
+        std::vector<real_t> outwardDerivative(faces.size());
+        std::vector<PoleValues> inwardDerivative(faces.size());
         PoleValues dRequested{};
         for (len_t j = 0; j < faces.size(); ++j) {
-            if (faces[j].derivative.empty())
+            const auto &face = faces[j];
+            if (face.derivative.empty())
                 continue;
             const len_t index = j*(np+1)+np;
-            if (faces[j].flux > 0)
-                outwardDerivative[j] = (dA ? dA[ir][index]*faces[j].advectionValue : 0)
-                    - (dD ? dD[ir][index]*faces[j].slope : 0)
-                    - (dDx ? dDx[ir][index]*faces[j].pitchSlope : 0);
-            if (faces[j].acceptedFlux < 0) {
-                inwardDerivative[j] = (dA ? dA[ir][index]*faces[j].inflowAdvectionValue : 0)
-                    - (dD ? dD[ir][index]*faces[j].inflowSlope : 0)
-                    - (dDx ? dDx[ir][index]*faces[j].inflowPitchSlope : 0);
-                for (len_t pole = 0; pole < dRequested.size(); ++pole)
-                    dRequested[pole] -= faces[j].weight*faces[j].fraction[pole]*inwardDerivative[j];
+            const real_t da = dA ? dA[ir][index] : 0;
+            const real_t dd = dD ? dD[ir][index] : 0;
+            const real_t ddx = dDx ? dDx[ir][index] : 0;
+            if (face.flux > 0)
+                outwardDerivative[j] = face.trace.Flux(da, dd, ddx);
+            for (len_t pole = 0; pole < dRequested.size(); ++pole) {
+                const auto &inflow = face.inflow[pole];
+                if (inflow.flux < 0) {
+                    inwardDerivative[j][pole] = inflow.trace.Flux(da, dd, ddx);
+                    dRequested[pole] -= face.weight*face.fraction[pole]*inwardDerivative[j][pole];
+                }
             }
         }
         for (len_t j = 0; j < faces.size(); ++j) {
@@ -439,10 +580,11 @@ void ExternalKineticBoundary::AddToVectorElements_c(
                 if (!IncludesPole(pole))
                     continue;
                 const auto &reservoir = reservoirs[pole];
+                const real_t dInflow = inwardDerivative[j][pole];
                 // The density row sums the inward flux, lambda*I, over pitch.
                 const real_t inward = side == KINETIC
-                    ? reservoir.scale*inwardDerivative[j] + face.inflow*reservoir.dRate*dRequested[pole]
-                    : reservoir.scale*reservoir.scale*inwardDerivative[j];
+                    ? reservoir.scale*dInflow + face.inflow[pole].flux*reservoir.dRate*dRequested[pole]
+                    : reservoir.scale*reservoir.scale*dInflow;
                 value += face.fraction[pole]*(outwardDerivative[j] + inward);
             }
             vec[Row(ir, offset, j)] += Scale(face)*value;
@@ -455,6 +597,7 @@ void ExternalKineticBoundary::AddToMatrixElements(FVM::Matrix *, real_t *) {
     throw FVM::OperatorException("The two-way external boundary requires the nonlinear solver.");
 }
 
+/** Report the net and gross rates used by the residual. */
 void ExternalKineticBoundary::GetFlux(real_t *net, real_t *outward, real_t *inward, Pole selected) const {
     const auto *f = unknowns->GetUnknownData(idF);
     for (len_t ir = 0, offset = 0; ir < grid->GetNr(); ++ir) {
@@ -464,7 +607,7 @@ void ExternalKineticBoundary::GetFlux(real_t *net, real_t *outward, real_t *inwa
         real_t in = 0;
         for (len_t pole = 0; pole < reservoirs.size(); ++pole)
             if (selected == BOTH || selected == pole)
-                in += rates[pole]*reservoirs[pole].scale;
+                in += rates[pole].value*reservoirs[pole].scale;
         real_t out = 0;
         for (const auto &face : faces)
             out += face.weight*std::max(real_t(0), face.flux)
@@ -481,7 +624,7 @@ void ExternalKineticBoundary::GetRequestedInflow(real_t *rate, Pole selected) co
     const auto *f = unknowns->GetUnknownData(idF);
     for (len_t ir = 0, offset = 0; ir < grid->GetNr(); ++ir) {
         const auto rates = RequestedInflow(EvaluateFaces(ir, offset, f));
-        rate[ir] = selected == BOTH ? rates[POSITIVE]+rates[NEGATIVE] : rates[selected];
+        rate[ir] = selected == BOTH ? rates[POSITIVE].value+rates[NEGATIVE].value : rates[selected].value;
         offset += distributionGrid->GetMomentumGrid(ir)->GetNCells();
     }
 }
