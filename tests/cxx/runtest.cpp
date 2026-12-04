@@ -19,6 +19,7 @@
 // Tests
 #include "tests/DREAM/AvalancheSourceRP.hpp"
 #include "tests/DREAM/BoundaryFlux.hpp"
+#include "tests/DREAM/ExternalBoundary.hpp"
 #include "tests/DREAM/IonRateEquation.hpp"
 #include "tests/DREAM/KnockOn.hpp"
 #include "tests/DREAM/KnockOnQuadrature.hpp"
@@ -49,6 +50,7 @@ void add_test(UnitTest *t) {
 void init() {
     add_test(new DREAMTESTS::_DREAM::AvalancheSourceRP("dream/avalanche"));
     add_test(new DREAMTESTS::_DREAM::BoundaryFlux("dream/boundaryflux"));
+    add_test(new DREAMTESTS::_DREAM::ExternalBoundary("dream/externalboundary"));
     add_test(new DREAMTESTS::_DREAM::IonRateEquation("dream/ionrateequation"));
     add_test(new DREAMTESTS::_DREAM::KnockOn("dream/knockon"));
     add_test(new DREAMTESTS::_DREAM::KnockOnQuadrature("dream/knockonquadrature"));

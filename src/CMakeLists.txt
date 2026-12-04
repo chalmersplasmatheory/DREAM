@@ -118,6 +118,7 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/ElectricFieldTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/ElectricFieldDiffusionTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/EnergyDiffusionTerm.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/ExternalKineticBoundary.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/MollerBoltzmannOperator.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/MollerDeltaAngleKernel.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/MollerEnergyKernel.cpp"
