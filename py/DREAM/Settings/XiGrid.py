@@ -27,9 +27,7 @@ def _refineTowardsOne(xi_f, dxiAtXi1, growthFactor):
     f = np.asarray(xi_f, dtype=float)
     tol = 1e-12
 
-    # Given cells that overlap (lo, hi). (The same rule of the fewest equal
-    # cells not wider than the given cells they overlap is used by the kernel
-    # when inserting boundary layers, in fvm/Grid/PXiGrid/XiBoundaryLayers.cpp.)
+    # Given cells that overlap (lo, hi).
     def overlapping(lo, hi):
         i1 = max(1, np.searchsorted(f, lo+tol, side='right'))
         i2 = min(len(f)-1, max(i1, np.searchsorted(f, hi-tol, side='left')))
@@ -303,7 +301,6 @@ class XiGrid:
         """
         self.type = data['xigrid']
         self.nxi  = data['nxi']
-        # Settings written before these options existed have no keys
         self.insertBoundaryLayers = False
         self.insert_blWidth = 1e-4
         if self.type == TYPE_BIUNIFORM:
