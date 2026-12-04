@@ -754,8 +754,7 @@ void OtherQuantityHandler::DefineQuantities() {
     DEF_HT("hottail/S_ava", "Rosenbluth-Putvinski avalanche source term",
         real_t *v = qd->StoreEmpty();
         const len_t nCells = hottailGrid->GetNCells();
-        for (len_t idx = 0; idx < nCells; idx++)
-            v[idx] = 0;
+        std::fill_n(v, nCells, real_t(0));
 
         auto *equation = this->unknown_equations->at(this->id_f_hot);
         if (equation->HasOperatorAt(this->id_n_re)) {
@@ -948,7 +947,8 @@ void OtherQuantityHandler::DefineQuantities() {
     DEF_RE_F2("runaway/lnLambda_ei_f2", "Coulomb logarithm for e-i collisions (on p2 flux grid)", qd->Store(nr_re,   n1_re*(n2_re+1), this->cqtyRunaway->GetLnLambdaEI()->GetValue_f2()););
     DEF_RE("runaway/S_ava", "Rosenbluth-Putvinski avalanche source term",
         real_t *v = qd->StoreEmpty();
-        std::fill_n(v, this->runawayGrid->GetNCells(), 0);
+        const len_t nCells = this->runawayGrid->GetNCells();
+        std::fill_n(v, nCells, real_t(0));
 
         auto *equation = this->unknown_equations->at(this->id_f_re);
         if (equation->HasOperatorAt(this->id_n_re)) {

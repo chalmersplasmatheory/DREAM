@@ -55,7 +55,7 @@ def settings(toroidal, direction):
     re = ds.eqsys.n_re
     re.setInitialProfile(0)
     re.setNegativeRunaways()
-    re.setAvalanche(Runaways.AVALANCHE_MODE_KINETIC, pCutAvalanche=P_MIN)
+    re.setAvalanche(Runaways.AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI, pCutAvalanche=P_MIN)
     re.setTritium(Runaways.TRITIUM_MODE_KINETIC)
     re.setCompton(Runaways.COMPTON_RATE_ITER_DMS_KINETIC)
     re.setDreicer(Runaways.DREICER_RATE_CONNOR_HASTIE)
@@ -93,7 +93,7 @@ def read_case(toroidal, direction):
         # S_ava evaluates the f_re, n_re block. At the first momentum
         # cell the RP source lies well away from the pitch poles, so the
         # two corner cells measure the Dreicer deposition directly.
-        ava = -kinetic.S_ava[:, 0, :, :]*weights
+        ava = kinetic.S_ava[:, 0, :, :]*weights
         dreicer = np.zeros_like(ava)
         dreicer[:, [0, -1], 0] = ava[:, [0, -1], 0]
         ava[:, [0, -1], 0] = 0
