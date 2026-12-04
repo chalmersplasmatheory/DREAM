@@ -22,6 +22,7 @@ namespace DREAMTESTS::FVM {
         bool TestExact();
         bool TestProperties();
         bool TestSymmetryCheck();
+        bool TestBoundaryLayerCheck();
         bool TestInvalid();
 
         virtual bool Run(bool) override;

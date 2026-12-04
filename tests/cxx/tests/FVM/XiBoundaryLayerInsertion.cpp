@@ -97,9 +97,8 @@ bool XiBoundaryLayerInsertion::CheckExact(
  * Check general properties of the grid:
  *   - the faces increase strictly from -1 to 1,
  *   - each boundary lies strictly inside a cell of width between
- *     min(MERGE_DISTANCE, CLOSE_GAP)*w/2 and
- *     (1 + MERGE_DISTANCE/2 + 2*MAX_CLUSTER_SPAN + CLOSE_GAP)*w,
- *   - no cell is narrower than min(min(MERGE_DISTANCE, CLOSE_GAP)*w/2,
+ *     MIN_GAP*w/2 and (1 + 4*MIN_GAP)*w,
+ *   - no cell is narrower than min(MIN_GAP*w/2,
  *     half the narrowest cell of xi_f made symmetric in the trapped region),
  *   - no cell other than a boundary layer cell is wider than the widest
  *     cell of that grid that it overlaps,
@@ -129,7 +128,7 @@ bool XiBoundaryLayerInsertion::CheckProperties(
     // Narrowest cells: two boundary layer cells meeting at the midpoint, or
     // a closed gap next to a face at xi0 = 0, and cells split so that they
     // are not wider than the given cells
-    const real_t minLayer = 0.5*std::min(BL::MERGE_DISTANCE, BL::CLOSE_GAP)*w;
+    const real_t minLayer = 0.5*BL::MIN_GAP*w;
     const real_t minWidth = std::min(minLayer, 0.5*minBase);
 
     for (len_t i = 1; i < n; i++) {
@@ -144,10 +143,10 @@ bool XiBoundaryLayerInsertion::CheckProperties(
 
     // Boundary layer cells
     vector<bool> isLayer(n-1, false);
-    // Widest cell: a cluster straddling xi0 = 0 (spanning up to
-    // MERGE_DISTANCE/2 + 2*MAX_CLUSTER_SPAN), widened by CLOSE_GAP/2 on
-    // each side to meet its neighbours
-    const real_t maxLayer = (1 + 0.5*BL::MERGE_DISTANCE + 2*BL::MAX_CLUSTER_SPAN + BL::CLOSE_GAP)*w;
+    // Widest cell: a group of boundaries straddling xi0 = 0 (spanning up to
+    // 3*MIN_GAP), widened by up to MIN_GAP/2 on each side to meet its
+    // neighbours
+    const real_t maxLayer = (1 + 4*BL::MIN_GAP)*w;
     for (const real_t xT : xi0T) {
         if (xT <= 0) continue;
         for (const real_t c : {-xT, xT}) {
@@ -305,14 +304,14 @@ bool XiBoundaryLayerInsertion::TestExact() {
     ok &= CheckExact("merge", b, {0.5, 0.502}, 0.01, {-1, -0.507, -0.495, 0, 0.495, 0.507, 1});
     // The same boundary at two radii
     ok &= CheckExact("duplicate", b, {0.5, 0.5}, 0.01, {-1, -0.505, -0.495, 0, 0.495, 0.505, 1});
-    // A gap of 0.004 < w/2 between the cells is closed by widening both on
-    // both sides, so that they meet at the midpoint 0.507
+    // A gap of 0.004 < w/2 between the cells [0.495, 0.505] and
+    // [0.509, 0.519] is closed: they meet at its midpoint 0.507
     ok &= CheckExact("close gap", b, {0.5, 0.514}, 0.01,
-        {-1, -0.521, -0.507, -0.493, 0, 0.493, 0.507, 0.521, 1});
-    // Three cells close to each other: the cell around 0.506 meets the one
-    // around 0.5 midway (h = 0.003 on both sides), and the cells around
-    // 0.506 and 0.5135, which cannot both stay centred, meet at the midpoint
-    // 0.509375 of the remaining gap [0.509, 0.50975]
+        {-1, -0.519, -0.507, -0.495, 0, 0.495, 0.507, 0.519, 1});
+    // Three cells close to each other: the cells around 0.5 and 0.506 are
+    // narrowed to h = 0.003 on both sides and meet at 0.503, and the cell
+    // around 0.506 and the one around 0.5135 (h = 0.00375) meet at the
+    // midpoint 0.509375 of the remaining gap [0.509, 0.50975]
     ok &= CheckExact("chain", b, {0.5, 0.506, 0.5135}, 0.01,
         {-1, -0.51725, -0.509375, -0.503, -0.497, 0, 0.497, 0.503, 0.509375, 0.51725, 1});
     // A gap of 0.006 >= w/2 is kept
@@ -320,17 +319,17 @@ bool XiBoundaryLayerInsertion::TestExact() {
         {-1, -0.521, -0.511, -0.505, -0.495, 0, 0.495, 0.505, 0.511, 0.521, 1});
     // The boundaries +/-0.002 share one cell straddling xi0 = 0
     ok &= CheckExact("straddle 0", b, {0.002}, 0.01, {-1, -0.007, 0.007, 1});
-    // The cells around +/-0.006 are widened on both sides to meet at xi0 = 0
-    ok &= CheckExact("meet at 0", b, {0.006}, 0.01, {-1, -0.012, 0, 0.012, 1});
+    // The gap of 0.002 between the cells around +/-0.006 is closed: they
+    // meet at xi0 = 0
+    ok &= CheckExact("meet at 0", b, {0.006}, 0.01, {-1, -0.011, 0, 0.011, 1});
     // Asymmetric grid: the faces -0.2 and -0.1 in the trapped region are
     // replaced by -0.15, the mirror image of 0.15. Then 0.15 (d = 0.1 from
     // [0.25, 0.35], D = 0.15) is moved to 0.125, and likewise -0.15. Below the
     // cell [-0.35, -0.25], -0.6 (d = 0.25, D = 0.4) is moved to -0.675.
     ok &= CheckExact("mirror trapped", {-1, -0.6, -0.2, -0.1, 0, 0.15, 1}, {0.3}, 0.1,
         {-1, -0.675, -0.35, -0.25, -0.125, 0, 0.125, 0.25, 0.35, 1});
-    // The gap of 0.002 to xi0 = 1 is closed by widening the cell on both
-    // sides
-    ok &= CheckExact("close at 1", b, {0.993}, 0.01, {-1, -0.986, 0, 0.986, 1});
+    // The gap of 0.002 to xi0 = 1 is closed: the cell ends at 1
+    ok &= CheckExact("close at 1", b, {0.993}, 0.01, {-1, -0.988, 0, 0.988, 1});
 
     return ok;
 }
@@ -408,6 +407,34 @@ bool XiBoundaryLayerInsertion::TestSymmetryCheck() {
 }
 
 /**
+ * Check of the detection of boundary layers.
+ */
+bool XiBoundaryLayerInsertion::TestBoundaryLayerCheck() {
+    const real_t xT[] = {0.5, 0};
+    const real_t none[] = {0, 0};
+    // Uniform grid without boundary layers
+    vector<real_t> u;
+    for (int i = 0; i <= 20; i++)
+        u.push_back(-1 + 0.1*i);
+    // The same grid with inserted boundary layers
+    const vector<real_t> bl = BL::Insert(u, xT, 2, 1e-3);
+    // Boundary layers too wide, compared with the neighbouring cells
+    const real_t wide[] = {-1, -0.6, -0.45, -0.4, 0, 0.4, 0.45, 0.6, 1};
+    // The boundaries lie on faces
+    const real_t onFace[] = {-1, -0.5, 0, 0.5, 1};
+
+    if (BL::HasBoundaryLayers(u.data(), u.size()-1, xT, 2) ||
+        !BL::HasBoundaryLayers(bl.data(), bl.size()-1, xT, 2) ||
+        BL::HasBoundaryLayers(wide, 8, xT, 2) ||
+        BL::HasBoundaryLayers(onFace, 4, xT, 2) ||
+        !BL::HasBoundaryLayers(u.data(), u.size()-1, none, 2)) {
+        this->PrintError("Boundary layers are not detected correctly.");
+        return false;
+    }
+    return true;
+}
+
+/**
  * Invalid input must be rejected.
  */
 bool XiBoundaryLayerInsertion::TestInvalid() {
@@ -451,6 +478,10 @@ bool XiBoundaryLayerInsertion::Run(bool) {
 
     if (TestSymmetryCheck())
         this->PrintOK("The symmetry of the trapped region is detected correctly.");
+    else success = false;
+
+    if (TestBoundaryLayerCheck())
+        this->PrintOK("Boundary layers are detected correctly.");
     else success = false;
 
     if (TestInvalid())

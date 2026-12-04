@@ -146,11 +146,20 @@ class MomentumGrid:
         Insert a narrow cell around each trapped-passing boundary into the
         pitch grid (any type except the trapped-passing boundary layer grid,
         which already has boundary layers). The grid is then passed to DREAM
-        as a custom grid. The faces of the given grid
-        next to these cells may be moved or removed, and in the trapped
-        region the faces at xi0 < 0 are replaced by the mirror image of
-        those at xi0 > 0. The number of pitch cells is then known only from
-        the output.
+        as a custom grid, and is saved as one in the settings file (so that
+        e.g. ``setNxi`` has no effect on settings loaded from it). The faces
+        of the given grid next to these cells may be moved or removed. The
+        number of pitch cells is then known only from the output.
+
+        .. note::
+
+           In the trapped region, -max(xi0T) < xi0 < 0, the faces of the
+           given grid are replaced by the mirror image of those at xi0 > 0,
+           since the distribution function there is set equal to that at
+           -xi0. If the given grid is not mirror symmetric there (e.g. a
+           biuniform grid, or a custom grid with a different resolution at
+           xi0 < 0), its faces in this region are therefore not used. This is
+           done without a warning.
 
         :param bool insert:                 Whether to insert the boundary layers.
         :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary.
@@ -177,6 +186,8 @@ class MomentumGrid:
         :param float boundaryLayerWidth:    Width in pitch of the grid cell containing each
                                             trapped-passing boundary, typically << 1
         """
+        # This grid already has boundary layers
+        self.xigrid.setTrappedPassingBoundaryLayers(insert=False)
         if xi0Trapped is None:
             self.xigrid.setTrappedPassingBoundaryLayerGrid(dxiMax=dxiMax, NxiPass=NxiPass, NxiTrap=NxiTrap, boundaryLayerWidth=boundaryLayerWidth)
         else:

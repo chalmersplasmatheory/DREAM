@@ -1,39 +1,35 @@
 /**
  * Insertion of boundary layer cells around the trapped-passing boundaries
- * into an arbitrary pitch grid.
+ * into an arbitrary pitch grid. With w the nominal width of these cells and
+ * g = MIN_GAP*w:
  *
  * 1. The given grid is made mirror symmetric in the trapped region: its faces
  *    in (-xiT, 0), where xiT = max(xi0Trapped), are replaced by the mirror
- *    images of those in (0, xiT). In the trapped
- *    region, PXiInternalTrapping sets f at xi0 < 0 from f at -xi0, which is
- *    exact only on a symmetric grid. Every step below is mirror symmetric,
- *    so the result is symmetric in the trapped region, and everywhere if
- *    the given grid is.
+ *    images of those in (0, xiT). In the trapped region, PXiInternalTrapping
+ *    sets f at xi0 < 0 from f at -xi0, which is exact only on a symmetric
+ *    grid. Every step below is mirror symmetric, so the result is symmetric
+ *    in the trapped region, and everywhere if the given grid is.
  *
  * 2. Each boundary +/-xi0Trapped[ir] is placed in the middle of a cell of
- *    nominal width w. Boundaries closer than MERGE_DISTANCE*w share one cell
- *    (as long as it spans at most MAX_CLUSTER_SPAN*w), centred on them.
- *    Cells that would overlap, or leave a gap narrower than CLOSE_GAP*w
- *    (also to xi0 = +/-1), are made narrower or wider on both sides, so
- *    that they stay centred and meet midway (or end at +/-1). Where this is
- *    not possible (e.g. three cells close to each other), they meet at the
- *    midpoint of the remaining gap. Faces inside these cells are removed.
+ *    width w. Boundaries closer than g share one cell (as long as it spans at
+ *    most g). A cell that would overlap a neighbouring cell is narrowed on
+ *    both sides, so that it stays centred, but not below g. Cells that still
+ *    overlap, or leave a gap narrower than g, meet midway, and a cell closer
+ *    than g to xi0 = +/-1 is extended to it. Faces inside these cells are
+ *    removed.
  *
  * 3. Next to each boundary layer cell, let d be the distance to the nearest
  *    face of the grid and D the width of the cell on its other side. If
- *    d >= KEEP_RATIO*D, the face is kept. Otherwise, the two cells on either
- *    side of it are replaced by the fewest equal cells that are not wider
- *    than the cells of the grid (from step 1) they overlap. (For cells in
- *    the trapped region, the cells containing +/-xiT count only up to
- *    +/-xiT, so that both sides are treated alike.) If the cells
- *    replaced from the two ends of a gap between boundary layer cells
- *    overlap, the whole gap is replaced in the same way.
+ *    d >= D, the face is kept. Otherwise, the two cells on either side of it
+ *    are replaced by the fewest equal cells that are not wider than the cells
+ *    of the grid from step 1 that they overlap. (In the trapped region, the
+ *    cells containing +/-xiT count only up to +/-xiT, so that both sides are
+ *    treated alike.) If the cells replaced at the two ends of a gap between
+ *    boundary layer cells overlap, the whole gap is replaced in the same way.
  *
  * Faces at xi0 = -1, 0, 1 are kept, unless they lie inside a boundary layer
  * cell. No cell other than a boundary layer cell is wider than the widest
- * cell of the grid from step 1 that it overlaps, and no cell is narrower
- * than min(MERGE_DISTANCE, CLOSE_GAP)*w/2 or than half the narrowest cell of
- * the grid from step 1.
+ * cell of the grid from step 1 that it overlaps.
  */
 
 #include <algorithm>
@@ -49,26 +45,140 @@ using namespace std;
 
 
 namespace {
-    struct Cluster { real_t lo, hi; };
+    const real_t TOL = 1e-12;
+
+    struct Interval { real_t lo, hi; };
 
     /**
-     * Group the positive trapped-passing boundaries into clusters that will
-     * share one cell.
+     * Step 1: replace the faces in (-xiT, 0) by the mirror images of those
+     * in (0, xiT).
      */
-    vector<Cluster> PositiveClusters(vector<real_t> c, const real_t w) {
-        std::sort(c.begin(), c.end());
+    vector<real_t> SymmetrizeTrapped(const vector<real_t>& xi_f, const real_t xiT) {
+        vector<real_t> base;
+        for (const real_t x : xi_f) {
+            if (x <= -xiT || x >= 0)
+                base.push_back(x);
+            if (x > 0 && x < xiT)
+                base.push_back(-x);
+        }
+        std::sort(base.begin(), base.end());
+        base.erase(std::unique(base.begin(), base.end()), base.end());
+        return base;
+    }
 
-        vector<Cluster> cl;
-        for (const real_t x : c) {
-            if (!cl.empty() &&
-                x - cl.back().hi < XiBoundaryLayers::MERGE_DISTANCE*w &&
-                x - cl.back().lo <= XiBoundaryLayers::MAX_CLUSTER_SPAN*w)
-                cl.back().hi = x;
+    /**
+     * Step 2: the boundary layer cells, in increasing order, for the positive
+     * boundaries 'pos' (the negative ones are their mirror images).
+     */
+    vector<Interval> LayerCells(vector<real_t> pos, const real_t w) {
+        const real_t g = XiBoundaryLayers::MIN_GAP*w;
+
+        // Groups of boundaries sharing a cell, on xi0 > 0
+        std::sort(pos.begin(), pos.end());
+        vector<Interval> grp;
+        for (const real_t x : pos) {
+            if (!grp.empty() && x - grp.back().lo <= g && x - grp.back().hi < g)
+                grp.back().hi = x;
             else
-                cl.push_back({x, x});
+                grp.push_back({x, x});
         }
 
-        return cl;
+        // Mirror them to xi0 < 0. A group close to xi0 = 0 is merged with
+        // its mirror image into one group straddling xi0 = 0.
+        vector<Interval> c;
+        const bool mergeZero = (2*grp[0].lo < g);
+        for (len_t i = grp.size(); i-- > (mergeZero ? 1 : 0);)
+            c.push_back({-grp[i].hi, -grp[i].lo});
+        if (mergeZero)
+            c.push_back({-grp[0].hi, grp[0].hi});
+        for (len_t i = (mergeZero ? 1 : 0); i < grp.size(); i++)
+            c.push_back(grp[i]);
+
+        // Cells [lo-h, hi+h], centred on each group, with h = w/2 reduced
+        // to half the distance to a neighbouring group, but not below g/2
+        const len_t n = c.size();
+        vector<Interval> cell(n);
+        for (len_t j = 0; j < n; j++) {
+            real_t h = 0.5*w;
+            if (j > 0)
+                h = std::min(h, 0.5*(c[j].lo - c[j-1].hi));
+            if (j+1 < n)
+                h = std::min(h, 0.5*(c[j+1].lo - c[j].hi));
+            h = std::max(h, 0.5*g);
+            cell[j] = {c[j].lo - h, c[j].hi + h};
+        }
+
+        // Cells that overlap or are closer than g meet midway, and cells
+        // closer than g to xi0 = +/-1 end there
+        for (len_t j = 0; j+1 < n; j++)
+            if (cell[j+1].lo - cell[j].hi < g)
+                cell[j+1].lo = cell[j].hi = 0.5*(cell[j].hi + cell[j+1].lo);
+        if (cell[0].lo + 1 < g)
+            cell[0].lo = -1;
+        if (1 - cell[n-1].hi < g)
+            cell[n-1].hi = 1;
+
+        return cell;
+    }
+
+    /**
+     * Faces of k equal cells in [P, Q]. Each face is computed from the
+     * nearer end, so that the faces in [-Q, -P] are exactly the mirror
+     * images of those in [P, Q].
+     */
+    vector<real_t> EqualFaces(const real_t P, const real_t Q, const len_t k) {
+        vector<real_t> e(k+1);
+        for (len_t i = 0; i <= k; i++) {
+            if (2*i < k) e[i] = P + (Q-P)*i/k;
+            else if (2*i > k) e[i] = Q - (Q-P)*(k-i)/k;
+            else e[i] = 0.5*(P+Q);
+        }
+        return e;
+    }
+
+    /**
+     * Width of the widest cell of the grid 'base' that overlaps (lo, hi).
+     * If (lo, hi) is in the trapped region (-xiT, xiT), the cells are cut
+     * at +/-xiT.
+     */
+    real_t WidestOverlapping(
+        const vector<real_t>& base, const real_t xiT, const real_t lo, const real_t hi
+    ) {
+        len_t i1 = std::upper_bound(base.begin(), base.end(), lo+TOL) - base.begin();
+        len_t i2 = std::lower_bound(base.begin(), base.end(), hi-TOL) - base.begin();
+        i1 = std::max<len_t>(i1, 1);
+        i2 = std::min<len_t>(std::max(i2, i1), base.size()-1);
+        const bool trapped = (lo >= -xiT-TOL && hi <= xiT+TOL);
+
+        real_t W = 0;
+        for (len_t i = i1; i <= i2; i++) {
+            if (trapped)
+                W = std::max(W, std::min(base[i], xiT) - std::max(base[i-1], -xiT));
+            else
+                W = std::max(W, base[i]-base[i-1]);
+        }
+        return W;
+    }
+
+    /**
+     * Append to 'out' the inner faces of the fewest equal cells in [P, Q]
+     * that are not wider than the cells of 'base' that they overlap. (The
+     * Python function refinePitchGridAtXi1 uses the same rule.)
+     */
+    void Remesh(
+        vector<real_t>& out, const vector<real_t>& base, const real_t xiT,
+        const real_t P, const real_t Q
+    ) {
+        for (len_t k = 1;; k++) {
+            const vector<real_t> e = EqualFaces(P, Q, k);
+            bool fits = true;
+            for (len_t i = 0; fits && i < k; i++)
+                fits = (e[i+1]-e[i] <= WidestOverlapping(base, xiT, e[i], e[i+1])*(1+1e-10));
+            if (fits) {
+                out.insert(out.end(), e.begin()+1, e.end()-1);
+                return;
+            }
+        }
     }
 }
 
@@ -79,7 +189,7 @@ namespace {
  * xi_f:       Faces of the given pitch grid (increasing, from -1 to 1).
  * xi0Trapped: Trapped-passing boundary at each radius (0 if there is none).
  * nr:         Number of radial grid points.
- * width:      Nominal width w of the boundary layer cells.
+ * w:          Nominal width of the boundary layer cells.
  *
  * Returns the faces of the new grid.
  */
@@ -100,159 +210,38 @@ vector<real_t> XiBoundaryLayers::Insert(
     for (len_t ir = 0; ir < nr; ir++)
         if (xi0Trapped[ir] > 0 && xi0Trapped[ir] < 1)
             pos.push_back(xi0Trapped[ir]);
-
     if (pos.empty())
         return xi_f;
 
-    // 1. Make the grid mirror symmetric in the trapped region
+    // Steps 1 and 2
     const real_t xiT = *std::max_element(pos.begin(), pos.end());
-    vector<real_t> base;
-    for (const real_t x : xi_f) {
-        if (x <= -xiT || x >= 0)
-            base.push_back(x);
-        if (x > 0 && x < xiT)
-            base.push_back(-x);
-    }
-    std::sort(base.begin(), base.end());
-    base.erase(std::unique(base.begin(), base.end()), base.end());
+    const vector<real_t> base = SymmetrizeTrapped(xi_f, xiT);
+    const vector<Interval> cell = LayerCells(pos, w);
 
-    // 2. Boundary layer cells: clusters on xi0 > 0, mirrored to xi0 < 0. A
-    // cluster close to xi0 = 0 is merged with its mirror image into one cell
-    // straddling xi0 = 0.
-    const vector<Cluster> pcl = PositiveClusters(pos, w);
-    vector<Cluster> cl;
-    const bool mergeZero = (2*pcl[0].lo < MERGE_DISTANCE*w);
-    for (len_t i = pcl.size(); i-- > (mergeZero ? 1 : 0);)
-        cl.push_back({-pcl[i].hi, -pcl[i].lo});
-    if (mergeZero)
-        cl.push_back({-pcl[0].hi, pcl[0].hi});
-    for (len_t i = (mergeZero ? 1 : 0); i < pcl.size(); i++)
-        cl.push_back(pcl[i]);
-
-    // Faces [a_j, b_j] = [lo_j - h_j, hi_j + h_j] of the boundary layer
-    // cells. The margin h_j is the same on both sides, so that each cell is
-    // centred on its boundaries. It is w/2, unless the cell would overlap,
-    // or leave a gap narrower than CLOSE_GAP*w to, a neighbouring cell or
-    // xi0 = +/-1: then it is changed (to the smallest such value) so that
-    // the cell ends exactly midway to the neighbour, or at +/-1, but never
-    // so that it overlaps a neighbour or is below CLOSE_GAP*w/2.
-    const len_t nc = cl.size();
-    const real_t hMin = 0.5*CLOSE_GAP*w;
-    vector<real_t> gap(nc+1);       // gap[j]: between cells j-1 and j (or +/-1)
-    gap[0] = cl[0].lo + 1;
-    gap[nc] = 1 - cl[nc-1].hi;
-    for (len_t j = 1; j < nc; j++)
-        gap[j] = cl[j].lo - cl[j-1].hi;
-
-    vector<real_t> a(nc), b(nc);
-    for (len_t j = 0; j < nc; j++) {
-        // Gaps to a neighbour (half of it is available to this cell) or to
-        // +/-1 (all of it)
-        const real_t gL = (j == 0    ? gap[j]   : 0.5*gap[j]);
-        const real_t gR = (j+1 == nc ? gap[j+1] : 0.5*gap[j+1]);
-        const real_t closeL = (j == 0    ? 0.5+CLOSE_GAP : 0.5*(1+CLOSE_GAP))*w;
-        const real_t closeR = (j+1 == nc ? 0.5+CLOSE_GAP : 0.5*(1+CLOSE_GAP))*w;
-
-        real_t h = 0.5*w;
-        if (gL < closeL && gR < closeR)
-            h = std::min(gL, gR);
-        else if (gL < closeL)
-            h = gL;
-        else if (gR < closeR)
-            h = gR;
-        h = std::max(hMin, std::min({h, gL, gR}));
-
-        a[j] = cl[j].lo - h;
-        b[j] = cl[j].hi + h;
-    }
-    // Where the cells could not be made to meet exactly (e.g. three cells
-    // close to each other), they meet at the midpoint of the remaining gap
-    // or overlap, and a cell close to +/-1 is extended to it
-    for (len_t j = 0; j+1 < nc; j++) {
-        if (a[j+1] - b[j] < CLOSE_GAP*w)
-            a[j+1] = b[j] = 0.5*(b[j] + a[j+1]);
-    }
-    if (a[0] + 1 < CLOSE_GAP*w)
-        a[0] = -1;
-    if (1 - b[nc-1] < CLOSE_GAP*w)
-        b[nc-1] = 1;
-
-    const real_t tol = 1e-12;
-    auto insideLayer = [&a,&b,nc,tol](const real_t x) {
-        for (len_t j = 0; j < nc; j++)
-            if (x >= a[j]-tol && x <= b[j]+tol)
-                return true;
-        return false;
-    };
-
-    // All faces: boundary layer faces, and the faces of the grid outside
-    // the boundary layer cells, which are fixed (xi0 = -1, 0, 1) or movable
+    // All faces: those of the boundary layer cells, and those of the grid
+    // outside them, which are fixed (xi0 = -1, 0, 1) or movable
     enum kind { LAYER, FIXED, MOVABLE };
     struct Face { real_t x; kind k; };
     vector<Face> f;
-    for (len_t j = 0; j < nc; j++) {
-        // b_{j-1} = a_j if the two cells meet
-        if (j == 0 || a[j] != b[j-1])
-            f.push_back({a[j], LAYER});
-        f.push_back({b[j], LAYER});
+    for (len_t j = 0; j < cell.size(); j++) {
+        if (j == 0 || cell[j].lo != cell[j-1].hi)   // unless the cells meet
+            f.push_back({cell[j].lo, LAYER});
+        f.push_back({cell[j].hi, LAYER});
     }
-    for (const real_t x : base) {
-        if (x == -1 || x == 1) {
-            // Kept, unless a boundary layer cell already ends there
-            if (x != a[0] && x != b[nc-1])
-                f.push_back({x, FIXED});
-        } else if (!insideLayer(x))
-            f.push_back({x, (x == 0 ? FIXED : MOVABLE)});
-    }
+    auto insideLayer = [&cell](const real_t x) {
+        for (const Interval& c : cell)
+            if (x >= c.lo-TOL && x <= c.hi+TOL)
+                return true;
+        return false;
+    };
+    for (const real_t x : base)
+        if (!insideLayer(x))
+            f.push_back({x, (x == -1 || x == 0 || x == 1 ? FIXED : MOVABLE)});
     std::sort(f.begin(), f.end(), [](const Face& u, const Face& v) { return u.x < v.x; });
 
-    // Faces of k equal cells in [P, Q]. Each face is computed from the
-    // nearer end, so that the faces in [-Q, -P] are exactly the mirror
-    // images of those in [P, Q].
-    auto equalFaces = [](const real_t P, const real_t Q, const len_t k) {
-        vector<real_t> e(k+1);
-        for (len_t i = 0; i <= k; i++) {
-            if (2*i < k) e[i] = P + (Q-P)*i/k;
-            else if (2*i > k) e[i] = Q - (Q-P)*(k-i)/k;
-            else e[i] = 0.5*(P+Q);
-        }
-        return e;
-    };
-    // Widest cell of the grid from step 1 that overlaps (lo, hi), with the
-    // cells cut at +/-xiT if (lo, hi) is in the trapped region
-    auto widestBase = [&base,xiT,tol](const real_t lo, const real_t hi) {
-        len_t i1 = std::upper_bound(base.begin(), base.end(), lo+tol) - base.begin();
-        len_t i2 = std::lower_bound(base.begin(), base.end(), hi-tol) - base.begin();
-        i1 = std::max<len_t>(i1, 1);
-        i2 = std::min<len_t>(std::max(i2, i1), base.size()-1);
-        const bool trapped = (lo >= -xiT-tol && hi <= xiT+tol);
-        real_t W = 0;
-        for (len_t i = i1; i <= i2; i++) {
-            if (trapped)
-                W = std::max(W, std::min(base[i], xiT) - std::max(base[i-1], -xiT));
-            else
-                W = std::max(W, base[i]-base[i-1]);
-        }
-        return W;
-    };
-    // Append the inner faces of the fewest equal cells in [P, Q] that are
-    // not wider than the cells of the grid from step 1 that they overlap
+    // Step 3: each gap [g_0, g_1, ..., g_m, g_{m+1}] between two consecutive
+    // layer or fixed faces, with m movable faces in between
     vector<real_t> out;
-    auto remesh = [&](const real_t P, const real_t Q) {
-        for (len_t k = 1;; k++) {
-            const vector<real_t> e = equalFaces(P, Q, k);
-            bool fits = true;
-            for (len_t i = 0; fits && i < k; i++)
-                fits = (e[i+1]-e[i] <= widestBase(e[i], e[i+1])*(1+1e-10));
-            if (fits) {
-                out.insert(out.end(), e.begin()+1, e.end()-1);
-                return;
-            }
-        }
-    };
-
-    // 3. Each gap g = [L, x_1, ..., x_m, R] between consecutive layer or
-    // fixed faces
     const len_t n = f.size();
     for (len_t s = 0; s+1 < n; ) {
         len_t t = s+1;
@@ -266,23 +255,20 @@ vector<real_t> XiBoundaryLayers::Insert(
             for (len_t i = s; i <= t; i++)
                 g.push_back(f[i].x);
 
-            // Replace the cells next to the boundary layer cell at L (g[0..2])
-            // and/or R (g[m-1..m+1])?
-            const bool left = (f[s].k == LAYER && g[1]-g[0] < KEEP_RATIO*(g[2]-g[1]));
-            const bool right = (f[t].k == LAYER && g[m+1]-g[m] < KEEP_RATIO*(g[m]-g[m-1]));
+            // Replace the cells next to the boundary layer cell on the left
+            // (g_0, g_1, g_2) and/or right (g_{m-1}, g_m, g_{m+1})?
+            const bool left = (f[s].k == LAYER && g[1]-g[0] < g[2]-g[1]);
+            const bool right = (f[t].k == LAYER && g[m+1]-g[m] < g[m]-g[m-1]);
 
-            if (left && right && m <= 2)
-                remesh(g[0], g[m+1]);
+            if (left && right && m <= 2)    // the replaced cells overlap
+                Remesh(out, base, xiT, g[0], g[m+1]);
             else {
-                len_t i = 1;
-                if (left) {
-                    remesh(g[0], g[2]);
-                    i = 2;
-                }
-                for (; i <= (right ? m-1 : m); i++)
+                if (left)
+                    Remesh(out, base, xiT, g[0], g[2]);
+                for (len_t i = (left ? 2 : 1); i <= (right ? m-1 : m); i++)
                     out.push_back(g[i]);
                 if (right)
-                    remesh(g[m-1], g[m+1]);
+                    Remesh(out, base, xiT, g[m-1], g[m+1]);
             }
         }
         s = t;
@@ -328,6 +314,42 @@ bool XiBoundaryLayers::IsSymmetricInTrappedRegion(
         const real_t *it = std::lower_bound(xi_f, xi_f+nxi+1, -x-tol);
         if (it == xi_f+nxi+1 || std::abs(*it + x) > tol)
             return false;
+    }
+
+    return true;
+}
+
+/**
+ * Check whether each trapped-passing boundary +/-xi0Trapped[ir] lies in a
+ * boundary layer cell, i.e. inside a cell that is at most half as wide as
+ * each of its neighbours (or at xi0 = +/-1). A boundary on a face does not
+ * count.
+ *
+ * xi_f:       Faces of the pitch grid (nxi+1 values, increasing).
+ * nxi:        Number of pitch cells.
+ * xi0Trapped: Trapped-passing boundary at each radius.
+ * nr:         Number of radial grid points.
+ */
+bool XiBoundaryLayers::HasBoundaryLayers(
+    const real_t *xi_f, const len_t nxi, const real_t *xi0Trapped, const len_t nr
+) {
+    for (len_t ir = 0; ir < nr; ir++) {
+        const real_t xT = xi0Trapped[ir];
+        if (!(xT > 0 && xT < 1))
+            continue;
+
+        for (const real_t x : {-xT, xT}) {
+            // Cell i = [xi_f[i], xi_f[i+1]] containing x
+            const len_t i = std::upper_bound(xi_f, xi_f+nxi+1, x) - xi_f - 1;
+            if (i >= nxi || x == xi_f[i])
+                return false;
+
+            const real_t dx = xi_f[i+1] - xi_f[i];
+            if (i > 0 && 2*dx > xi_f[i] - xi_f[i-1])
+                return false;
+            if (i+1 < nxi && 2*dx > xi_f[i+2] - xi_f[i+1])
+                return false;
+        }
     }
 
     return true;

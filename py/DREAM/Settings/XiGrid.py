@@ -28,7 +28,9 @@ def _refineTowardsOne(xi_f, dxiAtXi1, growthFactor):
     f = np.asarray(xi_f, dtype=float)
     tol = 1e-12
 
-    # Given cells that overlap (lo, hi)
+    # Given cells that overlap (lo, hi). (The same rule of the fewest equal
+    # cells not wider than the given cells they overlap is used by the kernel
+    # when inserting boundary layers, in fvm/Grid/PXiGrid/XiBoundaryLayers.cpp.)
     def overlapping(lo, hi):
         i1 = max(1, np.searchsorted(f, lo+tol, side='right'))
         i2 = min(len(f)-1, max(i1, np.searchsorted(f, hi-tol, side='left')))
@@ -182,9 +184,10 @@ class XiGrid:
         self.trapped_NxiTrap = None
         self.trapped_blWidth = None     # Trapped/passing boundary layer width
 
-        # Custom grid: insert cells around the trapped-passing boundaries
-        self.custom_insertBoundaryLayers = False
-        self.custom_blWidth = 1e-4
+        # Insert cells around the trapped-passing boundaries (any type
+        # except TYPE_TRAPPED)
+        self.insertBoundaryLayers = False
+        self.insert_blWidth = 1e-4
         self.xi_f = None
 
         if data is not None:
@@ -262,7 +265,7 @@ class XiGrid:
             raise EquationException("XiGrid: Custom pitch grid must span [-1,1].")
         self.xi_f = xi_f
         if self.nxi != 0:
-            print("*WARNING* XiGrid: Prescibing custom pitch grid overrides 'nxi'.")
+            print("*WARNING* XiGrid: Prescribing custom pitch grid overrides 'nxi'.")
         self.nxi = np.size(self.xi_f) - 1
 
 
@@ -270,12 +273,14 @@ class XiGrid:
         """
         See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`.
         """
-        self.custom_insertBoundaryLayers = bool(insert)
-        self.custom_blWidth = float(boundaryLayerWidth)
+        self.insertBoundaryLayers = bool(insert)
+        self.insert_blWidth = float(boundaryLayerWidth)
 
 
     def setTrappedPassingBoundaryLayerGrid(self, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3):
         self.setType(TYPE_TRAPPED)
+        # This grid already has boundary layers
+        self.insertBoundaryLayers = False
 
         self.trapped_dxiMax = float(dxiMax)
         self.trapped_NxiPass = int(NxiPass)
@@ -300,8 +305,8 @@ class XiGrid:
         self.type = data['xigrid']
         self.nxi  = data['nxi']
         # Settings written before these options existed have no keys
-        self.custom_insertBoundaryLayers = False
-        self.custom_blWidth = 1e-4
+        self.insertBoundaryLayers = False
+        self.insert_blWidth = 1e-4
         if self.type == TYPE_BIUNIFORM:
             self.xisep  = data['xisep']
             if 'nxisep' in data:
@@ -318,9 +323,9 @@ class XiGrid:
         elif self.type == TYPE_CUSTOM:
             self.xi_f = data['xi_f']
             if 'insertboundarylayers' in data:
-                self.custom_insertBoundaryLayers = bool(scal(data['insertboundarylayers']))
+                self.insertBoundaryLayers = bool(scal(data['insertboundarylayers']))
             if 'boundarylayerwidth' in data:
-                self.custom_blWidth = float(scal(data['boundarylayerwidth']))
+                self.insert_blWidth = float(scal(data['boundarylayerwidth']))
         elif self.type == TYPE_TRAPPED:
             self.trapped_dxiMax = float(scal(data['dximax']))
             self.trapped_NxiPass = int(scal(data['nxipass']))
@@ -354,11 +359,11 @@ class XiGrid:
         # The faces are computed as in the kernel's grid generators, in the
         # same floating-point operations (with math.cos from the C library),
         # so that they are identical
-        f = [0.0]*(n+1)
         if self.type == TYPE_UNIFORM:
             f = [(2.0*i - n)/n for i in range(n+1)]
         elif self.type == TYPE_BIUNIFORM:
             ns = nsep(self.nxisep, self.nxisep_frac)
+            f = [0.0]*(n+1)
             dlo = (float(self.xisep) + 1.0)/ns
             dup = (1.0 - float(self.xisep))/(n - ns)
             f[0], f[n] = -1.0, 1.0
@@ -369,6 +374,7 @@ class XiGrid:
             f = [-math.cos(i*dth) for i in range(n+1)]
         elif self.type == TYPE_BIUNIFORM_THETA:
             ns = nsep(self.nthetasep, self.nthetasep_frac)
+            f = [0.0]*(n+1)
             dlo = float(self.thetasep)/ns
             dup = (math.pi - float(self.thetasep))/(n - ns)
             th = 0.0
@@ -392,14 +398,14 @@ class XiGrid:
 
         # With boundary layers, the grid is passed to the kernel as a custom
         # grid, into which the kernel inserts the boundary layers
-        if self.custom_insertBoundaryLayers and self.type != TYPE_CUSTOM:
+        if self.insertBoundaryLayers and self.type != TYPE_CUSTOM:
             xi_f = self.getGridFaces()
             return {
                 'xigrid': TYPE_CUSTOM,
                 'nxi': xi_f.size - 1,
                 'xi_f': xi_f,
                 'insertboundarylayers': True,
-                'boundarylayerwidth': self.custom_blWidth,
+                'boundarylayerwidth': self.insert_blWidth,
             }
 
         data = { 
@@ -427,8 +433,8 @@ class XiGrid:
             data['xisep'] = self.thetasep
         elif self.type == TYPE_CUSTOM:
             data['xi_f'] = self.xi_f
-            data['insertboundarylayers'] = self.custom_insertBoundaryLayers
-            data['boundarylayerwidth'] = self.custom_blWidth
+            data['insertboundarylayers'] = self.insertBoundaryLayers
+            data['boundarylayerwidth'] = self.insert_blWidth
         elif self.type == TYPE_TRAPPED:
             data['dximax'] = self.trapped_dxiMax
             data['nxipass'] = self.trapped_NxiPass
@@ -454,12 +460,12 @@ class XiGrid:
         else:
             raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, self.type))
 
-        if self.custom_insertBoundaryLayers and self.type == TYPE_TRAPPED:
+        if self.insertBoundaryLayers and self.type == TYPE_TRAPPED:
             raise DREAMException(
                 "XiGrid {}: The trapped-passing boundary layer grid already has boundary layers. "
                 "Call 'setTrappedPassingBoundaryLayers(False)'.".format(self.name))
-        if self.custom_insertBoundaryLayers and not (0 < self.custom_blWidth < 1):
-            raise DREAMException("XiGrid {}: 'boundaryLayerWidth' must be in (0, 1). Given: {}.".format(self.name, self.custom_blWidth))
+        if self.insertBoundaryLayers and not (0 < self.insert_blWidth < 1):
+            raise DREAMException("XiGrid {}: 'boundaryLayerWidth' must be in (0, 1). Given: {}.".format(self.name, self.insert_blWidth))
 
         if self.type == TYPE_BIUNIFORM:
             if self.nxisep is not None and (self.nxisep <= 0 or self.nxisep >= self.nxi):

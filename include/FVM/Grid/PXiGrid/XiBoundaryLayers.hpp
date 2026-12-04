@@ -7,24 +7,19 @@
 namespace DREAM::FVM::PXiGrid {
     /**
      * Insertion of narrow cells around the trapped-passing boundaries into
-     * a given pitch grid (see XiBoundaryLayers.cpp). All distances below
-     * are in units of the boundary layer width w.
+     * a given pitch grid (see XiBoundaryLayers.cpp).
      */
     class XiBoundaryLayers {
     public:
-        // Boundaries closer than this are put in the same cell
-        static constexpr real_t MERGE_DISTANCE = 0.5;
-        // Largest distance between the outermost boundaries in one cell
-        static constexpr real_t MAX_CLUSTER_SPAN = 0.5;
-        // Gaps narrower than this between two boundary layer cells, or
-        // between a boundary layer cell and xi0 = +/-1, are closed by
-        // widening the boundary layer cells
-        static constexpr real_t CLOSE_GAP = 0.5;
+        // In units of the boundary layer width w: boundaries closer than
+        // this share a cell, and boundary layer cells closer than this to
+        // each other or to xi0 = +/-1 are joined to them
+        static constexpr real_t MIN_GAP = 0.5;
 
-        // The face of the given grid nearest to a boundary layer cell, at the
-        // distance d, is kept if d >= KEEP_RATIO*D, where D is the width of
-        // the cell on its other side. (A ratio, not in units of w.)
-        static constexpr real_t KEEP_RATIO = 1.0;
+        static bool HasBoundaryLayers(
+            const real_t *xi_f, const len_t nxi, const real_t *xi0Trapped,
+            const len_t nr
+        );
 
         static bool IsSymmetricInTrappedRegion(
             const real_t *xi_f, const len_t nxi, const real_t *xi0Trapped,
