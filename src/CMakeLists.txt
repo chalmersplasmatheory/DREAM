@@ -42,6 +42,8 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/ConnorHastie.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/CoulombLogarithm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/DreicerNeuralNetwork.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/DreicerNeuralNetworkExtended.cpp"
+    "${PROJECT_BINARY_DIR}/src/DreicerNeuralNetworkExtendedWeights.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/EffectiveCriticalField.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/FluidSourceTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/FrozenCurrentCoefficient.cpp"
@@ -242,6 +244,22 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 if (Python3_FOUND)
     add_custom_command(OUTPUT "${PROJECT_SOURCE_DIR}/src/Atomics/adasdata.cpp" COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/get_adas.py" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tools" DEPENDS "${PROJECT_SOURCE_DIR}/tools/elements.json")
 endif ()
+
+# Command for generating the weights of the extended Dreicer neural network (requires Python 3)
+set(dreicer_nn_extended_data
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W1.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B1.dat"
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W2.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B2.dat"
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W3.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B3.dat"
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W4.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B4.dat"
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W5.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B5.dat"
+    "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/W6.dat" "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended/B6.dat"
+)
+add_custom_command(
+    OUTPUT "${PROJECT_BINARY_DIR}/src/DreicerNeuralNetworkExtendedWeights.cpp"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/get_dreicer_nn_extended.py" -d "${PROJECT_SOURCE_DIR}/tools/dreicer_nn_extended" -o "${PROJECT_BINARY_DIR}/src/DreicerNeuralNetworkExtendedWeights.cpp"
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/get_dreicer_nn_extended.py" ${dreicer_nn_extended_data}
+    COMMENT "Generating weights for the extended Dreicer neural network"
+)
 
 ######################
 # MODULES

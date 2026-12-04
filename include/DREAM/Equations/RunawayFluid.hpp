@@ -12,6 +12,7 @@ namespace DREAM { class RunawayFluid; }
 #include "DREAM/Equations/AnalyticDistributionRE.hpp"
 #include "DREAM/Equations/ConnorHastie.hpp"
 #include "DREAM/Equations/DreicerNeuralNetwork.hpp"
+#include "DREAM/Equations/DreicerNeuralNetworkExtended.hpp"
 #include "DREAM/Equations/EffectiveCriticalField.hpp"
 #include "DREAM/Equations/PitchScatterFrequency.hpp"
 #include "DREAM/Equations/SlowingDownFrequency.hpp"
@@ -44,6 +45,7 @@ namespace DREAM {
         // Dreicer runaway rate objects
         ConnorHastie *dreicer_ConnorHastie=nullptr;
         DreicerNeuralNetwork *dreicer_nn=nullptr;
+        DreicerNeuralNetworkExtended *dreicer_nn_extended=nullptr;
 
         gsl_integration_workspace *gsl_ad_w;
         gsl_root_fsolver *fsolve;
@@ -241,6 +243,7 @@ namespace DREAM {
         
         ConnorHastie *GetConnorHastieRunawayRate() { return this->dreicer_ConnorHastie; }
         DreicerNeuralNetwork *GetDreicerNeuralNetwork() { return this->dreicer_nn; }
+        DreicerNeuralNetworkExtended *GetDreicerNeuralNetworkExtended() { return this->dreicer_nn_extended; }
         IonHandler *GetIonHandler() { return this->ions; }
         FVM::UnknownQuantityHandler *GetUnknowns() { return this->unknowns; }
         AnalyticDistributionRE *GetAnalyticDistributionRE() { return this->analyticRE; }

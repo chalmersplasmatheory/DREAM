@@ -14,7 +14,8 @@ namespace DREAM {
         enum dreicer_type {
             CONNOR_HASTIE_NOCORR,   // Connor-Hastie runaway rate (without corrections)
             CONNOR_HASTIE,  // Connor-Hastie runaway rate [Connor & Hastie, NF 15 (1975)]
-            NEURAL_NETWORK  // Hesslow's neural network [Hesslow et al, JPP 85 (2019)]
+            NEURAL_NETWORK, // Hesslow's neural network [Hesslow et al, JPP 85 (2019)]
+            NEURAL_NETWORK_EXTENDED  // Extended neural network (applicable to plasmas with tungsten)
         };
 
     private:

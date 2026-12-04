@@ -87,6 +87,13 @@ RunawaySourceTermHandler *SimulationGenerator::ConstructRunawaySourceTermHandler
             ));
             break;
 
+        case OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED:
+            rsth->AddSourceTerm(eqnSign + "dreicer (NN extended)", new DreicerRateTerm(
+                grid, unknowns, REFluid,
+                ions, DreicerRateTerm::NEURAL_NETWORK_EXTENDED, -1.0
+            ));
+            break;
+
         default: break;     // Don't add Dreicer runaways
     }
 
