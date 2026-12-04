@@ -684,7 +684,7 @@ real_t KnockOnUtilities::EvaluateOrbitAveragedDelta(
     if (!(Vp1>0))
         throw DREAMException(
             "Knock-on orbit average requires positive primary volume: ir = " LEN_T_PRINTF_FMT
-            ", xi0 in [%.16g, %.16g], Vp1 = %.16g.", ir, xi0_f1, xi0_f2, Vp1
+            ", primary xi0 = %.16g, Vp1 = %.16g.", ir, xi01, Vp1
         );
     return EvaluateOrbitNumerator(ir,xi_star,xi01,xi0_f1,xi0_f2,rg,geometry,rule)/Vp1;
 }
@@ -701,7 +701,7 @@ real_t KnockOnUtilities::EvaluateOrbitAveragedDeltaWithTrappingCorrection(
     if (!(Vp1>0) || !(xi0_f2>xi0_f1))
         throw DREAMException(
             "Knock-on orbit average requires positive volume and cell width: ir = " LEN_T_PRINTF_FMT
-            ", xi0 in [%.16g, %.16g], Vp1 = %.16g.", ir, xi0_f1, xi0_f2, Vp1
+            ", primary xi0 = %.16g, outgoing xi0 in [%.16g, %.16g], Vp1 = %.16g.", ir, xi01, xi0_f1, xi0_f2, Vp1
         );
     std::vector<OrbitPiece> pieces;
     AddTrappedPieces(pieces,xi0_f1,xi0_f2,0,xi01,rg->GetXi0TrappedBoundary(ir));
