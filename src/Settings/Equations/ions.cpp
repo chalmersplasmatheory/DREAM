@@ -69,7 +69,6 @@ void SimulationGenerator::DefineOptions_Ions(Settings *s) {
 
     s->DefineSetting(MODULENAME "/reactions/enabled", "Enable selected molecular reactions", (int_t)0);
     s->DefineSetting(MODULENAME "/reactions/names", "Names of enabled molecular reactions", (const string)"");
-    s->DefineSetting(MODULENAME "/kinds", "Kind of each ion species, as in the molecular reactions (only used by Python)", (const string)"");
     s->DefineSetting(MODULENAME "/reactions/reactant_species", "Species index of each reactant of each reaction (-1 for e, -2 for RE)", 1, dims, (int_t*)nullptr);
     s->DefineSetting(MODULENAME "/reactions/product_species", "Species index of each product of each reaction (-1 for e, -2 for RE)", 1, dims, (int_t*)nullptr);
     s->DefineSetting(MODULENAME "/reactions/temperature_species", "Species index of the two temperature inputs of each reaction (-1 if not a species temperature)", 1, dims, (int_t*)nullptr);

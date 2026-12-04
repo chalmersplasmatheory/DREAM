@@ -103,7 +103,7 @@ class IonSpecies:
         self.settings = settings
         self.name     = name
         self.molecule_mass = 0  # [kg], set by Ions.addMolecule() (0 for atoms)
-        self.kind     = name    # name in the molecular reactions, set by Ions.addMolecule()
+        self.species  = None    # MolecularSpecies.Species in the molecular reactions (None: not in any reaction), set by Ions.addIon()
         self.Z        = int(Z)
         self.isotope  = int(isotope)
         self.ttype    = None
