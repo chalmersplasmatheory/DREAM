@@ -28,8 +28,9 @@
  *    boundary layer cells overlap, the whole gap is replaced in the same way.
  *
  * Faces at xi0 = -1, 0, 1 are kept, unless they lie inside a boundary layer
- * cell. No cell other than a boundary layer cell is wider than the widest
- * cell of the grid from step 1 that it overlaps.
+ * cell. No cell is wider than the widest cell of the grid from step 1 that 
+ * it overlaps except for the boundary layer cell, whose width is set by the 
+ * user.
  */
 
 #include <algorithm>
@@ -165,8 +166,7 @@ namespace {
 
     /**
      * Append to 'out' the inner faces of the fewest equal cells in [P, Q]
-     * that are not wider than the cells of 'base' that they overlap. (The
-     * Python function refinePitchGridAtXi1 uses the same rule.)
+     * that are not wider than the cells of 'base' that they overlap.
      */
     void Remesh(
         vector<real_t>& out, const vector<real_t>& base, const real_t xiT,
