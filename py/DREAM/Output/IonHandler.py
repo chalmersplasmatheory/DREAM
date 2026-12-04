@@ -2,11 +2,13 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
+import re
 
 from .IonSpecies import IonSpecies
 from .OutputException import OutputException
 from .UnknownQuantity import UnknownQuantity
 from ..Settings import MolecularReactionData as reaction_data
+from ..Settings.MolecularSpecies import ELECTRON, RUNAWAY
 
 
 class IonHandler(UnknownQuantity):
@@ -189,13 +191,16 @@ class IonHandler(UnknownQuantity):
         return ax
 
 
-    def plotRates(self, r=None, ax=None, show=None, log=False, decades=15, **kwargs):
+    def plotRates(self, r=None, ax=None, show=None, log=False, decades=15, important=None, reactant=None, product=None, **kwargs):
         """
         Plot the rate of each enabled molecular reaction vs time.
 
-        :param r:   Radial grid index (0, 1, ...). If None, plot the volume average over radius.
-        :param log: If True, use a logarithmic y-axis.
-        :param decades: With log=True, number of decades shown below the largest rate.
+        :param r:         Radial grid index (0, 1, ...). If None, plot the volume average over radius.
+        :param log:       If True, use a logarithmic y-axis.
+        :param decades:   With log=True, number of decades shown below the largest rate.
+        :param important: If given, only plot this number of reactions with the largest maximum rate during the simulation.
+        :param reactant:  If given, only plot reactions with this ion species (name as in the simulation) as a reactant.
+        :param product:   If given, only plot reactions with this ion species (name as in the simulation) as a product.
         """
         genax = ax is None
         if genax:
@@ -207,32 +212,66 @@ class IonHandler(UnknownQuantity):
         names = self.output.settings.eqsys.n_i.enabled_reaction_names
         t = self.grid.t[1:]
         reactions = {reaction["name"]: reaction for reaction in reaction_data.MOLECULAR_REACTIONS}
-        # One distinct colour per reaction (the default cycle repeats after 10)
-        colors = plt.cm.turbo(np.linspace(0, 1, len(names)))
 
-        ymax = 0
+        # Species of the ion species given as 'reactant' and 'product'
+        wanted = {}
+        for side, name in (("reactants", reactant), ("products", product)):
+            if name is None:
+                continue
+
+            species = None
+            for ion in self.output.settings.eqsys.n_i.ions:
+                if ion.name == name:
+                    species = ion.species
+            if species is None:
+                raise OutputException(f"plotRates: No ion species named '{name}' takes part in the molecular reactions.")
+            wanted[side] = species
+
+        # Rate of each selected reaction vs time
+        rates = []
         for k, name in enumerate(names):
+            selected = True
+            for side, species in wanted.items():
+                found = False
+                for s, Z0, coefficient in reactions[name][side]:
+                    if s == species:
+                        found = True
+                if not found:
+                    selected = False
+
+            if not selected:
+                continue
+
             if r is None:
                 y = self.grid.integrate(R[:, k, :]) / self.grid.integrate(np.ones(R.shape[2]))
             else:
                 y = R[:, k, r]
+            rates.append((name, y))
 
+        # Keep the reactions with the largest maximum rate
+        if important is not None:
+            rates.sort(key=lambda rate: np.max(rate[1]), reverse=True)
+            rates = rates[:important]
+
+        # One distinct colour per reaction (the default cycle repeats after 10)
+        colors = plt.cm.turbo(np.linspace(0, 1, max(len(rates), 1)))
+
+        ymax = 0
+        for k, (name, y) in enumerate(rates):
             # Legend: the reaction in mathtext, e.g. e⁻ + D₂ → 2 e⁻ + D₂⁺
             sides = []
             for side in ("reactants", "products"):
                 terms = []
                 for species, Z0, coefficient in reactions[name][side]:
-                    if species == "e":
+                    if species is ELECTRON:
                         term = r"\mathrm{e}^{-}"
-                    elif species == "RE":
+                    elif species is RUNAWAY:
                         term = r"\mathrm{e}^{-}_{\mathrm{RE}}"
                     else:
-                        # Trailing digits are the number of atoms (subscript)
-                        letters = species.rstrip("0123456789")
-                        digits = species[len(letters):]
-                        term = r"\mathrm{" + letters + "}"
-                        if digits:
-                            term += "_{" + digits + "}"
+                        # Formula with the number of atoms as subscripts, e.g. D_2
+                        term = re.sub(r"([A-Za-z]+)(\d+)", r"\\mathrm{\1}_{\2}", str(species))
+                        if term == str(species):
+                            term = r"\mathrm{" + term + "}"
                         if Z0 == 1:
                             term += "^{+}"
                         elif Z0 > 1:
