@@ -51,7 +51,7 @@ def genSettings(source):
     ds.timestep.setTmax(4e-9)
     ds.timestep.setNt(4)
 
-    ds.other.include('fluid', 'runaway/S_' + source)
+    ds.other.include('runaway/S_' + source)
 
     return ds
 
@@ -79,8 +79,11 @@ def run(args):
             success = False
             continue
 
-        # largest |f| among the V' > 0 cells at each radius and momentum
+        # largest |f| among the V' > 0 cells at each radius and momentum.
+        # Far above the momenta the source reaches, f underflows, and a
+        # relative error has no meaning below FLOOR.
         scale = np.array([np.amax(np.abs(f[ir,~ignorable[ir],:]), axis=0) for ir in range(f.shape[0])])
+        FLOOR = np.finfo(float).tiny/np.finfo(float).eps
 
         err, Smin = 0, np.inf
         for ir, j in zip(*np.nonzero(ignorable)):
@@ -89,8 +92,9 @@ def run(args):
             if abs(xi[jm] + xi[j]) > 1e-12:
                 dreamtests.print_error(f"{source}: the pitch grid has no cell at -xi = {-xi[j]:.6f}; use a symmetric grid.")
                 return False
-            d = np.abs(f[ir,j,:] - f[ir,jm,:])
-            err = max(err, np.amax(np.divide(d, scale[ir], out=np.where(d > 0, np.inf, 0.0), where=scale[ir] > 0)))
+            resolved = scale[ir] > FLOOR
+            d = np.abs(f[ir,j,resolved] - f[ir,jm,resolved])
+            err = max(err, np.amax(d/scale[ir][resolved], initial=0))
             Smin = min(Smin, np.amax(S[ir,jm,:]))
 
         if err > 1e-12:
