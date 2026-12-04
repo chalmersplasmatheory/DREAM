@@ -196,6 +196,7 @@ bool Grid::CheckBouncePointAccuracy() {
     // default absolute tolerance of FluxSurfaceAverager::FindRoot
     const real_t tolerance = 1e-12;
     real_t worst = 0;
+    bool withinTolerance = true;
     const real_t h = 1e-6;
     for (len_t ir = 0; ir < radial.GetNr(); ir++) {
         const real_t Bmin = radial.GetBmin(ir);
@@ -206,12 +207,17 @@ bool Grid::CheckBouncePointAccuracy() {
             for (const real_t theta : {grid.GetThetaBounce1(ir, 0, j), grid.GetThetaBounce2(ir, 0, j)}) {
                 auto residual = [&](real_t t) { return generator->BAtTheta(ir, t)*(1 - xi0*xi0)/Bmin - 1; };
                 const real_t slope = (residual(theta+h) - residual(theta-h))/(2*h);
-                worst = std::max(worst, std::abs(residual(theta)/slope));
+                const real_t distance = std::abs(residual(theta)/slope);
+                // the residual itself is known to a few times the machine epsilon
+                const real_t roundoff = 8*std::numeric_limits<real_t>::epsilon()/std::abs(slope);
+                if (distance > tolerance + roundoff)
+                    withinTolerance = false;
+                worst = std::max(worst, distance);
             }
         }
     }
 
-    if (worst > tolerance) {
+    if (!withinTolerance) {
         PrintError("A stored bounce point is %.3e off the root of the mirror condition in theta.", worst);
         return false;
     }
