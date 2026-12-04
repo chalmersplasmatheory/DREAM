@@ -54,22 +54,27 @@ holds that field fixed. Collisional drag and pitch scattering remain active,
 along with electric advection in momentum and pitch. Runaway sources and
 radiative losses are disabled.
 
-Both grids share the same cells and initial distribution through $p=30m_ec$.
-The wide run extends to $p=320m_ec$. The cut run places the seed above
-$p=30m_ec$ in its external inventory. Both use first-order upwind advection.
+All runs share the same cells and initial distribution through $p=30m_ec$
+and use the same time steps. The wide run extends to $p=320m_ec$. The two
+cut runs place the same seed above $p=30m_ec$ in their external inventories
+and use flux extrapolation or the cell-center exponential for the return flux.
+All runs use first-order upwind advection.
 
 | Output | What it shows |
 | --- | --- |
 | `relaxation.png` | Population above the cut, net inward rate, energy spectra at three times, and mean pitch in the last shared cell |
-| `summary.json` | Returned fractions, boundary balance, the effect of the limiter, and the change in pitch and fitted width |
-| `cut-cell-center/` and `wide/` | Settings, DREAM outputs, and native run logs |
+| `summary.json` | Returned fractions, signed balances and limiter diagnostics for each model, edge pitch, and the exponential's fitted width |
+| `cut-cell-center/`, `cut-extrapolation/` and `wide/` | Settings, DREAM outputs, and native run logs |
 
-The dotted spectra reconstruct the analytic tail from each saved snapshot.
+The dotted spectra reconstruct the exponential tail from each saved snapshot.
+Add `--reuse` to run missing cases in an existing output directory. With
+saved wide and exponential runs, this runs only the extrapolation case.
 Add `--analyze-only` to regenerate the figure and summary from saved runs.
 
-The initial inward rates agree within about 2%. At 3.28 s, the cut run
-returns about 93% of the initial exterior population, compared with about
-63% in the wide run. The signed boundary balance closes to roundoff.
+At 3.28 s, the wide reference returns about 63% of the initial exterior
+population, the cell-center exponential returns about 93%, and flux
+extrapolation has essentially emptied its exterior. The signed boundary
+balance closes to roundoff in both cut runs.
 
 **Plateau limitation.** Cutting through an occupied plateau can give
 inaccurate return rates. Pitch scattering, electric acceleration and

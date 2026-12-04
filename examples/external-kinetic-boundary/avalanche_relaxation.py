@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare a cut-grid exponential exterior with a wide grid after a field quench."""
+"""Compare two-way boundary models with a wide grid after a field quench."""
 
 import argparse
 from contextlib import closing
@@ -46,6 +46,10 @@ DIAGNOSTICS = (
     'gammaExternal', 'gammaExternalIn', 'gammaExternalOut',
     'gammaExternalRequested', 'gammaExternalPos', 'gammaExternalNeg',
 )
+CUT_CASES = {
+    'cell_center': ('cut-cell-center', Dist.EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER),
+    'extrapolation': ('cut-extrapolation', Dist.EXTERNAL_KINETIC_BOUNDARY_FLUX_EXTRAPOLATION),
+}
 
 
 def initial_distribution():
@@ -76,10 +80,16 @@ def initial_distribution():
 
 
 def run_cases(binary, directory):
-    """Advance the same seed through the quench on wide and cut grids."""
+    """Run each model from the same seed, reusing any saved outputs."""
     p_faces, xi_faces, p, xi, f, cut, outside, far_tail = initial_distribution()
-    for name, stop, n_ext in (('wide', p.size, far_tail), ('cut-cell-center', cut, outside)):
-        external = name == 'cut-cell-center'
+    for name, model in (('wide', None), *CUT_CASES.values()):
+        case = directory/name
+        if (case/'output.h5').is_file():
+            print(f'Reusing {name}', flush=True)
+            continue
+        if case.exists():
+            raise ValueError(f'{case} exists without output.h5. Move the incomplete run aside before rerunning.')
+        stop, n_ext = (p.size, far_tail) if model is None else (cut, outside)
         print(f'Running {name}', flush=True)
         ds = DREAMSettings()
         ds.radialgrid.setNr(1)
@@ -107,8 +117,8 @@ def run_cases(binary, directory):
         dist.setAdvectionInterpolationMethod(ad_int=Dist.AD_INTERP_UPWIND)
         dist.setSynchrotronMode(Dist.SYNCHROTRON_MODE_NEGLECT)
         dist.setBoundaryCondition(Dist.BC_F_0)
-        if external:
-            dist.setExternalKineticBoundary(model=Dist.EXTERNAL_KINETIC_BOUNDARY_EXPONENTIAL_CELL_CENTER)
+        if model is not None:
+            dist.setExternalKineticBoundary(model=model)
             ds.other.include([f'fluid/{quantity}' for quantity in DIAGNOSTICS])
         ds.other.include('fluid/Ecfree')
         ds.solver.setType(Solver.NONLINEAR)
@@ -117,7 +127,6 @@ def run_cases(binary, directory):
         ds.timestep.setNt(NSTEPS)
         ds.output.setFilename('output.h5')
 
-        case = directory/name
         case.mkdir(parents=True)
         ds.save(str(case/'settings.h5'))
         with (case/'run.log').open('w') as log:
@@ -179,14 +188,14 @@ def fit_exterior(cut):
     return widths, anchors
 
 
-def check(cut, wide, widths):
-    """Verify the matched initial conditions and signed flux balance."""
+def check_cut(cut, wide, name):
+    """Check that the cut case matches the reference and balances both inventories."""
     index = wide['cut']
     np.testing.assert_allclose(cut['t'], wide['t'], rtol=0, atol=1e-12)
     np.testing.assert_array_equal(cut['xi'], wide['xi'])
     np.testing.assert_array_equal(cut['faces'], wide['faces'][:index+1])
     np.testing.assert_allclose(cut['f_initial'], wide['f_initial'][:, :index], rtol=1e-12)
-    np.testing.assert_allclose([wide['total'][0], cut['total'][0]], SEED, rtol=1e-12)
+    np.testing.assert_allclose(cut['total'][0], SEED, rtol=1e-12)
     np.testing.assert_allclose(cut['outside'][0], wide['outside'][0], rtol=1e-12)
     dt = np.diff(cut['t'])
     positive, negative = cut['positive'], cut['negative']
@@ -197,16 +206,23 @@ def check(cut, wide, widths):
         dt*(cut['gammaExternal']-cut['gammaExternalOut']+cut['gammaExternalIn']),
     ))/SEED
     if balance > 1e-7 or min(positive.min(), negative.min()) < -1e-10*SEED:
-        raise ValueError('The cut run failed its signed exterior particle balance.')
+        raise ValueError(f'{name}: failed signed exterior particle balance.')
+    return float(balance)
+
+
+def summarize(wide, cuts, widths):
+    """Compare return rates, spectra diagnostics and balances across the cut."""
+    np.testing.assert_allclose(wide['total'][0], SEED, rtol=1e-12)
     if wide['stored'].max() > 0.001*SEED:
         raise ValueError('The wide reference has appreciable population beyond its outer face.')
 
+    balances = {name: check_cut(cut, wide, name) for name, cut in cuts.items()}
+    dt = np.diff(wide['t'])
     n0 = wide['outside'][0]
-    runs = {'cell_center': cut, 'wide': wide}
+    runs = {'wide': wide, **cuts}
     returned = {name: float(1-run['outside'][-1]/n0) for name, run in runs.items()}
     if min(returned.values()) <= 0:
-        raise ValueError('Both runs must exhibit net return across the cut.')
-    limited = dt@(cut['gammaExternalRequested']-cut['gammaExternalIn'])
+        raise ValueError('Each run must exhibit net return across the cut.')
     return {
         'seed_E_over_Ec': SEED_FIELD,
         'relaxation_E_over_Ec': float(np.mean(wide['field_ratio'])),
@@ -217,10 +233,15 @@ def check(cut, wide, widths):
             name: float((run['outside'][0]-run['outside'][1])/(dt[0]*n0))
             for name, run in runs.items()
         },
-        'max_exterior_difference_fraction_of_initial_exterior': float(
-            np.max(np.abs(cut['outside']-wide['outside']))/n0),
-        'fraction_of_requested_inflow_removed_by_limiter': float(limited/(dt@cut['gammaExternalRequested'])),
-        'max_signed_boundary_balance_error_fraction_of_seed': float(balance),
+        'max_exterior_difference_fraction_of_initial_exterior': {
+            name: float(np.max(np.abs(cut['outside']-wide['outside']))/n0)
+            for name, cut in cuts.items()
+        },
+        'fraction_of_requested_inflow_removed_by_limiter': {
+            name: float(1-(dt@cut['gammaExternalIn'])/(dt@cut['gammaExternalRequested']))
+            for name, cut in cuts.items()
+        },
+        'max_signed_boundary_balance_error_fraction_of_seed': balances,
         'max_wide_inventory_beyond_outer_face_fraction_of_seed': float(wide['stored'].max()/SEED),
         'final_total_fraction_of_seed': {
             name: float(run['total'][-1]/SEED) for name, run in runs.items()
@@ -246,12 +267,19 @@ def draw_spectrum(ax, p, dndp, color, style):
             /(MC2_MEV*p_plot*SEED), color=color, ls=style)
 
 
-def plot(cut, wide, widths, anchors, directory):
+def plot(wide, cuts, widths, anchors, directory):
     """Plot particle return, the reconstructed spectra, and the edge pitch history."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
+
+    runs = {'wide': wide, **cuts}
+    styles = {
+        'wide': ('Wide reference', '-', '#394855'),
+        'cell_center': ('Cell-center exponential', '--', '#007A6E'),
+        'extrapolation': ('Flux extrapolation', '-.', '#AE5221'),
+    }
 
     with plt.rc_context({
         'text.usetex': False, 'axes.spines.top': False, 'axes.spines.right': False,
@@ -264,8 +292,8 @@ def plot(cut, wide, widths, anchors, directory):
         fig.suptitle(r'Avalanche-tail relaxation in hydrogen at $E=0.5\,E_c$', fontweight='bold')
         n0 = wide['outside'][0]
         t = wide['t']
-        for run, label, style, color in ((wide, 'Wide reference', '-', '#394855'),
-                                         (cut, 'Cell-center exponential', '--', '#007A6E')):
+        for name, run in runs.items():
+            label, style, color = styles[name]
             n = run['outside']
             inventory.plot(t, n/n0, color=color, ls=style, label=label)
             flux.stairs(-np.diff(n)/(np.diff(t)*n0), t, baseline=None, color=color, ls=style)
@@ -280,11 +308,11 @@ def plot(cut, wide, widths, anchors, directory):
 
         snapshots = (0, NSTEPS//2, NSTEPS)
         colors = ('#536892', '#007A6E', '#AE5221')
-        p_center = cut['p'][-1]
+        p_center = cuts['cell_center']['p'][-1]
         p_ext = np.r_[p_center, np.geomspace(P_CUT, P_WIDE, 240)]
         for it, color in zip(snapshots, colors):
-            draw_spectrum(spectrum, wide['p'], wide['spectrum'][it], color, '-')
-            draw_spectrum(spectrum, cut['p'], cut['spectrum'][it], color, '--')
+            for name, run in runs.items():
+                draw_spectrum(spectrum, run['p'], run['spectrum'][it], color, styles[name][1])
             exterior = np.zeros_like(p_ext)
             for width, anchor in zip(widths, anchors):
                 if width[it] > 0:
@@ -299,10 +327,12 @@ def plot(cut, wide, widths, anchors, directory):
         spectrum.set(title='Energy spectrum', xlabel='Kinetic energy (MeV)',
                      ylabel=r'Density / seed (MeV$^{-1}$)', xscale='log', yscale='log',
                      xlim=(energy(2), energy(P_WIDE)), ylim=(1e-6, .2))
-        handles = [Line2D([], [], color=color, label=f'{t[it]:.2f} s')
-                   for it, color in zip(snapshots, colors)]
-        handles += [Line2D([], [], color='#394855', ls=style, label=label)
-                    for style, label in (('-', 'Wide'), ('--', 'Cut, resolved'), (':', 'Cut, analytic'))]
+        spectrum_labels = {'wide': 'Wide', 'cell_center': 'Exponential', 'extrapolation': 'Extrapolation'}
+        handles = [Line2D([], [], color='#394855', ls=styles[name][1], label=spectrum_labels[name])
+                   for name in runs]
+        handles.append(Line2D([], [], color='#394855', ls=':', label='Analytic tail'))
+        handles.extend(Line2D([], [], color=color, label=f'{t[it]:.2f} s')
+                       for it, color in zip(snapshots, colors))
         spectrum.legend(handles=handles, ncols=2, fontsize=8)
         fig.savefig(directory/'relaxation.png', dpi=180)
         plt.close(fig)
@@ -313,23 +343,28 @@ def main():
     parser.add_argument('directory', type=Path, help='Directory for runs, figures and metrics')
     parser.add_argument('--binary', type=Path, default=REPO/'build/iface/dreami',
                         help='Path to the compiled dreami executable')
-    parser.add_argument('--analyze-only', action='store_true', help='Analyze two existing outputs')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--analyze-only', action='store_true', help='Analyze existing outputs')
+    mode.add_argument('--reuse', action='store_true', help='Reuse saved outputs and run missing cases')
     args = parser.parse_args()
     directory = args.directory.resolve()
     if not args.analyze_only:
-        if directory.exists():
-            parser.error(f'{directory} exists. Choose a new directory or use --analyze-only.')
+        if directory.exists() and not args.reuse:
+            parser.error(f'{directory} exists. Choose a new directory or use --reuse or --analyze-only.')
         binary = args.binary.resolve()
         if not binary.is_file():
             parser.error(f'{binary} is missing. Build dreami or pass --binary.')
         run_cases(binary, directory)
 
     wide = read_case(directory/'wide', external=False)
-    cut = read_case(directory/'cut-cell-center', external=True)
-    widths, anchors = fit_exterior(cut)
-    summary = json.dumps(check(cut, wide, widths), indent=2)
+    cuts = {}
+    for name, (case, _) in CUT_CASES.items():
+        if name == 'cell_center' or (directory/case).exists():
+            cuts[name] = read_case(directory/case, external=True)
+    widths, anchors = fit_exterior(cuts['cell_center'])
+    summary = json.dumps(summarize(wide, cuts, widths), indent=2)
     (directory/'summary.json').write_text(summary+'\n')
-    plot(cut, wide, widths, anchors, directory)
+    plot(wide, cuts, widths, anchors, directory)
     print(summary)
     print(f'Figure and logs are in {directory}')
 
