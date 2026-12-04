@@ -113,15 +113,14 @@ Example
    ...
    ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax=1e-3, boundaryLayerWidth=1e-4)
 
-Boundary layers in a custom pitch grid
-**************************************
-The boundary layers can also be inserted into any custom pitch grid, set with
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid` or
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`,
-by calling
+Boundary layers in other pitch grids
+************************************
+The boundary layers can also be inserted into the other pitch grids (uniform,
+biuniform and custom), by calling
 :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`. DREAM then
-places each :math:`\pm\xi_{0,{\rm T}}` in a narrow cell, of width about
-``boundaryLayerWidth`` (boundaries that are very close may share a cell), and
+places each :math:`\pm\xi_{0,{\rm T}}` in the middle of a narrow cell, of
+width about ``boundaryLayerWidth`` (boundaries that are very close may share a
+cell), and
 changes the given grid as follows:
 
 * In the trapped region at :math:`\xi_0<0`, the faces are replaced by the
@@ -144,29 +143,29 @@ Refinement towards :math:`\xi_0=1`
 **********************************
 Runaway electrons are often concentrated very close to :math:`\xi_0=1`, in a
 beam that becomes narrower in pitch as the momentum increases. A uniform pitch
-grid can only resolve this with very many cells. The method
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`
-refines a pitch grid towards :math:`\xi_0=1`. The grid to refine is either
-uniform, with cells no wider than ``dxiMax``, or any grid given by its faces
-``xi_f``. Its cells near :math:`\xi_0=1` are replaced by cells that start
+grid can only resolve this with very many cells. The function
+:py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1` takes the faces
+``xi_f`` of a pitch grid, e.g. created with ``np.linspace``, and returns the
+faces of a grid refined towards :math:`\xi_0=1`, which can then be passed to
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`. The cells
+of the given grid near :math:`\xi_0=1` are replaced by cells that start
 with the width ``dxiAtXi1`` at :math:`\xi_0=1` and grow by the factor
 ``growthFactor`` (default 1.2), until they are as wide as the cells of the
-given grid. The face of the given grid next to the refined cells may be
+given grid. The faces of the given grid next to the refined cells may be
 moved, so that the cell widths keep increasing, and the rest of the given grid
 is kept. With ``refineXiMinus1=True``, the grid is also refined towards
 :math:`\xi_0=-1`.
 In toroidal geometry, the boundary layers should then be inserted as
-described above. The faces can also be generated without a
-momentum grid, with :py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1`.
+described above.
 
 Since the cell widths grow geometrically, ``dxiAtXi1`` should be set by the
 narrowest beam, at the largest momenta.
 
-If the beam width is not known in advance, ``NxiInvGammaMax`` can be given
-instead of ``dxiAtXi1``. It sets ``dxiAtXi1`` so that ``NxiInvGammaMax``
-cells cover :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where
-:math:`\gamma_{\rm max}` is the Lorentz factor at the maximum momentum of the
-grid. This scale follows from the kinematics of large-angle collisions: a
+If the beam width is not known in advance, ``NxiInvGammaMax`` and ``pmax``
+can be given instead of ``dxiAtXi1``. They set ``dxiAtXi1`` so that
+``NxiInvGammaMax`` cells cover :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where
+:math:`\gamma_{\rm max}` is the Lorentz factor at the maximum momentum
+``pmax`` of the grid. This scale follows from the kinematics of large-angle collisions: a
 knock-on electron of momentum :math:`p` created by a primary moving along the
 magnetic field, as in the Rosenbluth-Putvinski source, has
 :math:`\xi_0 = p/(\gamma+1)`, i.e. :math:`1-\xi_0 \approx 1/\gamma` for
@@ -179,23 +178,23 @@ smaller than ``NxiInvGammaMax``.
 
 .. code-block:: python
 
+   from DREAM.Settings.XiGrid import refinePitchGridAtXi1
+
    ds = DREAMSettings()
    ...
    ds.runawaygrid.setEnabled(True)
    ds.runawaygrid.setNp(200)
    ds.runawaygrid.setPmax(300)
 
-   # Put 8 pitch cells in 1 - xi0 < 1/gamma_max (gamma_max = sqrt(1+300^2))
-   ds.runawaygrid.setRefinedPitchGridAtXi1(dxiMax=0.02, NxiInvGammaMax=8)
+   # Refine a uniform grid, putting 8 pitch cells in 1 - xi0 < 1/gamma_max
+   # (gamma_max = sqrt(1+300^2))
+   xi_f = refinePitchGridAtXi1(np.linspace(-1, 1, 101), NxiInvGammaMax=8, pmax=300)
+   ds.runawaygrid.setCustomGrid(xi_f=xi_f)
    ds.runawaygrid.setTrappedPassingBoundaryLayers(boundaryLayerWidth=1e-4)
 
    # Alternatively, give the width of the cell at xi0 = 1, and refine
    # towards xi0 = -1 as well
-   ds.runawaygrid.setRefinedPitchGridAtXi1(dxiMax=0.02, dxiAtXi1=2e-4, refineXiMinus1=True)
-
-   # Refine a given pitch grid
-   xi_f = np.sin(np.linspace(-np.pi/2, np.pi/2, 41))
-   ds.runawaygrid.setRefinedPitchGridAtXi1(xi_f=xi_f, NxiInvGammaMax=8)
+   xi_f = refinePitchGridAtXi1(np.linspace(-1, 1, 101), dxiAtXi1=2e-4, refineXiMinus1=True)
 
 Object documentation
 --------------------

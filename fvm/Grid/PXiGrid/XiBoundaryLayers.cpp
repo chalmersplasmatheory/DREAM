@@ -10,11 +10,14 @@
  *    so the result is symmetric in the trapped region, and everywhere if
  *    the given grid is.
  *
- * 2. Each boundary +/-xi0Trapped[ir] is placed inside a cell of nominal
- *    width w. Boundaries closer than MERGE_DISTANCE*w share one cell (as
- *    long as it spans at most MAX_CLUSTER_SPAN*w). Cells that overlap, or
- *    leave a gap narrower than CLOSE_GAP*w (also to xi0 = +/-1), meet at the
- *    midpoint between their boundaries. Faces inside these cells are removed.
+ * 2. Each boundary +/-xi0Trapped[ir] is placed in the middle of a cell of
+ *    nominal width w. Boundaries closer than MERGE_DISTANCE*w share one cell
+ *    (as long as it spans at most MAX_CLUSTER_SPAN*w), centred on them.
+ *    Cells that would overlap, or leave a gap narrower than CLOSE_GAP*w
+ *    (also to xi0 = +/-1), are made narrower or wider on both sides, so
+ *    that they stay centred and meet midway (or end at +/-1). Where this is
+ *    not possible (e.g. three cells close to each other), they meet at the
+ *    midpoint of the remaining gap. Faces inside these cells are removed.
  *
  * 3. Next to each boundary layer cell, let d be the distance to the nearest
  *    face of the grid and D the width of the cell on its other side. If
@@ -126,16 +129,48 @@ vector<real_t> XiBoundaryLayers::Insert(
     for (len_t i = (mergeZero ? 1 : 0); i < pcl.size(); i++)
         cl.push_back(pcl[i]);
 
-    // Faces [a_j, b_j] of the boundary layer cells
+    // Faces [a_j, b_j] = [lo_j - h_j, hi_j + h_j] of the boundary layer
+    // cells. The margin h_j is the same on both sides, so that each cell is
+    // centred on its boundaries. It is w/2, unless the cell would overlap,
+    // or leave a gap narrower than CLOSE_GAP*w to, a neighbouring cell or
+    // xi0 = +/-1: then it is changed (to the smallest such value) so that
+    // the cell ends exactly midway to the neighbour, or at +/-1, but never
+    // so that it overlaps a neighbour or is below CLOSE_GAP*w/2.
     const len_t nc = cl.size();
+    const real_t hMin = 0.5*CLOSE_GAP*w;
+    vector<real_t> gap(nc+1);       // gap[j]: between cells j-1 and j (or +/-1)
+    gap[0] = cl[0].lo + 1;
+    gap[nc] = 1 - cl[nc-1].hi;
+    for (len_t j = 1; j < nc; j++)
+        gap[j] = cl[j].lo - cl[j-1].hi;
+
     vector<real_t> a(nc), b(nc);
     for (len_t j = 0; j < nc; j++) {
-        a[j] = cl[j].lo - 0.5*w;
-        b[j] = cl[j].hi + 0.5*w;
+        // Gaps to a neighbour (half of it is available to this cell) or to
+        // +/-1 (all of it)
+        const real_t gL = (j == 0    ? gap[j]   : 0.5*gap[j]);
+        const real_t gR = (j+1 == nc ? gap[j+1] : 0.5*gap[j+1]);
+        const real_t closeL = (j == 0    ? 0.5+CLOSE_GAP : 0.5*(1+CLOSE_GAP))*w;
+        const real_t closeR = (j+1 == nc ? 0.5+CLOSE_GAP : 0.5*(1+CLOSE_GAP))*w;
+
+        real_t h = 0.5*w;
+        if (gL < closeL && gR < closeR)
+            h = std::min(gL, gR);
+        else if (gL < closeL)
+            h = gL;
+        else if (gR < closeR)
+            h = gR;
+        h = std::max(hMin, std::min({h, gL, gR}));
+
+        a[j] = cl[j].lo - h;
+        b[j] = cl[j].hi + h;
     }
+    // Where the cells could not be made to meet exactly (e.g. three cells
+    // close to each other), they meet at the midpoint of the remaining gap
+    // or overlap, and a cell close to +/-1 is extended to it
     for (len_t j = 0; j+1 < nc; j++) {
-        if (cl[j+1].lo - cl[j].hi < (1+CLOSE_GAP)*w)
-            a[j+1] = b[j] = 0.5*(cl[j].hi + cl[j+1].lo);
+        if (a[j+1] - b[j] < CLOSE_GAP*w)
+            a[j+1] = b[j] = 0.5*(b[j] + a[j+1]);
     }
     if (a[0] + 1 < CLOSE_GAP*w)
         a[0] = -1;

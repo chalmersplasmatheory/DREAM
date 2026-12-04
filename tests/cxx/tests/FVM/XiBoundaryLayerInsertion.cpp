@@ -297,31 +297,40 @@ bool XiBoundaryLayerInsertion::TestExact() {
             {0.184975, 0.26995, 0.27005, 0.35, 0.42995, 0.43005, 0.515025}));
 
     const vector<real_t> b{-1, 0, 1};
-    // Overlapping cells meet at the midpoint 0.5025
+    // Overlapping cells are narrowed on both sides, so that each stays
+    // centred on its boundary, and meet at the midpoint 0.5025
     ok &= CheckExact("overlap", b, {0.5, 0.505}, 0.01,
-        {-1, -0.51, -0.5025, -0.495, 0, 0.495, 0.5025, 0.51, 1});
+        {-1, -0.5075, -0.5025, -0.4975, 0, 0.4975, 0.5025, 0.5075, 1});
     // Boundaries closer than w/2 share one cell
     ok &= CheckExact("merge", b, {0.5, 0.502}, 0.01, {-1, -0.507, -0.495, 0, 0.495, 0.507, 1});
     // The same boundary at two radii
     ok &= CheckExact("duplicate", b, {0.5, 0.5}, 0.01, {-1, -0.505, -0.495, 0, 0.495, 0.505, 1});
-    // A gap of 0.004 < w/2 between the cells is closed at the midpoint 0.507
+    // A gap of 0.004 < w/2 between the cells is closed by widening both on
+    // both sides, so that they meet at the midpoint 0.507
     ok &= CheckExact("close gap", b, {0.5, 0.514}, 0.01,
-        {-1, -0.519, -0.507, -0.495, 0, 0.495, 0.507, 0.519, 1});
+        {-1, -0.521, -0.507, -0.493, 0, 0.493, 0.507, 0.521, 1});
+    // Three cells close to each other: the cell around 0.506 meets the one
+    // around 0.5 midway (h = 0.003 on both sides), and the cells around
+    // 0.506 and 0.5135, which cannot both stay centred, meet at the midpoint
+    // 0.509375 of the remaining gap [0.509, 0.50975]
+    ok &= CheckExact("chain", b, {0.5, 0.506, 0.5135}, 0.01,
+        {-1, -0.51725, -0.509375, -0.503, -0.497, 0, 0.497, 0.503, 0.509375, 0.51725, 1});
     // A gap of 0.006 >= w/2 is kept
     ok &= CheckExact("keep gap", b, {0.5, 0.516}, 0.01,
         {-1, -0.521, -0.511, -0.505, -0.495, 0, 0.495, 0.505, 0.511, 0.521, 1});
     // The boundaries +/-0.002 share one cell straddling xi0 = 0
     ok &= CheckExact("straddle 0", b, {0.002}, 0.01, {-1, -0.007, 0.007, 1});
-    // The cells around +/-0.006 meet at xi0 = 0
-    ok &= CheckExact("meet at 0", b, {0.006}, 0.01, {-1, -0.011, 0, 0.011, 1});
+    // The cells around +/-0.006 are widened on both sides to meet at xi0 = 0
+    ok &= CheckExact("meet at 0", b, {0.006}, 0.01, {-1, -0.012, 0, 0.012, 1});
     // Asymmetric grid: the faces -0.2 and -0.1 in the trapped region are
     // replaced by -0.15, the mirror image of 0.15. Then 0.15 (d = 0.1 from
     // [0.25, 0.35], D = 0.15) is moved to 0.125, and likewise -0.15. Below the
     // cell [-0.35, -0.25], -0.6 (d = 0.25, D = 0.4) is moved to -0.675.
     ok &= CheckExact("mirror trapped", {-1, -0.6, -0.2, -0.1, 0, 0.15, 1}, {0.3}, 0.1,
         {-1, -0.675, -0.35, -0.25, -0.125, 0, 0.125, 0.25, 0.35, 1});
-    // The gap of 0.002 to xi0 = 1 is closed
-    ok &= CheckExact("close at 1", b, {0.993}, 0.01, {-1, -0.988, 0, 0.988, 1});
+    // The gap of 0.002 to xi0 = 1 is closed by widening the cell on both
+    // sides
+    ok &= CheckExact("close at 1", b, {0.993}, 0.01, {-1, -0.986, 0, 0.986, 1});
 
     return ok;
 }

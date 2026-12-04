@@ -132,8 +132,8 @@ class MomentumGrid:
         Boundary layers at the trapped-passing boundaries can be inserted
         into the pitch grid with :py:meth:`setTrappedPassingBoundaryLayers`.
 
-        :param float p_f:   Increasing list of momentum flux grid points, with p_f[0]=0.
-        :param float xi_f:  Increasing list of pitch grid points with xi_f[0] = -1 and xi_f[-1] = 1
+        :param float p_f:       Increasing list of momentum flux grid points, with p_f[0]=0.
+        :param float xi_f:      Increasing list of pitch grid points with xi_f[0] = -1 and xi_f[-1] = 1
         """
         if p_f is not None:
             self.pgrid.setCustomGridPoints(p_f=p_f)
@@ -141,45 +141,12 @@ class MomentumGrid:
             self.xigrid.setCustomGridPoints(xi_f=xi_f)
 
 
-    def setRefinedPitchGridAtXi1(self, dxiMax=None, dxiAtXi1=None, NxiInvGammaMax=None, growthFactor=1.2,
-                                 refineXiMinus1=False, xi_f=None):
-        """
-        Use a pitch grid refined towards xi0 = 1.
-
-        The grid to refine is either uniform, with cells no wider than
-        ``dxiMax``, or given by the faces ``xi_f``. Its cells near xi0 = 1
-        are replaced by cells that start with the width ``dxiAtXi1`` at
-        xi0 = 1 and grow by the factor ``growthFactor``, until they are as
-        wide as the cells of the given grid (see
-        :py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1`). In toroidal
-        geometry, boundary layers at the trapped-passing boundaries should
-        be inserted into the result with
-        :py:meth:`setTrappedPassingBoundaryLayers`.
-
-        :param float dxiMax:                Width of the uniform grid to refine (alternative to ``xi_f``).
-        :param float dxiAtXi1:              Width of the cell at xi0 = 1.
-        :param int NxiInvGammaMax:          Alternative to ``dxiAtXi1``: choose ``dxiAtXi1`` so that
-                                            ``NxiInvGammaMax`` cells cover 1 - xi0 < 1/gamma_max, with
-                                            gamma_max = sqrt(1+pmax^2). This is the pitch,
-                                            1 - xi0 = 1 - p/(gamma+1) ~ 1/gamma, at which knock-on
-                                            electrons of momentum pmax are created by primaries moving
-                                            along the field. The runaway beam is typically narrower.
-        :param float growthFactor:          Size ratio (> 1) of neighbouring refined cells.
-        :param bool refineXiMinus1:         If ``True``, also refine towards xi0 = -1.
-        :param xi_f:                        Faces of the pitch grid to refine (alternative to ``dxiMax``).
-        """
-        self.xigrid.setRefinedGridAtXi1(
-            dxiMax=dxiMax, dxiAtXi1=dxiAtXi1, NxiInvGammaMax=NxiInvGammaMax,
-            growthFactor=growthFactor, refineXiMinus1=refineXiMinus1, xi_f=xi_f
-        )
-
-
     def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
         """
         Insert a narrow cell around each trapped-passing boundary into the
-        custom pitch grid (set with :py:meth:`setCustomGrid` or
-        :py:meth:`setRefinedPitchGridAtXi1`; the setting is ignored for other
-        pitch grid types). The faces of the given grid
+        pitch grid (any type except the trapped-passing boundary layer grid,
+        which already has boundary layers). The grid is then passed to DREAM
+        as a custom grid. The faces of the given grid
         next to these cells may be moved or removed, and in the trapped
         region the faces at xi0 < 0 are replaced by the mirror image of
         those at xi0 > 0. The number of pitch cells is then known only from

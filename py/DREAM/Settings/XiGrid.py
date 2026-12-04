@@ -1,5 +1,6 @@
 # Settings for a p (momentum) grid
 
+import math
 import numpy as np
 from DREAM.DREAMException import DREAMException
 from DREAM.Settings.Equations.EquationException import EquationException
@@ -79,9 +80,11 @@ def _refineTowardsOne(xi_f, dxiAtXi1, growthFactor):
         "compared with the cell of the given grid at xi0 = 1 ({}).".format(dxiAtXi1, f[-1]-f[-2]))
 
 
-def refinePitchGridAtXi1(xi_f, dxiAtXi1, growthFactor=1.2, refineXiMinus1=False):
+def refinePitchGridAtXi1(xi_f, dxiAtXi1=None, growthFactor=1.2, refineXiMinus1=False,
+                         NxiInvGammaMax=None, pmax=None):
     """
-    Refine a pitch grid towards xi0 = 1.
+    Refine a pitch grid towards xi0 = 1, and return the new faces. These
+    can be passed to :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`.
 
     Starting from xi0 = 1, the faces of the given grid are replaced by cells
     that start with the width ``dxiAtXi1`` and grow by the factor
@@ -96,39 +99,58 @@ def refinePitchGridAtXi1(xi_f, dxiAtXi1, growthFactor=1.2, refineXiMinus1=False)
     :param float dxiAtXi1:       Width of the cell at xi0 = 1.
     :param float growthFactor:   Size ratio (> 1) of neighbouring refined cells.
     :param bool refineXiMinus1:  If ``True``, also refine towards xi0 = -1.
+    :param int NxiInvGammaMax:   Alternative to ``dxiAtXi1``: choose ``dxiAtXi1`` so that
+                                 ``NxiInvGammaMax`` cells cover 1 - xi0 < 1/gamma_max, with
+                                 gamma_max = sqrt(1+pmax^2). This is the pitch,
+                                 1 - xi0 = 1 - p/(gamma+1) ~ 1/gamma, at which knock-on
+                                 electrons of momentum pmax are created by primaries moving
+                                 along the field. The runaway beam is typically narrower.
+    :param float pmax:           Maximum momentum of the grid (required with ``NxiInvGammaMax``).
 
     :return: Increasing array of faces from -1 to 1.
     """
     xi_f = np.asarray(xi_f, dtype=float)
-    dxiAtXi1, growthFactor = float(dxiAtXi1), float(growthFactor)
     if xi_f.size < 2 or xi_f[0] != -1 or xi_f[-1] != 1 or np.any(np.diff(xi_f) <= 0):
         raise DREAMException("XiGrid: The pitch grid to refine must be increasing, from -1 to 1.")
-    if dxiAtXi1 < REFINED_DXI_AT_XI1_LOWER:
-        raise DREAMException("XiGrid: 'dxiAtXi1' must be >= {}. Given: {}.".format(REFINED_DXI_AT_XI1_LOWER, dxiAtXi1))
+    growthFactor = float(growthFactor)
     if growthFactor <= 1:
         raise DREAMException("XiGrid: 'growthFactor' must be > 1. Given: {}.".format(growthFactor))
 
-    f = _refineTowardsOne(xi_f, dxiAtXi1, growthFactor)
-    if refineXiMinus1:
-        f = -_refineTowardsOne(-f[::-1], dxiAtXi1, growthFactor)[::-1]
+    if (dxiAtXi1 is None) == (NxiInvGammaMax is None):
+        raise DREAMException("XiGrid: Exactly one of 'dxiAtXi1' and 'NxiInvGammaMax' must be given.")
+    if NxiInvGammaMax is not None:
+        N = int(NxiInvGammaMax)
+        if N < 1:
+            raise DREAMException("XiGrid: 'NxiInvGammaMax' must be > 0. Given: {}.".format(NxiInvGammaMax))
+        if pmax is None or pmax <= 0:
+            raise DREAMException("XiGrid: 'pmax' (> 0) must be given with 'NxiInvGammaMax'.")
+        # The cells have the widths dxiAtXi1*q^i, i = 0, ..., N-1, which sum
+        # to dxiAtXi1*(q^N-1)/(q-1). Setting this equal to 1/gammaMax gives
+        # dxiAtXi1 = (q-1)/(gammaMax*(q^N-1)). (The refinement stops when the
+        # cells reach the width of the given grid, so fewer cells may end up
+        # in 1 - xi0 < 1/gamma_max if 1/gamma_max is comparable to it.)
+        gammaMax = np.sqrt(1 + float(pmax)**2)
+        dxiAtXi1 = (growthFactor-1)/(gammaMax*(growthFactor**N-1))
+
+    dxiAtXi1 = float(dxiAtXi1)
+    if dxiAtXi1 < REFINED_DXI_AT_XI1_LOWER:
+        raise DREAMException("XiGrid: 'dxiAtXi1' must be >= {}. Given: {}.".format(REFINED_DXI_AT_XI1_LOWER, dxiAtXi1))
+
+    try:
+        f = _refineTowardsOne(xi_f, dxiAtXi1, growthFactor)
+        if refineXiMinus1:
+            f = -_refineTowardsOne(-f[::-1], dxiAtXi1, growthFactor)[::-1]
+    except DREAMException as e:
+        if NxiInvGammaMax is None:
+            raise
+        raise DREAMException(
+            "XiGrid: 'NxiInvGammaMax' = {} gives the width {} of the cell at xi0 = 1 "
+            "(1/gamma_max = {} at pmax = {}), for which the refinement failed: {} Increase "
+            "'NxiInvGammaMax', use a coarser grid, or give 'dxiAtXi1' instead.".format(
+                NxiInvGammaMax, dxiAtXi1, 1/gammaMax, pmax, e)) from e
 
     return f
 
-
-def uniformPitchGridFaces(dxiMax):
-    """
-    Faces of a uniform pitch grid with cells no wider than ``dxiMax`` and a
-    face at xi0 = 0.
-    """
-    dxiMax = float(dxiMax)
-    if not (0 < dxiMax <= 1):
-        raise DREAMException("XiGrid: 'dxiMax' must be in (0, 1]. Given: {}.".format(dxiMax))
-    # (the small offset prevents round-off from adding a cell when 1/dxiMax
-    # is an integer)
-    n = max(1, int(np.ceil(1/dxiMax - 1e-10)))
-    f = np.linspace(-1, 1, 2*n+1)
-    f[n] = 0.0
-    return f
 
 
 class XiGrid:
@@ -163,10 +185,6 @@ class XiGrid:
         # Custom grid: insert cells around the trapped-passing boundaries
         self.custom_insertBoundaryLayers = False
         self.custom_blWidth = 1e-4
-        # Parameters of setRefinedGridAtXi1() (the faces are generated in todict(),
-        # when pmax is known)
-        self.refined = None
-
         self.xi_f = None
 
         if data is not None:
@@ -187,10 +205,6 @@ class XiGrid:
     # SETTERS
     ####################
     def setNxi(self, nxi):
-        if self.type == TYPE_CUSTOM and self.refined is not None:
-            raise DREAMException(
-                "XiGrid {}: The number of pitch cells of the grid refined towards xi0 = 1 is set by "
-                "its parameters and cannot be set with 'setNxi()'.".format(self.name))
         self.nxi = int(nxi)
 
 
@@ -236,14 +250,6 @@ class XiGrid:
 
         :param float xi_f: List of pitch flux grid points
         """
-        self._setCustomGridPoints(xi_f)
-        self.refined = None
-
-
-    def _setCustomGridPoints(self, xi_f, warn=True):
-        """
-        Set the custom grid points (see setCustomGridPoints()).
-        """
         self.type = TYPE_CUSTOM
         if type(xi_f)==list:
             xi_f = np.array(xi_f)
@@ -255,37 +261,9 @@ class XiGrid:
         if np.min(xi_f)!=-1 or np.max(xi_f)!=1:
             raise EquationException("XiGrid: Custom pitch grid must span [-1,1].")
         self.xi_f = xi_f
-        if warn and self.nxi != 0:
+        if self.nxi != 0:
             print("*WARNING* XiGrid: Prescibing custom pitch grid overrides 'nxi'.")
         self.nxi = np.size(self.xi_f) - 1
-
-
-    def setRefinedGridAtXi1(self, dxiMax=None, dxiAtXi1=None, NxiInvGammaMax=None, growthFactor=1.2,
-                            refineXiMinus1=False, xi_f=None):
-        """
-        See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setRefinedPitchGridAtXi1`.
-        """
-        if (dxiMax is None) == (xi_f is None):
-            raise DREAMException("XiGrid {}: Exactly one of 'dxiMax' and 'xi_f' must be given.".format(self.name))
-        if (dxiAtXi1 is None) == (NxiInvGammaMax is None):
-            raise DREAMException("XiGrid {}: Exactly one of 'dxiAtXi1' and 'NxiInvGammaMax' must be given.".format(self.name))
-        if NxiInvGammaMax is not None and int(NxiInvGammaMax) < 1:
-            raise DREAMException("XiGrid {}: 'NxiInvGammaMax' must be > 0.".format(self.name))
-
-        self.refined = {
-            'xi_f': uniformPitchGridFaces(dxiMax) if xi_f is None else np.array(xi_f, dtype=float),
-            'dxiAtXi1': None if dxiAtXi1 is None else float(dxiAtXi1),
-            'NxiInvGammaMax': None if NxiInvGammaMax is None else int(NxiInvGammaMax),
-            'growthFactor': float(growthFactor),
-            'refineXiMinus1': bool(refineXiMinus1),
-        }
-        self.type = TYPE_CUSTOM
-        self.xi_f = None
-
-        # Check the parameters and set 'nxi' now, if possible (the number of
-        # cells may still change when boundary layers are inserted)
-        if NxiInvGammaMax is None or self.parent.pgrid.pmax is not None:
-            self.nxi = self.getRefinedGridFaces().size - 1
 
 
     def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
@@ -294,51 +272,6 @@ class XiGrid:
         """
         self.custom_insertBoundaryLayers = bool(insert)
         self.custom_blWidth = float(boundaryLayerWidth)
-
-
-    def getRefinedDxiAtXi1(self):
-        """
-        Returns the width of the pitch cell at xi0 = 1 of the grid set with
-        setRefinedGridAtXi1(). If 'NxiInvGammaMax' was given, the width is chosen
-        so that NxiInvGammaMax cells, growing by the factor growthFactor, sum to
-        1/gamma_max, with gamma_max = sqrt(1+pmax^2). (The refinement stops
-        when the cells reach the width of the given grid, so fewer cells may
-        end up in 1 - xi0 < 1/gamma_max if 1/gamma_max is comparable to it.)
-        """
-        r = self.refined
-        if r['NxiInvGammaMax'] is None:
-            return r['dxiAtXi1']
-
-        pmax = self.parent.pgrid.pmax
-        if pmax is None:
-            raise DREAMException("XiGrid {}: 'pmax' must be set to use 'NxiInvGammaMax'.".format(self.name))
-
-        # The cells have the widths dxiAtXi1*q^i, i = 0, ..., N-1, which sum
-        # to dxiAtXi1*(q^N-1)/(q-1). Setting this equal to 1/gammaMax gives
-        # dxiAtXi1 = (q-1)/(gammaMax*(q^N-1)).
-        gammaMax = np.sqrt(1 + pmax**2)
-        q = r['growthFactor']
-        N = r['NxiInvGammaMax']
-        return (q-1)/(gammaMax*(q**N-1))
-
-
-    def getRefinedGridFaces(self):
-        """
-        Returns the faces of the grid set with setRefinedGridAtXi1().
-        """
-        r = self.refined
-        dxiAtXi1 = self.getRefinedDxiAtXi1()
-        try:
-            return refinePitchGridAtXi1(r['xi_f'], dxiAtXi1, r['growthFactor'], r['refineXiMinus1'])
-        except DREAMException as e:
-            if r['NxiInvGammaMax'] is None:
-                raise
-            pmax = self.parent.pgrid.pmax
-            raise DREAMException(
-                "XiGrid {}: 'NxiInvGammaMax' = {} gives the width {} of the cell at xi0 = 1 "
-                "(1/gamma_max = {} at pmax = {}), for which the refinement failed: {} Increase "
-                "'NxiInvGammaMax', use a coarser grid, or give 'dxiAtXi1' instead.".format(
-                    self.name, r['NxiInvGammaMax'], dxiAtXi1, 1/np.sqrt(1+pmax**2), pmax, e)) from e
 
 
     def setTrappedPassingBoundaryLayerGrid(self, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3):
@@ -356,8 +289,6 @@ class XiGrid:
         """
         if ttype in [TYPE_UNIFORM,TYPE_BIUNIFORM,TYPE_UNIFORM_THETA,TYPE_BIUNIFORM_THETA,TYPE_CUSTOM,TYPE_TRAPPED]:
             self.type = ttype
-            if ttype != TYPE_CUSTOM:
-                self.refined = None
         else:
             raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, ttype))
 
@@ -386,7 +317,6 @@ class XiGrid:
                 self.nthetasep_frac = float(scal(data['nxisep_frac']))
         elif self.type == TYPE_CUSTOM:
             self.xi_f = data['xi_f']
-            self.refined = None
             if 'insertboundarylayers' in data:
                 self.custom_insertBoundaryLayers = bool(scal(data['insertboundarylayers']))
             if 'boundarylayerwidth' in data:
@@ -400,16 +330,77 @@ class XiGrid:
         self.verifySettings()
 
 
+    def getGridFaces(self):
+        """
+        Returns the faces of the pitch grid, as generated by the kernel for
+        the grid types uniform, biuniform, uniform in theta and biuniform in
+        theta (and as given for the custom grid). The trapped-passing
+        boundary layer grid is generated only by the kernel.
+        """
+        n = int(self.nxi)
+        if self.type == TYPE_CUSTOM:
+            return np.array(self.xi_f, dtype=float)
+        elif self.type == TYPE_TRAPPED:
+            raise DREAMException("XiGrid {}: The faces of the trapped-passing boundary layer grid "
+                "are generated by the kernel.".format(self.name))
+
+        # Number of cells in the lower region of a biuniform grid (rounded
+        # half away from zero, as in the kernel)
+        def nsep(nsepCells, nsepFrac):
+            if nsepCells is not None and int(nsepCells) > 0:
+                return int(nsepCells)
+            return int(math.floor(float(nsepFrac)*n + 0.5))
+
+        # The faces are computed as in the kernel's grid generators, in the
+        # same floating-point operations (with math.cos from the C library),
+        # so that they are identical
+        f = [0.0]*(n+1)
+        if self.type == TYPE_UNIFORM:
+            f = [(2.0*i - n)/n for i in range(n+1)]
+        elif self.type == TYPE_BIUNIFORM:
+            ns = nsep(self.nxisep, self.nxisep_frac)
+            dlo = (float(self.xisep) + 1.0)/ns
+            dup = (1.0 - float(self.xisep))/(n - ns)
+            f[0], f[n] = -1.0, 1.0
+            for i in range(1, n):
+                f[i] = f[i-1] + (dlo if i-1 < ns else dup)
+        elif self.type == TYPE_UNIFORM_THETA:
+            dth = math.pi/n
+            f = [-math.cos(i*dth) for i in range(n+1)]
+        elif self.type == TYPE_BIUNIFORM_THETA:
+            ns = nsep(self.nthetasep, self.nthetasep_frac)
+            dlo = float(self.thetasep)/ns
+            dup = (math.pi - float(self.thetasep))/(n - ns)
+            th = 0.0
+            f[n], f[0] = math.cos(0.0), math.cos(math.pi)
+            for i in range(1, n):
+                th += (dlo if i-1 < ns else dup)
+                f[n-i] = math.cos(th)
+        else:
+            raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, self.type))
+
+        return np.array(f)
+
+
     def todict(self, verify=True):
         """
         Returns a Python dictionary containing all settings of
         this XiGrid object.
         """
-        if self.type == TYPE_CUSTOM and self.refined is not None:
-            self._setCustomGridPoints(self.getRefinedGridFaces(), warn=False)
-
         if verify:
             self.verifySettings()
+
+        # With boundary layers, the grid is passed to the kernel as a custom
+        # grid, into which the kernel inserts the boundary layers
+        if self.custom_insertBoundaryLayers and self.type != TYPE_CUSTOM:
+            xi_f = self.getGridFaces()
+            return {
+                'xigrid': TYPE_CUSTOM,
+                'nxi': xi_f.size - 1,
+                'xi_f': xi_f,
+                'insertboundarylayers': True,
+                'boundarylayerwidth': self.custom_blWidth,
+            }
 
         data = { 
             'xigrid': self.type, 
@@ -454,10 +445,7 @@ class XiGrid:
         if not self.parent.enabled:
             return
 
-        if self.type == TYPE_CUSTOM and self.refined is not None:
-            # The faces are generated in todict(); this checks the parameters
-            self.getRefinedGridFaces()
-        elif self.type in [TYPE_UNIFORM,TYPE_BIUNIFORM,TYPE_UNIFORM_THETA,TYPE_BIUNIFORM_THETA,TYPE_CUSTOM]:
+        if self.type in [TYPE_UNIFORM,TYPE_BIUNIFORM,TYPE_UNIFORM_THETA,TYPE_BIUNIFORM_THETA,TYPE_CUSTOM]:
             if self.nxi is None or self.nxi <= 0:
                 raise DREAMException("XiGrid {}: Invalid value assigned to 'nxi': {}. Must be > 0.".format(self.name, self.nxi))
         elif self.type in [TYPE_TRAPPED]:
@@ -466,7 +454,11 @@ class XiGrid:
         else:
             raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, self.type))
 
-        if self.type == TYPE_CUSTOM and self.custom_insertBoundaryLayers and not (0 < self.custom_blWidth < 1):
+        if self.custom_insertBoundaryLayers and self.type == TYPE_TRAPPED:
+            raise DREAMException(
+                "XiGrid {}: The trapped-passing boundary layer grid already has boundary layers. "
+                "Call 'setTrappedPassingBoundaryLayers(False)'.".format(self.name))
+        if self.custom_insertBoundaryLayers and not (0 < self.custom_blWidth < 1):
             raise DREAMException("XiGrid {}: 'boundaryLayerWidth' must be in (0, 1). Given: {}.".format(self.name, self.custom_blWidth))
 
         if self.type == TYPE_BIUNIFORM:
