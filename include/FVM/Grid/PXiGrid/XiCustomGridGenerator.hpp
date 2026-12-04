@@ -11,16 +11,10 @@ namespace DREAM::FVM::PXiGrid {
     private:
         std::vector<real_t> xif_provided;
         len_t nxi;
-        // Insert cells around the trapped-passing boundaries (see XiBoundaryLayers)
-        bool insertBoundaryLayers;
-        real_t boundaryLayerWidth;
 
         bool initialized = false;
     public:
-        XiCustomGridGenerator(
-            const real_t *xi_f, const len_t nxi,
-            const bool insertBoundaryLayers=false, const real_t boundaryLayerWidth=0
-        );
+        XiCustomGridGenerator(const real_t *xi_f, const len_t nxi);
 
         virtual len_t GetNxi() const { return this->nxi; }
 

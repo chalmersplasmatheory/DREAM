@@ -60,11 +60,8 @@ bool XiUniformGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg
     for (len_t i = 0; i < this->nxi; i++)
         dxi[i] = 2.0 / this->nxi;
 
-    // (2i-nxi is exact, so the faces are correctly rounded, independent of
-    // whether the compiler fuses multiplications and additions; the Python
-    // interface computes the same faces in XiGrid.getGridFaces())
     for (len_t i = 0; i < this->nxi+1; i++)
-        xi_f[i] = (2.0*i - (real_t)this->nxi) / this->nxi;
+        xi_f[i] = (i * dxi[0]) - 1.0;
 
     // Build cell grid
     for (len_t i = 0; i < this->nxi; i++)

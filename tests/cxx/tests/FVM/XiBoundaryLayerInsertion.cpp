@@ -328,6 +328,10 @@ bool XiBoundaryLayerInsertion::TestExact() {
     // cell [-0.35, -0.25], -0.6 (d = 0.25, D = 0.4) is moved to -0.675.
     ok &= CheckExact("mirror trapped", {-1, -0.6, -0.2, -0.1, 0, 0.15, 1}, {0.3}, 0.1,
         {-1, -0.675, -0.35, -0.25, -0.125, 0, 0.125, 0.25, 0.35, 1});
+    // A face within round-off of xi0 = 0 is put at 0, and not doubled (0.5
+    // is moved to 0.675, as in "equalize coarse")
+    ok &= CheckExact("round-off at 0", {-1, -0.5, 5.551115123125783e-17, 0.5, 1}, {0.3}, 0.1,
+        {-1, -0.675, -0.35, -0.25, 0, 0.25, 0.35, 0.675, 1});
     // The gap of 0.002 to xi0 = 1 is closed: the cell ends at 1
     ok &= CheckExact("close at 1", b, {0.993}, 0.01, {-1, -0.988, 0, 0.988, 1});
 

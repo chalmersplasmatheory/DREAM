@@ -145,11 +145,9 @@ class MomentumGrid:
         """
         Insert a narrow cell around each trapped-passing boundary into the
         pitch grid (any type except the trapped-passing boundary layer grid,
-        which already has boundary layers). The grid is then passed to DREAM
-        as a custom grid, and is saved as one in the settings file (so that
-        e.g. ``setNxi`` has no effect on settings loaded from it). The faces
-        of the given grid next to these cells may be moved or removed. The
-        number of pitch cells is then known only from the output.
+        which already has boundary layers). The faces of the given grid next
+        to these cells may be moved or removed. The number of pitch cells is
+        then known only from the output.
 
         .. note::
 

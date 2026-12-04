@@ -13,6 +13,7 @@
 #include "FVM/Grid/PXiGrid/PCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
+#include "FVM/Grid/PXiGrid/XiBoundaryLayerGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformThetaGridGenerator.hpp"
@@ -63,7 +64,7 @@ void SimulationGenerator::DefineOptions_KineticGrid(const string& mod, Settings 
     // custom grids
     s->DefineSetting(mod + "/p_f",  "Grid points of the momentum flux grid", 0, (real_t*) nullptr);
     s->DefineSetting(mod + "/xi_f", "Grid points of the pitch flux grid", 0, (real_t*) nullptr);
-    s->DefineSetting(mod + "/insertboundarylayers", "Insert a cell of width 'boundarylayerwidth' around each trapped-passing boundary into the custom pitch grid", (bool)false);
+    s->DefineSetting(mod + "/insertboundarylayers", "Insert a cell of width 'boundarylayerwidth' around each trapped-passing boundary into the pitch grid", (bool)false);
    
    // trapped grid
    s->DefineSetting(mod + "/dximax", "Maximum allowed grid spacing (trapped/passing grid)", (real_t)2);
@@ -297,9 +298,7 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
         case OptionConstants::PXIGRID_XITYPE_CUSTOM:{
             len_t len_xif;
             const real_t *xi_f = s->GetRealArray(mod + "/xi_f", 1, &len_xif);
-            bool insertBL = s->GetBool(mod + "/insertboundarylayers");
-            real_t width  = s->GetReal(mod + "/boundarylayerwidth");
-            xgg = new FVM::PXiGrid::XiCustomGridGenerator(xi_f, len_xif-1, insertBL, width);
+            xgg = new FVM::PXiGrid::XiCustomGridGenerator(xi_f, len_xif-1);
         } break;
 
         case OptionConstants::PXIGRID_XITYPE_TRAPPED: {
@@ -318,6 +317,16 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
             );
     }
 
+    // Insert cells around the trapped-passing boundaries
+    if (s->GetBool(mod + "/insertboundarylayers")) {
+        if (xigrid == OptionConstants::PXIGRID_XITYPE_TRAPPED)
+            throw SettingsException(
+                "%s: The trapped-passing boundary layer grid already has boundary layers.",
+                mod.c_str()
+            );
+        xgg = new FVM::PXiGrid::XiBoundaryLayerGridGenerator(xgg, s->GetReal(mod + "/boundarylayerwidth"));
+    }
+
     auto *pxmgg = new FVM::PXiGrid::MomentumGridGenerator(pgg, xgg);
     return new FVM::PXiGrid::PXiMomentumGrid(pxmgg, 0, rgrid);
 }
@@ -326,8 +335,9 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
 /**
  * Check the pitch grids in toroidal geometry, where some particles are
  * trapped. Warn if
- *  - a pitch grid other than the trapped-passing boundary layer grid has
- *    no boundary layers at the trapped-passing boundaries (see
+ *  - a pitch grid has no boundary layers at the trapped-passing
+ *    boundaries (neither the trapped-passing boundary layer grid nor a
+ *    grid with inserted boundary layers, and none are found by
  *    XiBoundaryLayers::HasBoundaryLayers), or
  *  - a pitch grid is not mirror symmetric in the trapped region.
  *    There, the distribution in each cell with xi0 < 0 is set by
@@ -367,8 +377,10 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
         if (*std::max_element(xi0T, xi0T+rg->GetNr()) <= 0)
             continue;
 
-        // (The trapped-passing boundary layer grid always has them)
+        // (The trapped-passing boundary layer grid, and grids into which
+        // they are inserted, always have them)
         if ((enum OptionConstants::pxigrid_xitype)s->GetInteger(mod + "/xigrid") != OptionConstants::PXIGRID_XITYPE_TRAPPED &&
+            !s->GetBool(mod + "/insertboundarylayers") &&
             !FVM::PXiGrid::XiBoundaryLayers::HasBoundaryLayers(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
             add(noLayers, mod);
         if (!FVM::PXiGrid::XiBoundaryLayers::IsSymmetricInTrappedRegion(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))

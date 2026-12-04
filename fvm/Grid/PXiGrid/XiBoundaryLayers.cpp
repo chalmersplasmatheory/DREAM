@@ -51,11 +51,14 @@ namespace {
 
     /**
      * Step 1: replace the faces in (-xiT, 0) by the mirror images of those
-     * in (0, xiT).
+     * in (0, xiT). A face within round-off of xi0 = 0 (as given by some grid
+     * generators) is put exactly at 0, so that it is not doubled.
      */
     vector<real_t> SymmetrizeTrapped(const vector<real_t>& xi_f, const real_t xiT) {
         vector<real_t> base;
-        for (const real_t x : xi_f) {
+        for (real_t x : xi_f) {
+            if (std::abs(x) < TOL)
+                x = 0;
             if (x <= -xiT || x >= 0)
                 base.push_back(x);
             if (x > 0 && x < xiT)

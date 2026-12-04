@@ -1,12 +1,10 @@
 /**
- * Implementation of a custom pitch (xi) grid generator, which can insert
- * cells around the trapped-passing boundaries (see XiBoundaryLayers).
+ * Implementation of a custom pitch (xi) grid generator.
  */
 
 #include "FVM/Grid/MomentumGrid.hpp"
 #include "FVM/Grid/MomentumGridGenerator.hpp"
 #include "FVM/Grid/RadialGrid.hpp"
-#include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
 
 
@@ -15,20 +13,12 @@ using namespace DREAM::FVM::PXiGrid;
 /**
  * Constructor.
  *
- *              xi_f_in: grid points on the pitch flux grid
- *                  nxi: Number of points on (cell) grid.
- * insertBoundaryLayers: If true, insert a narrow cell around each
- *                       trapped-passing boundary (see XiBoundaryLayers).
- *                       The number of cells is then known only after
- *                       the grid has been built.
- *   boundaryLayerWidth: Nominal width of the boundary layer cells.
+ * xi_f_in: grid points on the pitch flux grid
+ *     nxi: Number of points on (cell) grid.
  */
 XiCustomGridGenerator::XiCustomGridGenerator(
-    const real_t *xi_f_in, const len_t nxi,
-    const bool insertBoundaryLayers, const real_t boundaryLayerWidth
-) : xif_provided(xi_f_in, xi_f_in+nxi+1), nxi(nxi),
-    insertBoundaryLayers(insertBoundaryLayers),
-    boundaryLayerWidth(boundaryLayerWidth) {}
+    const real_t *xi_f_in, const len_t nxi
+) : xif_provided(xi_f_in, xi_f_in+nxi+1), nxi(nxi) {}
 
 
 /***********************************
@@ -39,19 +29,10 @@ XiCustomGridGenerator::XiCustomGridGenerator(
  * grid generator.
  *
  * mg: Momentum grid to re-build.
- * rg: Radial grid on which this momentum grid lives (only used for
- *     inserting the trapped-passing boundary layers).
  *
  * (All other parameters are unused).
  */
-bool XiCustomGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg, const RadialGrid *rg) {
-    std::vector<real_t> faces = this->xif_provided;
-    if (this->insertBoundaryLayers)
-        faces = XiBoundaryLayers::Insert(
-            faces, rg->GetXi0TrappedBoundary(), rg->GetNr(), this->boundaryLayerWidth
-        );
-    this->nxi = faces.size()-1;
-
+bool XiCustomGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg, const RadialGrid*) {
     real_t
         *xi    = new real_t[this->nxi],
         *xi_f  = new real_t[this->nxi+1],
@@ -60,7 +41,7 @@ bool XiCustomGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg,
 
     // Build flux grid
     for (len_t i = 0; i < this->nxi+1; i++)
-        xi_f[i] = faces[i];
+        xi_f[i] = this->xif_provided[i];
 
     for (len_t i = 0; i < this->nxi; i++)
         dxi[i] = xi_f[i+1]-xi_f[i];
