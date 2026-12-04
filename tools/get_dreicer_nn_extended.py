@@ -46,15 +46,27 @@ def load_array(datadir, name, size):
     return arr
 
 
+def float_literal(v):
+    """
+    Convert the given value to a C++ float literal. '%.9g' is sufficient
+    for representing all 32-bit floats exactly. Values which are printed
+    as integers (e.g. '0' or '-1') get a '.0' appended, since e.g. '0f'
+    is not a valid C++ literal.
+    """
+    s = f'{v:.9g}'
+    if not any(c in s for c in '.eEn'):
+        s += '.0'
+    return s + 'f'
+
+
 def write_array(f, name, arr):
     """
     Write the given array as a C++ array definition to the
     given file handle.
     """
     f.write(f'const float DreicerNeuralNetworkExtended::{name}[{arr.size}] = {{\n')
-    # '%.9g' is sufficient for representing all 32-bit floats exactly
     for i in range(0, arr.size, 8):
-        f.write('    ' + ', '.join(f'{v:.9g}f' for v in arr[i:i+8].astype(np.float64)) + ',\n')
+        f.write('    ' + ', '.join(float_literal(v) for v in arr[i:i+8].astype(np.float64)) + ',\n')
     f.write('};\n\n')
 
 
@@ -67,7 +79,21 @@ def generate(datadir, outputfile):
     outputfile = pathlib.Path(outputfile)
     tmpfile = outputfile.with_name(outputfile.name + '.tmp')
 
-    with open(tmpfile, 'w') as f:
+    try:
+        _write_file(tmpfile, datadir)
+    except:
+        # Remove the partially written file before passing on the error
+        tmpfile.unlink(missing_ok=True)
+        raise
+
+    tmpfile.replace(outputfile)
+
+
+def _write_file(filename, datadir):
+    """
+    Write the C++ source file.
+    """
+    with open(filename, 'w') as f:
         f.write('/**\n')
         f.write(' * Weights and biases of the extended Dreicer neural network.\n')
         f.write(' *\n')
@@ -81,8 +107,6 @@ def generate(datadir, outputfile):
             nin, nout = LAYERS[n-1], LAYERS[n]
             write_array(f, f'W{n}', load_array(datadir, f'W{n}', nin*nout))
             write_array(f, f'b{n}', load_array(datadir, f'B{n}', nout))
-
-    tmpfile.replace(outputfile)
 
 
 def main():

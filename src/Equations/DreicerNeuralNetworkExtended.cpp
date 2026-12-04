@@ -18,6 +18,7 @@
  */
 
 #include <cmath>
+#include <limits>
 #include "DREAM/Equations/DreicerNeuralNetworkExtended.hpp"
 #include "FVM/config.h"
 
@@ -59,41 +60,92 @@ bool DreicerNeuralNetworkExtended::IsApplicable(const real_t T) {
 }
 
 /**
- * Returns 'true' if the neural network can be applied to the given
- * electric field (normalized to the Dreicer field). The network was
- * trained on a narrow range of E/E_D, [EED_MIN, EED_MAX] = [0.01, 0.03],
- * and can give ridiculous results outside of this range.
+ * Returns 'true' if the given electric field (normalized to the
+ * Dreicer field) is within the range of E/E_D covered by the training
+ * data, [EED_MIN, EED_MAX] = [0.01, 0.03]. The network can give
+ * ridiculous results outside of this range.
  *
- * Electric fields below EED_MIN are accepted if the extrapolation for
- * small E/E_D is enabled (see 'NNFix()'), since the network is then only
- * evaluated at E/E_D values inside the range of validity.
+ * (The comparisons are written so that 'false' is returned if EED is NaN)
  *
  * EED: Electric field, normalized to the Dreicer field (absolute value).
  */
 bool DreicerNeuralNetworkExtended::IsApplicableEED(const real_t EED) {
-    if (EED > EED_MAX)
-        return false;
-    else if (EED < EED_MIN)
-        return REFluid->GetExtrapolateDreicer();
-    else
-        return true;
+    return (EED >= EED_MIN && EED <= EED_MAX);
 }
 
 /**
- * Returns 'true' if the neural network can be applied for both
- * the given temperature and the given electric field.
+ * Returns 'true' if the neural network can be used to evaluate the
+ * runaway rate for the given plasma parameters. This is the case if
  *
- * ir: Radial index for which to evaluate the runaway rate.
- * E:  Electric field strength.
- * T:  Electron temperature.
+ *   - the temperature is within the range of validity (see 'IsApplicable(T)'),
+ *   - E/E_D is within the range of validity (see 'IsApplicableEED()'), or
+ *     E/E_D < EED_EXTRAPOLATION, extrapolation for small E/E_D is enabled
+ *     and the extrapolation is well-behaved (see 'ExtrapolationCoefficients()').
+ *
+ * Otherwise, the Connor-Hastie formula should be used instead.
+ *
+ * ir:   Radial index for which to evaluate the runaway rate.
+ * E:    Electric field strength.
+ * ntot: Total electron density.
+ * T:    Electron temperature.
  */
 bool DreicerNeuralNetworkExtended::IsApplicable(
-    const len_t ir, const real_t E, const real_t T
+    const len_t ir, const real_t E, const real_t ntot, const real_t T
 ) {
-    return (
-        IsApplicable(T) &&
-        IsApplicableEED(fabs(E) / REFluid->GetDreicerElectricField(ir))
-    );
+    if (!IsApplicable(T))
+        return false;
+
+    const real_t EED = fabs(E) / REFluid->GetDreicerElectricField(ir);
+
+    // Too strong electric field (or NaN)
+    if (!(EED <= EED_MAX))
+        return false;
+
+    // Weak electric field, for which the runaway rate is extrapolated
+    if (REFluid->GetExtrapolateDreicer() && EED < EED_EXTRAPOLATION) {
+        real_t log2Theta, Zeff, Zeff0, Z0Z, Z0_Z, log2Nfree, nfree_ntot, nfree, tauEE, a, b;
+        GetInputParameters(
+            ir, ntot, T, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
+            log2Nfree, nfree_ntot, nfree, tauEE
+        );
+
+        return ExtrapolationCoefficients(
+            log2Theta, Zeff, Zeff0, Z0Z, Z0_Z, log2Nfree, nfree_ntot, a, b
+        );
+    }
+
+    return IsApplicableEED(EED);
+}
+
+/**
+ * Evaluate the input parameters of the neural network (except E/E_D)
+ * at the given radius.
+ *
+ * ir:   Radial index for which to evaluate the parameters.
+ * ntot: Total electron density.
+ * T:    Electron temperature.
+ *
+ * (other parameters are outputs; see 'RunawayRate_derived_params()',
+ * as well as 'nfree' (free electron density) and 'tauEE' (thermal
+ * electron-electron collision time))
+ */
+void DreicerNeuralNetworkExtended::GetInputParameters(
+    const len_t ir, const real_t ntot, const real_t T,
+    real_t &log2Theta, real_t &Zeff, real_t &Zeff0, real_t &Z0Z, real_t &Z0_Z,
+    real_t &log2Nfree, real_t &nfree_ntot, real_t &nfree, real_t &tauEE
+) {
+    IonHandler *ions = REFluid->GetIonHandler();
+
+    nfree      = ions->GetFreeElectronDensityFromQuasiNeutrality(ir);
+    tauEE      = REFluid->GetElectronCollisionTimeThermal(ir);
+
+    Zeff       = ions->GetZeff(ir);
+    Zeff0      = ions->evaluateZeff0(ir);
+    Z0Z        = ions->evaluateZ0Z(ir);
+    Z0_Z       = ions->evaluateZ0_Z(ir);
+    log2Nfree  = log2(nfree);
+    nfree_ntot = nfree / ntot;
+    log2Theta  = log2(T/Constants::mc2inEV);
 }
 
 /**
@@ -107,23 +159,67 @@ bool DreicerNeuralNetworkExtended::IsApplicable(
 real_t DreicerNeuralNetworkExtended::RunawayRate(
     const len_t ir, const real_t E, const real_t ntot, const real_t T
 ) {
-    IonHandler *ions = REFluid->GetIonHandler();
+    real_t log2Theta, Zeff, Zeff0, Z0Z, Z0_Z, log2Nfree, free_tot, nfree, tauEE;
+    GetInputParameters(
+        ir, ntot, T, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
+        log2Nfree, free_tot, nfree, tauEE
+    );
 
-    real_t nfree     = ions->GetFreeElectronDensityFromQuasiNeutrality(ir);
     real_t ED        = REFluid->GetDreicerElectricField(ir);
-    real_t tauEE     = REFluid->GetElectronCollisionTimeThermal(ir);
-
-    real_t Zeff      = ions->GetZeff(ir);
-    real_t Zeff0     = ions->evaluateZeff0(ir);
-    real_t Z0Z       = ions->evaluateZ0Z(ir);
-    real_t Z0_Z      = ions->evaluateZ0_Z(ir);
-    real_t log2Nfree = log2(nfree);
-    real_t free_tot  = nfree / ntot;
-    real_t log2Theta = log2(T/Constants::mc2inEV);
     bool dreicerfix  = REFluid->GetExtrapolateDreicer();
 
     return NNFix(fabs(E)/ED, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
             log2Nfree, free_tot, nfree, tauEE, dreicerfix);
+}
+
+/**
+ * Calculate the coefficients 'a' and 'b' of the extrapolation
+ *
+ *   gamma(E/E_D) = (nfree/tauEE) * exp(a * (E/E_D)^b),
+ *
+ * used for small E/E_D (see 'NNFix()'). The coefficients are chosen so
+ * that the extrapolation and its derivative match the neural network at
+ * E/E_D = EED_EXTRAPOLATION.
+ *
+ * The extrapolation is only well-behaved (i.e. gamma -> 0 as E/E_D -> 0)
+ * if the runaway rate at the boundary is smaller than nfree/tauEE and
+ * increases with E/E_D (so that a < 0 and b < 0). This is not always the
+ * case for this network (e.g. at temperatures of several keV), and the
+ * function then returns 'false', in which case the extrapolation must
+ * not be used.
+ *
+ * Parameters are explained in the 'RunawayRate_derived_params()' function.
+ * a, b: (output) Extrapolation coefficients.
+ *
+ * RETURNS 'true' if the extrapolation is well-behaved.
+ */
+bool DreicerNeuralNetworkExtended::ExtrapolationCoefficients(
+    const real_t log2Theta, const real_t Zeff, const real_t Zeff0,
+    const real_t Z0Z, const real_t Z0_Z, const real_t log2Nfree,
+    const real_t nfree_ntot, real_t &a, real_t &b
+) {
+    const real_t boundary = EED_EXTRAPOLATION;
+    real_t epsilon = std::numeric_limits<double>::epsilon();
+    real_t dE = sqrt(epsilon)*boundary;
+
+    real_t gamma = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+        boundary, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
+        log2Nfree, nfree_ntot);
+    real_t gamma_high = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+        boundary+dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
+        log2Nfree, nfree_ntot);
+    real_t gamma_low = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+        boundary-dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
+        log2Nfree, nfree_ntot);
+
+    real_t A = log(gamma);
+    real_t B = (gamma_high - gamma_low)/(2*dE);
+
+    b = B/A * boundary/gamma;
+    a = A/(pow(boundary, b));
+
+    // (written so that 'false' is returned if A or B is NaN)
+    return (A < 0 && B > 0);
 }
 
 /**
@@ -132,32 +228,19 @@ real_t DreicerNeuralNetworkExtended::RunawayRate(
 *RunawayRate_derived_params function.
 *use_fix :  If enabled the return value will be an extrapolation of the form
 *exp(a * x^b)
+*
+* NOTE: If the extrapolation is not well-behaved (see 'ExtrapolationCoefficients()'),
+* the neural network is evaluated directly instead. Callers should check
+* 'IsApplicable()' first, and use the Connor-Hastie formula in that case.
 */
 real_t DreicerNeuralNetworkExtended::NNFix(
     const real_t EDD, const real_t log2Theta, const real_t Zeff,
     const real_t Zeff0, const real_t Z0Z, const real_t Z0_Z, const real_t log2Nfree,
     const real_t nfree_ntot, const real_t nfree, const real_t tauEE, bool dreicerfix
 ) {
-    real_t boundary = 0.015;
-    if(dreicerfix && EDD < boundary){
-        real_t epsilon = std::numeric_limits<double>::epsilon();
-        real_t dE = sqrt(epsilon)*boundary;
-
-        real_t gamma = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
-            boundary, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
-            log2Nfree, nfree_ntot);
-        real_t gamma_high = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
-            boundary+dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
-            log2Nfree, nfree_ntot);
-        real_t gamma_low = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
-            boundary-dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
-            log2Nfree, nfree_ntot);
-
-        real_t A = log(gamma);
-        real_t B = (gamma_high - gamma_low)/(2*dE);
-
-        real_t b = B/A * boundary/gamma;
-        real_t a = A/(pow(boundary, b));
+    real_t a, b;
+    if (dreicerfix && EDD < EED_EXTRAPOLATION && ExtrapolationCoefficients(
+            log2Theta, Zeff, Zeff0, Z0Z, Z0_Z, log2Nfree, nfree_ntot, a, b)) {
         if (EDD==0)
             return 0;
         else{

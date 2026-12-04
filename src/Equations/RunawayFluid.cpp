@@ -396,7 +396,7 @@ void RunawayFluid::CalculateGrowthRates(const real_t t){
         bool nnExtendedAppT = false, nnExtendedApp = false;
         if (dreicer_nn_extended != nullptr) {
             nnExtendedAppT = dreicer_nn_extended->IsApplicable(T_cold[ir]);  // Is extended neural network applicable for this temperature?
-            nnExtendedApp  = dreicer_nn_extended->IsApplicable(ir, E[ir], T_cold[ir]);  // ...and for this temperature AND electric field?
+            nnExtendedApp  = dreicer_nn_extended->IsApplicable(ir, E[ir], n_tot[ir], T_cold[ir]);  // ...and for this temperature AND electric field?
         }
 
         // Neural network
@@ -430,7 +430,8 @@ void RunawayFluid::CalculateGrowthRates(const real_t t){
             else if (not nnExtendedApp && dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED)
                 DREAM::IO::PrintWarning(
                     DREAM::IO::WARNING_DREICER_NEURAL_NETWORK_EXTENDED_EED,
-                    "E/E_D is outside the range of validity for the extended neural network. "
+                    "E/E_D is outside the range of validity for the extended neural network "
+                    "(or the extrapolation to small E/E_D is not well-behaved). "
                     "Falling back to the Connor-Hastie formula instead."
                 );
         } 

@@ -26,6 +26,10 @@ namespace DREAM {
         static constexpr real_t EED_MIN = 0.01;     // Minimum E/E_D
         static constexpr real_t EED_MAX = 0.03;     // Maximum E/E_D
 
+        // Below this value of E/E_D, the runaway rate is extrapolated
+        // (if enabled; see 'NNFix()')
+        static constexpr real_t EED_EXTRAPOLATION = 0.015;
+
     private:
         RunawayFluid *REFluid;
 
@@ -49,6 +53,17 @@ namespace DREAM {
             const float*, real_t*, bool applyTransferFunction=true
         );
 
+        void GetInputParameters(
+            const len_t, const real_t, const real_t,
+            real_t&, real_t&, real_t&, real_t&, real_t&,
+            real_t&, real_t&, real_t&, real_t&
+        );
+        bool ExtrapolationCoefficients(
+            const real_t, const real_t, const real_t,
+            const real_t, const real_t, const real_t,
+            const real_t, real_t&, real_t&
+        );
+
     public:
         DreicerNeuralNetworkExtended(RunawayFluid*);
 
@@ -66,7 +81,7 @@ namespace DREAM {
 
         bool IsApplicable(const real_t);
         bool IsApplicableEED(const real_t);
-        bool IsApplicable(const len_t, const real_t, const real_t);
+        bool IsApplicable(const len_t, const real_t, const real_t, const real_t);
     };
 }
 

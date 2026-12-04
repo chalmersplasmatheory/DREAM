@@ -176,7 +176,7 @@ bool DreicerRateTerm::SetJacobianBlock(
 
             for (len_t ir = 0; ir < nr; ir++) {
                 real_t dg;
-                if (dnn->IsApplicable(ir, data_E_field[ir], data_T_cold[ir])) {
+                if (dnn->IsApplicable(ir, data_E_field[ir], data_n_tot[ir], data_T_cold[ir])) {
                     // Numerical derivative 
                     real_t g0 = this->gamma[ir], g1, v;
                     if (derivId == id_E_field) {
