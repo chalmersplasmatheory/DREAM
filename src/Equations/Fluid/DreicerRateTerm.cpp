@@ -95,6 +95,22 @@ void DreicerRateTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityHa
         }
     }*/
 
+    // The extended neural network falls back to the Connor-Hastie formula when
+    // outside its range of validity
+    if (this->type == NEURAL_NETWORK_EXTENDED) {
+        ConnorHastie *ch = REFluid->GetConnorHastieRunawayRate();
+
+        const real_t *E  = uqn->GetUnknownData(id_E_field);
+        const real_t *n  = uqn->GetUnknownData(id_n_cold);
+
+        for (len_t ir = 0; ir < nr; ir++) {
+            real_t EED  = E[ir] / REFluid->GetDreicerElectricField(ir);
+            real_t Zeff = this->ions->GetZeff(ir);
+
+            this->EED_dgamma_dEED[ir] = EED * ch->Diff_EED(ir, E[ir], n[ir], Zeff);
+        }
+    }
+
     this->data_E_field = uqn->GetUnknownData(id_E_field);
     this->data_n_cold  = uqn->GetUnknownData(id_n_cold);
     this->data_n_tot   = uqn->GetUnknownData(id_n_tot);
@@ -147,6 +163,62 @@ bool DreicerRateTerm::SetJacobianBlock(
                 real_t dg;
                 if (v == 0) dg = 0;
                 else dg = (g1-g0)/v;
+
+                // Place particles in p=0, xi=1
+                jac->SetElement(ir + np1*xiIndex, ir + np1_op*xiIndex_op, this->scaleFactor * dg * V);
+            }
+        }
+    } else if (type == NEURAL_NETWORK_EXTENDED) {
+        // Derivative is evaluated based on if neural network (numerically) or Connor-Hastie formula is used
+        if (derivId == id_E_field || derivId == id_n_tot || derivId == id_T_cold || derivId == id_n_cold) {
+            const real_t h = 1e-3;
+            DreicerNeuralNetworkExtended *dnn = this->REFluid->GetDreicerNeuralNetworkExtended();
+
+            for (len_t ir = 0; ir < nr; ir++) {
+                real_t dg;
+                if (dnn->IsApplicable(ir, data_E_field[ir], data_T_cold[ir])) {
+                    // Numerical derivative 
+                    real_t g0 = this->gamma[ir], g1, v;
+                    if (derivId == id_E_field) {
+                        v = data_E_field[ir]*h;
+                        g1 = dnn->RunawayRate(ir, data_E_field[ir]+v, data_n_tot[ir], data_T_cold[ir]);
+                    } else if (derivId == id_n_tot) {
+                        v  = data_n_tot[ir]*h;
+                        g1 = dnn->RunawayRate(ir, data_E_field[ir], data_n_tot[ir]+v, data_T_cold[ir]);
+                    } else if (derivId == id_T_cold) {
+                        v  = data_T_cold[ir]*h;
+                        g1 = dnn->RunawayRate(ir, data_E_field[ir], data_n_tot[ir], data_T_cold[ir]+v);
+                    } else
+                        continue;
+
+                    if (v == 0) dg = 0;
+                    else dg = (g1-g0)/v;
+                } else {
+                    // Connor-Hastie formula 
+                    if (derivId == id_E_field || derivId == id_T_cold) {
+                        const real_t *data = (derivId == id_E_field ? this->data_E_field : this->data_T_cold);
+                        if (data[ir] == 0) continue;
+                        dg = this->EED_dgamma_dEED[ir] / data[ir];
+                    } else if (derivId == id_n_cold) {
+                        if (this->data_n_cold[ir] == 0) continue;
+                        dg = (this->gamma[ir] - this->EED_dgamma_dEED[ir]) / this->data_n_cold[ir];
+                    } else    // The Connor-Hastie formula does not depend on n_tot
+                        continue;
+                }
+
+                const len_t xiIndex = this->GetXiIndexForEDirection(ir);
+                const len_t np1 = this->grid->GetMomentumGrid(ir)->GetNp1();
+                real_t V = GetVolumeScaleFactor(ir);
+
+                // Check if the quantity w.r.t. which we differentiate is a
+                // fluid quantity, in which case it has np1=1, xiIndex=0
+                len_t np1_op = np1, xiIndex_op = xiIndex;
+                if (this->unknowns->GetUnknown(derivId)->NumberOfElements() == nr) {
+                    np1_op = 1;
+                    xiIndex_op = 0;
+                }
+
+                contributes = true;
 
                 // Place particles in p=0, xi=1
                 jac->SetElement(ir + np1*xiIndex, ir + np1_op*xiIndex_op, this->scaleFactor * dg * V);

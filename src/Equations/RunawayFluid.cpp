@@ -84,6 +84,9 @@ RunawayFluid::RunawayFluid(
     if (dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK
      || dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NONE)
         this->dreicer_nn = new DreicerNeuralNetwork(this);
+    // ...and only construct the extended neural network if explicitly requested
+    else if (dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED)
+        this->dreicer_nn_extended = new DreicerNeuralNetworkExtended(this);
 
     const gsl_interp2d_type *gsl_T = gsl_interp2d_bilinear; 
     gsl_cond = gsl_interp2d_alloc(gsl_T, conductivityLenT,conductivityLenZ);
@@ -124,6 +127,8 @@ RunawayFluid::~RunawayFluid(){
         delete dreicer_ConnorHastie;
     if (dreicer_nn != nullptr)
         delete dreicer_nn;
+    if (dreicer_nn_extended != nullptr)
+        delete dreicer_nn_extended;
 	
 	if (this->nuS != nullptr)
 		delete this->nuS;
@@ -388,10 +393,20 @@ void RunawayFluid::CalculateGrowthRates(const real_t t){
         if (dreicer_nn != nullptr)
             nnapp = dreicer_nn->IsApplicable(T_cold[ir]);  // Is neural network applicable?
 
+        bool nnExtendedAppT = false, nnExtendedApp = false;
+        if (dreicer_nn_extended != nullptr) {
+            nnExtendedAppT = dreicer_nn_extended->IsApplicable(T_cold[ir]);  // Is extended neural network applicable for this temperature?
+            nnExtendedApp  = dreicer_nn_extended->IsApplicable(ir, E[ir], T_cold[ir]);  // ...and for this temperature AND electric field?
+        }
+
         // Neural network
         if (nnapp && (dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK
                    || dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NONE))
             dreicerRunawayRate[ir] = dreicer_nn->RunawayRate(ir, E[ir], n_tot[ir], T_cold[ir]);
+
+        // Extended neural network
+        else if (nnExtendedApp && dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED)
+            dreicerRunawayRate[ir] = dreicer_nn_extended->RunawayRate(ir, E[ir], n_tot[ir], T_cold[ir]);
 
         // Connor-Hastie formula
         else {
@@ -404,6 +419,18 @@ void RunawayFluid::CalculateGrowthRates(const real_t t){
                 DREAM::IO::PrintWarning(
                     DREAM::IO::WARNING_DREICER_NEURAL_NETWORK_INVALID,
                     "Temperature is outside the range of validity for the neural network. "
+                    "Falling back to the Connor-Hastie formula instead."
+                );
+            else if (not nnExtendedAppT && dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED)
+                DREAM::IO::PrintWarning(
+                    DREAM::IO::WARNING_DREICER_NEURAL_NETWORK_INVALID,
+                    "Temperature is outside the range of validity for the extended neural network. "
+                    "Falling back to the Connor-Hastie formula instead."
+                );
+            else if (not nnExtendedApp && dreicer_mode == OptionConstants::EQTERM_DREICER_MODE_NEURAL_NETWORK_EXTENDED)
+                DREAM::IO::PrintWarning(
+                    DREAM::IO::WARNING_DREICER_NEURAL_NETWORK_EXTENDED_EED,
+                    "E/E_D is outside the range of validity for the extended neural network. "
                     "Falling back to the Connor-Hastie formula instead."
                 );
         } 
