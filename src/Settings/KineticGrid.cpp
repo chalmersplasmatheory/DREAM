@@ -13,7 +13,7 @@
 #include "FVM/Grid/PXiGrid/PCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
-#include "FVM/Grid/PXiGrid/XiBoundaryLayerGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiInsertBoundaryLayersGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformThetaGridGenerator.hpp"
@@ -324,7 +324,7 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
                 "%s: The trapped-passing boundary layer grid already has boundary layers.",
                 mod.c_str()
             );
-        xgg = new FVM::PXiGrid::XiBoundaryLayerGridGenerator(xgg, s->GetReal(mod + "/boundarylayerwidth"));
+        xgg = new FVM::PXiGrid::XiInsertBoundaryLayersGenerator(xgg, s->GetReal(mod + "/boundarylayerwidth"));
     }
 
     auto *pxmgg = new FVM::PXiGrid::MomentumGridGenerator(pgg, xgg);

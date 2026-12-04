@@ -8,7 +8,7 @@
 #include <vector>
 #include "FVM/FVMException.hpp"
 #include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
-#include "FVM/Grid/PXiGrid/XiBoundaryLayerGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiInsertBoundaryLayersGenerator.hpp"
 
 
 using namespace DREAM::FVM;
@@ -22,7 +22,7 @@ using namespace DREAM::FVM::PXiGrid;
  *                     are inserted (deleted with this object).
  * boundaryLayerWidth: Nominal width of the boundary layer cells.
  */
-XiBoundaryLayerGridGenerator::XiBoundaryLayerGridGenerator(
+XiInsertBoundaryLayersGenerator::XiInsertBoundaryLayersGenerator(
     XiGridGenerator *generator, const real_t boundaryLayerWidth
 ) : generator(generator), boundaryLayerWidth(boundaryLayerWidth),
     nxi(generator->GetNxi()) {}
@@ -30,7 +30,7 @@ XiBoundaryLayerGridGenerator::XiBoundaryLayerGridGenerator(
 /**
  * Destructor.
  */
-XiBoundaryLayerGridGenerator::~XiBoundaryLayerGridGenerator() {
+XiInsertBoundaryLayersGenerator::~XiInsertBoundaryLayersGenerator() {
     delete this->generator;
 }
 
@@ -38,7 +38,7 @@ XiBoundaryLayerGridGenerator::~XiBoundaryLayerGridGenerator() {
  * Build the grid with the given generator, and insert the boundary layers
  * at the trapped-passing boundaries of the radial grid 'rg'.
  */
-bool XiBoundaryLayerGridGenerator::Rebuild(
+bool XiInsertBoundaryLayersGenerator::Rebuild(
     const real_t t, const len_t ri, MomentumGrid *mg, const RadialGrid *rg
 ) {
     this->generator->Rebuild(t, ri, mg, rg);
@@ -48,7 +48,7 @@ bool XiBoundaryLayerGridGenerator::Rebuild(
     const real_t *f = mg->GetP2_f();
     std::vector<real_t> given(f, f + mg->GetNp2()+1);
     if (std::abs(given.front()+1) > 1e-10 || std::abs(given.back()-1) > 1e-10)
-        throw FVMException("XiBoundaryLayerGridGenerator: The pitch grid must span [-1, 1].");
+        throw FVMException("XiInsertBoundaryLayersGenerator: The pitch grid must span [-1, 1].");
     given.front() = -1;
     given.back() = 1;
 
