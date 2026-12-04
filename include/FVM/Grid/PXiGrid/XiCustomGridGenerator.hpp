@@ -1,6 +1,5 @@
 #ifndef _DREAM_FVM_P_XI_GRID_XI_CUSTOM_GRID_GENERATOR_HPP
 #define _DREAM_FVM_P_XI_GRID_XI_CUSTOM_GRID_GENERATOR_HPP
-#include <vector>
 #include "FVM/FVMException.hpp"
 #include "FVM/Grid/MomentumGrid.hpp"
 #include "FVM/Grid/RadialGrid.hpp"
@@ -9,7 +8,7 @@
 namespace DREAM::FVM::PXiGrid {
     class XiCustomGridGenerator : public XiGridGenerator {
     private:
-        std::vector<real_t> xif_provided;
+        real_t *xif_provided;
         len_t nxi;
 
         bool initialized = false;

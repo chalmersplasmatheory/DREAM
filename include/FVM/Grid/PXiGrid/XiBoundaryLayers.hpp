@@ -21,11 +21,6 @@ namespace DREAM::FVM::PXiGrid {
             const len_t nr
         );
 
-        static bool IsSymmetricInTrappedRegion(
-            const real_t *xi_f, const len_t nxi, const real_t *xi0Trapped,
-            const len_t nr, const real_t tol=1e-12
-        );
-
         static std::vector<real_t> Insert(
             const std::vector<real_t>& xi_f, const real_t *xi0Trapped,
             const len_t nr, const real_t width

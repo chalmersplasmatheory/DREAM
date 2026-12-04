@@ -152,12 +152,7 @@ class MomentumGrid:
         .. note::
 
            In the trapped region, -max(xi0T) < xi0 < 0, the faces of the
-           given grid are replaced by the mirror image of those at xi0 > 0,
-           since the distribution function there is set equal to that at
-           -xi0. If the given grid is not mirror symmetric there (e.g. a
-           biuniform grid, or a custom grid with a different resolution at
-           xi0 < 0), its faces in this region are therefore not used. This is
-           done without a warning.
+           given grid are replaced by the mirror image of those at xi0 > 0.
 
         :param bool insert:                 Whether to insert the boundary layers.
         :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary.
@@ -184,12 +179,12 @@ class MomentumGrid:
         :param float boundaryLayerWidth:    Width in pitch of the grid cell containing each
                                             trapped-passing boundary, typically << 1
         """
-        # This grid already has boundary layers
-        self.xigrid.setTrappedPassingBoundaryLayers(insert=False)
         if xi0Trapped is None:
             self.xigrid.setTrappedPassingBoundaryLayerGrid(dxiMax=dxiMax, NxiPass=NxiPass, NxiTrap=NxiTrap, boundaryLayerWidth=boundaryLayerWidth)
         else:
-            # Old method, which requires prior knowledge of 'xi0Trapped'
+            # Old method, which requires prior knowledge of 'xi0Trapped'.
+            # The custom grid it builds already has boundary layers.
+            self.xigrid.setTrappedPassingBoundaryLayers(insert=False)
             if type(xi0Trapped)==list:
                 xi0Trapped = np.array(xi0Trapped)
             xi0Trapped = np.sort(xi0Trapped)

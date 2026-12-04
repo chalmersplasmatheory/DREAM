@@ -120,12 +120,6 @@ boundary of the grid, with a warning if they differ. ``xi_f`` must start at
 :math:`-1` and end at :math:`1`. Either array may be omitted, in which case
 that coordinate keeps its other settings.
 
-In toroidal geometry, the pitch grid should be mirror symmetric in the
-trapped region, since the distribution function at :math:`\xi_0<0` is there
-set equal to that at :math:`-\xi_0`. If boundary layers are inserted at the
-trapped-passing boundaries (see :ref:`ds-momentumgrid-boundarylayers`), DREAM
-makes any pitch grid symmetric there.
-
 .. code-block:: python
 
    import numpy as np
@@ -229,8 +223,6 @@ points, it contains a boundary layer for each of them, so the number of pitch
 cells grows with the number of radial grid points. DREAM calculates the
 trapped-passing boundaries during initialization, and warns if a pitch grid
 with more than one cell has no boundary layers in toroidal geometry.
-
-.. _ds-momentumgrid-boundarylayers:
 
 Trapped-passing boundary layers
 *******************************

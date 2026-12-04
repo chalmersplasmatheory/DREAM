@@ -3,12 +3,11 @@
  * into an arbitrary pitch grid. With w the nominal width of these cells and
  * g = MIN_GAP*w:
  *
- * 1. The given grid is made mirror symmetric in the trapped region: its faces
- *    in (-xiT, 0), where xiT = max(xi0Trapped), are replaced by the mirror
- *    images of those in (0, xiT). In the trapped region, PXiInternalTrapping
- *    sets f at xi0 < 0 from f at -xi0, which is exact only on a symmetric
- *    grid. Every step below is mirror symmetric, so the result is symmetric
- *    in the trapped region, and everywhere if the given grid is.
+ * 1. The faces of the given grid in (-xiT, 0), where xiT = max(xi0Trapped),
+ *    are replaced by the mirror images of those in (0, xiT). Every step
+ *    below is mirror symmetric, so the cells around each -xi0Trapped[ir]
+ *    are the mirror images of those around +xi0Trapped[ir]
+ *    (PXiInternalTrapping copies f between them).
  *
  * 2. Each boundary +/-xi0Trapped[ir] is placed in the middle of a cell of
  *    width w. Boundaries closer than g share one cell (as long as it spans at
@@ -286,40 +285,6 @@ vector<real_t> XiBoundaryLayers::Insert(
             );
 
     return out;
-}
-
-/**
- * Check whether the faces of the given pitch grid in the trapped region,
- * |xi0| < max(xi0Trapped), are mirror symmetric (to the absolute tolerance
- * 'tol'). In the trapped region, PXiInternalTrapping sets f in each cell
- * with xi0 < 0 by interpolating f at -xi0 between the cells with xi0 > 0.
- * This is exact only if the grid is symmetric there.
- *
- * xi_f:       Faces of the pitch grid (nxi+1 values, increasing).
- * nxi:        Number of pitch cells.
- * xi0Trapped: Trapped-passing boundary at each radius.
- * nr:         Number of radial grid points.
- */
-bool XiBoundaryLayers::IsSymmetricInTrappedRegion(
-    const real_t *xi_f, const len_t nxi, const real_t *xi0Trapped,
-    const len_t nr, const real_t tol
-) {
-    real_t xiTmax = 0;
-    for (len_t ir = 0; ir < nr; ir++)
-        xiTmax = std::max(xiTmax, xi0Trapped[ir]);
-
-    for (len_t i = 0; i <= nxi; i++) {
-        const real_t x = xi_f[i];
-        if (std::abs(x) >= xiTmax)
-            continue;
-
-        // Look for the face at -x
-        const real_t *it = std::lower_bound(xi_f, xi_f+nxi+1, -x-tol);
-        if (it == xi_f+nxi+1 || std::abs(*it + x) > tol)
-            return false;
-    }
-
-    return true;
 }
 
 /**

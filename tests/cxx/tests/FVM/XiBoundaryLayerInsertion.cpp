@@ -193,9 +193,14 @@ bool XiBoundaryLayerInsertion::CheckProperties(
         }
     }
 
-    if (!BL::IsSymmetricInTrappedRegion(f.data(), n-1, xi0T.data(), xi0T.size(), 0)) {
-        this->PrintError("The trapped region is not mirror symmetric.");
-        return false;
+    // Mirror symmetry in the trapped region: each face x with |x| < max(xi0T)
+    // has its mirror image -x among the faces
+    const real_t xTmax = *std::max_element(xi0T.begin(), xi0T.end());
+    for (const real_t x : f) {
+        if (std::abs(x) < xTmax && !std::binary_search(f.begin(), f.end(), -x)) {
+            this->PrintError("The trapped region is not mirror symmetric (%.17e).", x);
+            return false;
+        }
     }
 
     // Faces of xi_f far from the boundaries are kept
@@ -393,24 +398,6 @@ bool XiBoundaryLayerInsertion::TestProperties() {
 }
 
 /**
- * Check of the symmetry of the trapped region.
- */
-bool XiBoundaryLayerInsertion::TestSymmetryCheck() {
-    const real_t xT[] = {0.2, 0.5};
-    const real_t sym[] = {-1, -0.7, -0.4, -0.1, 0, 0.1, 0.4, 0.6, 1};     // symmetric for |xi0| < 0.5
-    const real_t asym[] = {-1, -0.4, -0.1, 0, 0.1, 0.3, 1};              // 0.3 has no mirror image
-    const real_t none[] = {0, 0};
-
-    if (!BL::IsSymmetricInTrappedRegion(sym, 8, xT, 2) ||
-        BL::IsSymmetricInTrappedRegion(asym, 6, xT, 2) ||
-        !BL::IsSymmetricInTrappedRegion(asym, 6, none, 2)) {
-        this->PrintError("The symmetry of the trapped region is not detected correctly.");
-        return false;
-    }
-    return true;
-}
-
-/**
  * Check of the detection of boundary layers.
  */
 bool XiBoundaryLayerInsertion::TestBoundaryLayerCheck() {
@@ -478,10 +465,6 @@ bool XiBoundaryLayerInsertion::Run(bool) {
 
     if (TestProperties())
         this->PrintOK("The grids have the expected properties.");
-    else success = false;
-
-    if (TestSymmetryCheck())
-        this->PrintOK("The symmetry of the trapped region is detected correctly.");
     else success = false;
 
     if (TestBoundaryLayerCheck())

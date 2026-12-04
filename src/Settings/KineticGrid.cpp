@@ -334,15 +334,10 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
 
 /**
  * Check the pitch grids in toroidal geometry, where some particles are
- * trapped. Warn if
- *  - a pitch grid has no boundary layers at the trapped-passing
- *    boundaries (neither the trapped-passing boundary layer grid nor a
- *    grid with inserted boundary layers, and none are found by
- *    XiBoundaryLayers::HasBoundaryLayers), or
- *  - a pitch grid is not mirror symmetric in the trapped region.
- *    There, the distribution in each cell with xi0 < 0 is set by
- *    interpolating it at -xi0 between the cells with xi0 > 0 (see
- *    PXiInternalTrapping), which is exact only on a symmetric grid.
+ * trapped. Warn if a pitch grid has no boundary layers at the
+ * trapped-passing boundaries (neither the trapped-passing boundary layer
+ * grid nor a grid with inserted boundary layers, and none are found by
+ * XiBoundaryLayers::HasBoundaryLayers).
  * This must be called after the grids have been built.
  *
  * s:           Settings object.
@@ -352,8 +347,8 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
 void SimulationGenerator::VerifyTrappedPitchGrid(
     Settings *s, FVM::Grid *hottailGrid, FVM::Grid *runawayGrid
 ) {
-    // Each warning is printed only once per run, so it names all grids
-    string noLayers, asymmetric;
+    // The warning is printed only once per run, so it names all grids
+    string noLayers;
     auto add = [](string& names, const string& name) {
         names += (names.empty() ? "" : " and ") + name;
     };
@@ -383,8 +378,6 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
             !s->GetBool(mod + "/insertboundarylayers") &&
             !FVM::PXiGrid::XiBoundaryLayers::HasBoundaryLayers(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
             add(noLayers, mod);
-        if (!FVM::PXiGrid::XiBoundaryLayers::IsSymmetricInTrappedRegion(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
-            add(asymmetric, mod);
     }
 
     if (!noLayers.empty())
@@ -395,12 +388,5 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
             "with setTrappedPassingBoundaryLayers(), or use the trapped-passing "
             "boundary layer grid.",
             noLayers.c_str()
-        );
-
-    if (!asymmetric.empty())
-        DREAM::IO::PrintWarning(
-            DREAM::IO::WARNING_ASYMMETRIC_TRAPPED_PITCH_GRID,
-            "%s: The pitch grid is not mirror symmetric in the trapped region. "
-            "Interpolating f at xi0 < 0 instead.", asymmetric.c_str()
         );
 }

@@ -243,11 +243,6 @@ class XiGrid:
         'nxi', which will be taken as the number of cells
         described by the prescribed grid points.
 
-        Unless boundary layers are inserted (see
-        setTrappedPassingBoundaryLayers()), ``xi_f`` should be mirror
-        symmetric in the trapped region (DREAM warns otherwise), since the
-        distribution at xi0 < 0 is there set equal to that at -xi0.
-
         :param float xi_f: List of pitch flux grid points
         """
         self.type = TYPE_CUSTOM

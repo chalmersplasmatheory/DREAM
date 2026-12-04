@@ -1,5 +1,5 @@
 /**
- * Implementation of a custom pitch (xi) grid generator.
+ * Implementation of a simple uniform mometum (p) grid generator.
  */
 
 #include "FVM/Grid/MomentumGrid.hpp"
@@ -18,7 +18,11 @@ using namespace DREAM::FVM::PXiGrid;
  */
 XiCustomGridGenerator::XiCustomGridGenerator(
     const real_t *xi_f_in, const len_t nxi
-) : xif_provided(xi_f_in, xi_f_in+nxi+1), nxi(nxi) {}
+) : nxi(nxi) {
+    this->xif_provided = new real_t[nxi+1];
+    for(len_t i=0; i<nxi+1; i++)
+        this->xif_provided[i] = xi_f_in[i];
+}
 
 
 /***********************************
@@ -40,8 +44,11 @@ bool XiCustomGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg,
         *dxi_f = nullptr;
 
     // Build flux grid
+    if(xif_provided==nullptr)
+        throw FVMException("XiCustomGridGenerator: Rebuilding grid not yet supported.");
     for (len_t i = 0; i < this->nxi+1; i++)
         xi_f[i] = this->xif_provided[i];
+    xif_provided=nullptr;
 
     for (len_t i = 0; i < this->nxi; i++)
         dxi[i] = xi_f[i+1]-xi_f[i];
