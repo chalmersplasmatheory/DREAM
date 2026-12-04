@@ -5,6 +5,7 @@
 # with tools/eqget (EQDSK), and checks the result against the analytic
 # input:
 #
+#   - the axis written to the file is the magnetic axis,
 #   - every traced point lies on its flux level,
 #   - the flux in psi_apRp equals the exact flux along the outboard ray,
 #   - the same file in COCOS 11, and with the sign of the plasma current
@@ -120,13 +121,22 @@ def run(args):
             dreamtests.print_error(f"{name}: traced points are off their flux level by up to {err:.2e} in psi_n.")
             success = False
 
+        # The O-point search stops at a gradient of psi of 1e-5 (the default
+        # of scipy.optimize.minimize), and the smallest curvature of psi at
+        # the axis is 1.2, so the axis is found to about 1e-5. Allow ten
+        # times that.
+        Rp, Zp = eq['Rp'][0], eq['Zp'][0]
+        if np.hypot(Rp-R0, Zp) > 1e-4:
+            dreamtests.print_error(f"{name}: the axis (Rp, Zp) = ({Rp:.6f}, {Zp:.6f}) is not the magnetic axis ({R0}, 0).")
+            success = False
+
         if np.amax(np.abs(eq['pty'][0,:])) > 1e-10 or np.any(eq['ptx'][0,:] <= 0):
             dreamtests.print_error(f"{name}: theta = 0 is not the outboard point at the height of the axis.")
             success = False
 
         # DREAM reads psi = psi_apRp/ptx[last, theta=0] = 2 pi psi/Rp at
         # r = ptx[:, theta=0], along the outboard ray from the axis.
-        Rp, Zp, r = eq['Rp'][0], eq['Zp'][0], eq['ptx'][0,:]
+        r = eq['ptx'][0,:]
         psi = sign*eq['psi_apRp'].ravel()/eq['ptx'][0,-1]*Rp/(2*np.pi)
         err = np.amax(np.abs(psi - psiExact(Rp+r, Zp+0*r)))/abs(PSI_EDGE)
         if err > TOLERANCE:

@@ -522,8 +522,10 @@ class EqBase:
             self.rplas = []
             self.zplas = []
 
-        # Locate O-point
+        # Locate O-point. The axis given in the file can be off, and the
+        # flux surfaces are traced and written about (R0, Z0).
         self.opoint = self.find_o_point()
+        self.R0, self.Z0 = float(self.opoint[0]), float(self.opoint[1])
 
         if override_psilim:
             self.psi_axis = self.psi(*self.opoint)
@@ -564,12 +566,11 @@ class EqBase:
 
         rho = rho / rho[-1]
 
-        R_major[0] = R_major[1] + psi_n[1] * (R_major[2]-R_major[1]) / (psi_n[2]-psi_n[1])
+        # The surface psi_n = 0 is the magnetic axis
+        R_major[0] = self.R0
 
         self.rho = InterpolatedUnivariateSpline(psi_n, rho)
         self.R_major = InterpolatedUnivariateSpline(psi_n, R_major)
-
-        self.R0 = self.R_major(0)
 
 
     def plot_psi(self, ax=None, normalized=False, bdry=True, wall=True, opoint=True):
