@@ -316,6 +316,13 @@ const int_t IonHandler::GetMainSpeciesIndex() const {
             minIndex = i;             
         }
     }
+
+    if (minIndex == -1)
+        throw FVM::FVMException(
+            "IonHandler: Unable to determine the main ion species, since there are no atomic "
+            "ion species."
+        );
+
 	return minIndex;
 }
 
