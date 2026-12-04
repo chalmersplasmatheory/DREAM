@@ -129,6 +129,9 @@ class MomentumGrid:
         The resolution parameters 'np' and 'nxi' are overwritten by the sizes
         of the two input grids.
 
+        Boundary layers at the trapped-passing boundaries can be inserted
+        into the pitch grid with :py:meth:`setTrappedPassingBoundaryLayers`.
+
         :param float p_f:       Increasing list of momentum flux grid points, with p_f[0]=0.
         :param float xi_f:      Increasing list of pitch grid points with xi_f[0] = -1 and xi_f[-1] = 1
         """
@@ -136,6 +139,25 @@ class MomentumGrid:
             self.pgrid.setCustomGridPoints(p_f=p_f)
         if xi_f is not None:
             self.xigrid.setCustomGridPoints(xi_f=xi_f)
+
+
+    def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
+        """
+        Insert a narrow cell around each trapped-passing boundary into the
+        pitch grid (any type except the trapped-passing boundary layer grid,
+        which already has boundary layers). The faces of the given grid next
+        to these cells may be moved or removed. The number of pitch cells is
+        then known only from the output.
+
+        .. note::
+
+           In the trapped region, -max(xi0T) < xi0 < 0, the faces of the
+           given grid are replaced by the mirror image of those at xi0 > 0.
+
+        :param bool insert:                 Whether to insert the boundary layers.
+        :param float boundaryLayerWidth:    Nominal width of the cell around each trapped-passing boundary.
+        """
+        self.xigrid.setTrappedPassingBoundaryLayers(insert=insert, boundaryLayerWidth=boundaryLayerWidth)
 
     def setTrappedPassingBoundaryLayerGrid(self, xi0Trapped=None, dxiMax=2, NxiPass=1, NxiTrap=1, boundaryLayerWidth=1e-3):
         """
@@ -160,7 +182,9 @@ class MomentumGrid:
         if xi0Trapped is None:
             self.xigrid.setTrappedPassingBoundaryLayerGrid(dxiMax=dxiMax, NxiPass=NxiPass, NxiTrap=NxiTrap, boundaryLayerWidth=boundaryLayerWidth)
         else:
-            # Old method, which requires prior knowledge of 'xi0Trapped'
+            # Old method, which requires prior knowledge of 'xi0Trapped'.
+            # The custom grid it builds already has boundary layers.
+            self.xigrid.setTrappedPassingBoundaryLayers(insert=False)
             if type(xi0Trapped)==list:
                 xi0Trapped = np.array(xi0Trapped)
             xi0Trapped = np.sort(xi0Trapped)
