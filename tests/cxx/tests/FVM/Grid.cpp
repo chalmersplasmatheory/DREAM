@@ -20,6 +20,9 @@
 #include <cmath>
 #include <memory>
 #include "FVM/Grid/AnalyticBRadialGridGenerator.hpp"
+#include "FVM/Grid/CylindricalRadialGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiBiUniformGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
 #include "FVM/Grid/PXiGrid/PXiMomentumGridGenerator.hpp"
@@ -175,6 +178,45 @@ bool Grid::CheckDeeplyTrappedVolume() {
  * Run all Grid tests.
  * Returns 'true' if all tests passed. 'false' otherwise.
  */
+/**
+ * The uniform and bi-uniform pitch grids must end exactly at xi0 = -1 and
+ * 1. (With round-off, e.g. when the compiler fuses the face formula into an
+ * FMA, the last uniform face was 1+2e-16 for nxi = 91, which the knock-on
+ * quadrature rejects.)
+ */
+bool Grid::CheckPitchGridEndFaces() {
+    using namespace DREAM::FVM;
+    auto radial = std::make_unique<RadialGrid>(new CylindricalRadialGridGenerator(1, 2.0));
+
+    for (len_t nxi = 1; nxi <= 300; nxi++) {
+        PXiGrid::XiGridGenerator *gens[] = {
+            new PXiGrid::XiUniformGridGenerator(nxi),
+            (nxi > 1 ? new PXiGrid::XiBiUniformGridGenerator(nxi, (len_t)(nxi/3 > 0 ? nxi/3 : 1), (real_t)0.3) : nullptr)
+        };
+        for (PXiGrid::XiGridGenerator *xgg : gens) {
+            if (xgg == nullptr)
+                continue;
+            auto *momentum = new PXiGrid::MomentumGridGenerator(
+                new PXiGrid::PUniformGridGenerator(1, 0, 1), xgg
+            );
+            DREAM::FVM::Grid grid(radial.get(), new PXiGrid::PXiMomentumGrid(momentum, 0, radial.get()));
+            grid.Rebuild(0);
+
+            const MomentumGrid *mg = grid.GetMomentumGrid(0);
+            const real_t *xi_f = mg->GetP2_f();
+            if (xi_f[0] != -1 || xi_f[mg->GetNp2()] != 1) {
+                this->PrintError(
+                    "Pitch grid with nxi = " LEN_T_PRINTF_FMT ": end faces %.17g and %.17g, not exactly -1 and 1.",
+                    nxi, xi_f[0], xi_f[mg->GetNp2()]
+                );
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool Grid::Run(bool) {
     bool success = true;
     
@@ -193,6 +235,11 @@ bool Grid::Run(bool) {
         success = false;
 
     if (!CheckDeeplyTrappedVolume())
+        success = false;
+
+    if (CheckPitchGridEndFaces())
+        this->PrintOK("The uniform and bi-uniform pitch grids end exactly at xi0 = -1 and 1.");
+    else
         success = false;
 
     // TODO
