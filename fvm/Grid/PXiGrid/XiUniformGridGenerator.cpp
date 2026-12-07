@@ -64,7 +64,7 @@ bool XiUniformGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *mg
         xi_f[i] = (i * dxi[0]) - 1.0;
     // Set the end faces exactly: with round-off (e.g. when the compiler
     // fuses the expression above into an FMA) the last face can otherwise
-    // lie just outside [-1, 1], e.g. 1+2e-16 for nxi = 91
+    // lie just outside [-1, 1]
     xi_f[0] = -1.0;
     xi_f[this->nxi] = 1.0;
 
