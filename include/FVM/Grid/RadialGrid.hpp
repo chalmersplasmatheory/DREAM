@@ -28,7 +28,8 @@ namespace DREAM::FVM {
             struct EPF_params *params = (struct EPF_params *) par;
             real_t BminOverBmax = params->BminOverBmax;
             real_t x = params->x;
-            return sqrt(1 - x * BminOverBmax * BOverBmin );
+			real_t arg = 1 - x * BminOverBmax * BOverBmin;
+            return sqrt(arg > 0 ? arg : 0);
         }
 
         static real_t FSA_FUNC_XI(real_t BOverBmin, real_t, real_t, void *xiPtr){
@@ -115,6 +116,8 @@ namespace DREAM::FVM {
             *psiToroidal   = nullptr,
             *psiToroidal_f = nullptr,
             R0;
+
+        bool hasTrapped = false;
 
         // Orbit-phase-space Jacobian factors
         real_t
@@ -242,6 +245,7 @@ namespace DREAM::FVM {
 		const real_t *GetPsiPrimeRef_f() const {return this->psiPrimeRef_f;}
 		const real_t  GetPsiPrimeRef_f(const len_t ir) const {return this->psiPrimeRef_f[ir];}
 
+        const bool HasTrapped() const {return hasTrapped;}
         // Returns the xi0 value corresponding to the positive
         // trapped-passing boundary at radial index ir
         const real_t GetXi0TrappedBoundary(const len_t ir) const
@@ -345,7 +349,7 @@ namespace DREAM::FVM {
         const real_t  *GetFSA_NablaR2OverR2_f() const { return this->FSA_nablaR2OverR2_f; }
         const real_t   GetFSA_NablaR2OverR2_f(const len_t ir) const { return this->FSA_nablaR2OverR2_f[ir]; }
 
-        FluxSurfaceAverager *GetFluxSurfaceAverager(){return fluxSurfaceAverager;}
+        FluxSurfaceAverager *GetFluxSurfaceAverager() const {return fluxSurfaceAverager;}
 
 		bool HasMagneticFieldMultipleOptima() { return this->generator->HasFieldMultipleOptima(); }
         bool NeedsRebuild(const real_t t) const { return this->generator->NeedsRebuild(t); }
