@@ -259,7 +259,8 @@ void NumericBRadialGridGenerator::LoadMagneticFieldData(
                 "NumericBRadialGrid: The radial coordinate r = R - Rp at theta = 0 must increase "
                 "from one flux surface to the next, but r = %.4e on surface " LEN_T_PRINTF_FMT
                 " and r = %.4e on surface " LEN_T_PRINTF_FMT ", counting the magnetic axis as "
-                "surface 0. This happens when theta = 0 points inboard on some flux surface.",
+                "surface 0. This happens when theta = 0 points inboard on some flux surface, "
+                "or when its direction changes with radius.",
                 this->input_r[i-1], i-1, this->input_r[i], i
             );
 
