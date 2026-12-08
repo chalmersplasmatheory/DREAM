@@ -88,9 +88,8 @@ bool XiTrappedPassingBoundaryLayerGridGenerator::Rebuild(
 
     std::sort(xi_f.begin(), xi_f.end());
 
-    // Split every cell wider than dxiMax into the smallest number of
-    // uniform cells, N = ceil(dxi/dxiMax), that are no wider than dxiMax
-    // (i.e. insert N-1 points)...
+    // Add additional points if the resulting spacing
+    // exceeds the desired dxiMax...
     for (vector<real_t>::iterator it = xi_f.begin()+1; it != xi_f.end(); it++) {
         real_t dxi = *it - *(it-1);
         int_t N = (int_t)std::ceil(dxi / this->dxiMax);
@@ -98,8 +97,8 @@ bool XiTrappedPassingBoundaryLayerGridGenerator::Rebuild(
         if (N > 1) {
             real_t x1 = *(it-1), x2 = *it;
             it -= 1;
-            for (int_t i = 1; i < N; i++)
-                it = xi_f.insert(it+1, x1 + i*(x2-x1)/N);
+            for (int_t i = 1; i < N+1; i++)
+                it = xi_f.insert(it+1, x1 + i*(x2-x1)/(N+1));
 
             it++;
         }
