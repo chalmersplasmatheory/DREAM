@@ -3,6 +3,7 @@
  * grids.
  */
 
+#include <algorithm>
 #include <string>
 #include "DREAM/IO.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
@@ -11,6 +12,8 @@
 #include "FVM/Grid/PXiGrid/PBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiBoundaryLayers.hpp"
+#include "FVM/Grid/PXiGrid/XiInsertBoundaryLayersGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiCustomGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformGridGenerator.hpp"
 #include "FVM/Grid/PXiGrid/XiBiUniformThetaGridGenerator.hpp"
@@ -61,6 +64,7 @@ void SimulationGenerator::DefineOptions_KineticGrid(const string& mod, Settings 
     // custom grids
     s->DefineSetting(mod + "/p_f",  "Grid points of the momentum flux grid", 0, (real_t*) nullptr);
     s->DefineSetting(mod + "/xi_f", "Grid points of the pitch flux grid", 0, (real_t*) nullptr);
+    s->DefineSetting(mod + "/insertboundarylayers", "Insert a cell of width 'boundarylayerwidth' around each trapped-passing boundary into the pitch grid", (bool)false);
    
    // trapped grid
    s->DefineSetting(mod + "/dximax", "Maximum allowed grid spacing (trapped/passing grid)", (real_t)2);
@@ -313,7 +317,76 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
             );
     }
 
+    // Insert cells around the trapped-passing boundaries
+    if (s->GetBool(mod + "/insertboundarylayers")) {
+        if (xigrid == OptionConstants::PXIGRID_XITYPE_TRAPPED)
+            throw SettingsException(
+                "%s: The trapped-passing boundary layer grid already has boundary layers.",
+                mod.c_str()
+            );
+        xgg = new FVM::PXiGrid::XiInsertBoundaryLayersGenerator(xgg, s->GetReal(mod + "/boundarylayerwidth"));
+    }
+
     auto *pxmgg = new FVM::PXiGrid::MomentumGridGenerator(pgg, xgg);
     return new FVM::PXiGrid::PXiMomentumGrid(pxmgg, 0, rgrid);
 }
 
+
+/**
+ * Check the pitch grids in toroidal geometry, where some particles are
+ * trapped. Warn if a pitch grid has no boundary layers at the
+ * trapped-passing boundaries (neither the trapped-passing boundary layer
+ * grid nor a grid with inserted boundary layers, and none are found by
+ * XiBoundaryLayers::HasBoundaryLayers).
+ * This must be called after the grids have been built.
+ *
+ * s:           Settings object.
+ * hottailGrid: The (built) hot-tail grid, or nullptr.
+ * runawayGrid: The (built) runaway grid, or nullptr.
+ */
+void SimulationGenerator::VerifyTrappedPitchGrid(
+    Settings *s, FVM::Grid *hottailGrid, FVM::Grid *runawayGrid
+) {
+    // The warning is printed only once per run, so it names all grids
+    string noLayers;
+    auto add = [](string& names, const string& name) {
+        names += (names.empty() ? "" : " and ") + name;
+    };
+
+    const pair<string, FVM::Grid*> grids[] = {
+        {HOTTAILGRID, hottailGrid}, {RUNAWAYGRID, runawayGrid}
+    };
+    for (const auto& [mod, grid] : grids) {
+        // Only p-xi grids with more than one pitch cell, in toroidal geometry
+        if (grid == nullptr)
+            continue;
+        if ((enum OptionConstants::momentumgrid_type)s->GetInteger(mod + "/type") != OptionConstants::MOMENTUMGRID_TYPE_PXI)
+            continue;
+        // The pitch grid is the same at all radii
+        const FVM::MomentumGrid *mg = grid->GetMomentumGrid(0);
+        if (mg->GetNp2() < 2)
+            continue;
+
+        const FVM::RadialGrid *rg = grid->GetRadialGrid();
+        const real_t *xi0T = rg->GetXi0TrappedBoundary();
+        if (*std::max_element(xi0T, xi0T+rg->GetNr()) <= 0)
+            continue;
+
+        // (The trapped-passing boundary layer grid, and grids into which
+        // they are inserted, always have them)
+        if ((enum OptionConstants::pxigrid_xitype)s->GetInteger(mod + "/xigrid") != OptionConstants::PXIGRID_XITYPE_TRAPPED &&
+            !s->GetBool(mod + "/insertboundarylayers") &&
+            !FVM::PXiGrid::XiBoundaryLayers::HasBoundaryLayers(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
+            add(noLayers, mod);
+    }
+
+    if (!noLayers.empty())
+        DREAM::IO::PrintWarning(
+            DREAM::IO::WARNING_NO_TRAPPED_PASSING_BOUNDARY_LAYERS,
+            "%s: The pitch grid has no boundary layers at the trapped-passing "
+            "boundaries, which are then poorly resolved. Insert boundary layers "
+            "with setTrappedPassingBoundaryLayers(), or use the trapped-passing "
+            "boundary layer grid.",
+            noLayers.c_str()
+        );
+}
