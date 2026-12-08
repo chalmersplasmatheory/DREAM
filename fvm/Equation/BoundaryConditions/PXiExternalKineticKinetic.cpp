@@ -189,6 +189,8 @@ void PXiExternalKineticKinetic::__SetElements(
     const real_t *const* cAp, const real_t *const* cDpp,
     const real_t *const* /*cDpx*/
 ) {
+    // Freeze the upwind choice at the drift used by the residual.
+    const real_t *const *drift = cAp ? oprtr->GetAdvectionCoeff1() : nullptr;
     const len_t nr = this->grid->GetNr();
     len_t loffset = 0, uoffset = 0;
 
@@ -227,7 +229,7 @@ void PXiExternalKineticKinetic::__SetElements(
         for (len_t j = 0, Jj = 0; j < lnxi; j++) {
 
             // Locate correct J (first J such that uxi[J] >= lxi[j])...
-            while (uxi[Jj] < lxi[j] && Jj < unxi-1)
+            while (Jj < unxi-1 && uxi[Jj] < lxi[j])
                 Jj++;
 
             for (len_t J = 0; J < unxi; J++) {
@@ -273,12 +275,10 @@ void PXiExternalKineticKinetic::__SetElements(
                 // Interpolation coefficients...
                 real_t delta1, delta2;
                 if (Ap != nullptr)
-                    delta2 = Ap[lidx_f] > 0 ? 1.0 : 0.0;
+                    delta2 = drift[ir][lidx_f] > 0 ? 1.0 : 0.0;
 
-                if (Jj == 0)
+                if (Jj == 0 || uxi[Jj] <= lxi[j])
                     delta1 = 1.0;
-                else if (uxi[Jj] < lxi[j])
-                    delta1 = 0.0;
                 else
                     delta1 = (lxi[j]-uxi[Jj-1]) / (uxi[Jj]-uxi[Jj-1]);
 
