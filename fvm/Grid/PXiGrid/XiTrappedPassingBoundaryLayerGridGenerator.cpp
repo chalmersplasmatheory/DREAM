@@ -90,6 +90,8 @@ bool XiTrappedPassingBoundaryLayerGridGenerator::Rebuild(
 
     // Add additional points if the resulting spacing
     // exceeds the desired dxiMax...
+    // Note: one more point that needed is added, but we keep this for 
+    // backwards compatibility with old runs.
     for (vector<real_t>::iterator it = xi_f.begin()+1; it != xi_f.end(); it++) {
         real_t dxi = *it - *(it-1);
         int_t N = (int_t)std::ceil(dxi / this->dxiMax);
