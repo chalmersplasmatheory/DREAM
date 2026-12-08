@@ -114,11 +114,11 @@ class PGrid:
 
         self.p_f = p_f
         if self.np != 0:
-            print("*WARNING* PGrid: Prescibing custom momentum grid overrides 'np'.")
+            print("*WARNING* PGrid: Prescribing custom momentum grid overrides 'np'.")
         self.np = np.size(self.p_f) - 1
 
         if self.pmax is not None:
-            print("*WARNING* PGrid: Prescibing custom momentum grid overrides 'pmax'.")
+            print("*WARNING* PGrid: Prescribing custom momentum grid overrides 'pmax'.")
         self.pmax = float(p_f[-1])        
 
         if self.pmin is not None:
