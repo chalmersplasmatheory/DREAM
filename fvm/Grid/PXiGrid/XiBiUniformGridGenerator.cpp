@@ -83,6 +83,8 @@ bool XiBiUniformGridGenerator::Rebuild(const real_t, const len_t, MomentumGrid *
     xi_f[0] = this->xiMin;
     for (len_t i = 1; i <= this->nxi; i++)
         xi_f[i] = xi_f[i-1] + dxi[i-1];
+    // Set the last face exactly (the sum above has round-off errors)
+    xi_f[this->nxi] = this->xiMax;
 
     // Build cell grid
     for (len_t i = 0; i < this->nxi; i++)
