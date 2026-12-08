@@ -19,7 +19,7 @@ using namespace DREAM;
 
 void SimulationGenerator::DefineOptions_j_bs(Settings *s){
     s->DefineSetting(MODULENAME "/mode", "Determines which formula to use for the bootstrap current", (int_t)OptionConstants::EQTERM_BOOTSTRAP_MODE_NEGLECT);
-    s->DefineSetting(MODULENAME "/init_mode", "Initialize/prescribe total current or Ohmic current", (int_t)OptionConstants::EQTERM_BOOTSTRAP_INIT_MODE_OHMIC);
+    s->DefineSetting(MODULENAME "/init_mode", "Initialize/prescribe total current or Ohmic current", (int_t)OptionConstants::EQTERM_BOOTSTRAP_INIT_MODE_TOTAL);
 }
 
 /**
