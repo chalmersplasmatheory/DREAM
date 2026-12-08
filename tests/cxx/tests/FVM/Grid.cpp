@@ -175,8 +175,8 @@ bool Grid::CheckDeeplyTrappedVolume() {
 /**
  * The stored bounce points of trapped orbits must solve the mirror
  * condition B(theta_b) (1 - xi0^2) = B_min to the tolerance of
- * FluxSurfaceAverager::FindRoot in theta, independent of the size of
- * theta_b.
+ * FluxSurfaceAverager::FindRoot in theta, plus the round-off of the
+ * mirror condition, independent of the size of theta_b.
  */
 bool Grid::CheckBouncePointAccuracy() {
     using namespace DREAM::FVM;
@@ -195,8 +195,7 @@ bool Grid::CheckBouncePointAccuracy() {
 
     // default absolute tolerance of FluxSurfaceAverager::FindRoot
     const real_t tolerance = 1e-12;
-    real_t worst = 0;
-    bool withinTolerance = true;
+    real_t worst = 0, failed = 0;
     const real_t h = 1e-6;
     for (len_t ir = 0; ir < radial.GetNr(); ir++) {
         const real_t Bmin = radial.GetBmin(ir);
@@ -208,17 +207,19 @@ bool Grid::CheckBouncePointAccuracy() {
                 auto residual = [&](real_t t) { return generator->BAtTheta(ir, t)*(1 - xi0*xi0)/Bmin - 1; };
                 const real_t slope = (residual(theta+h) - residual(theta-h))/(2*h);
                 const real_t distance = std::abs(residual(theta)/slope);
-                // the residual itself is known to a few times the machine epsilon
+                // The solver and this test each evaluate the mirror
+                // condition to a few times the machine epsilon; 8 epsilon
+                // covers both.
                 const real_t roundoff = 8*std::numeric_limits<real_t>::epsilon()/std::abs(slope);
                 if (distance > tolerance + roundoff)
-                    withinTolerance = false;
+                    failed = std::max(failed, distance);
                 worst = std::max(worst, distance);
             }
         }
     }
 
-    if (!withinTolerance) {
-        PrintError("A stored bounce point is %.3e off the root of the mirror condition in theta.", worst);
+    if (failed > 0) {
+        PrintError("A stored bounce point is %.3e off the root of the mirror condition in theta.", failed);
         return false;
     }
     PrintOK("Stored bounce points solve the mirror condition to %.1e in theta.", worst);
