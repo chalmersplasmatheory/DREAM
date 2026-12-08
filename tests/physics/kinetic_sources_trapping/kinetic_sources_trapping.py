@@ -80,10 +80,15 @@ def run(args):
             continue
 
         # largest |f| among the V' > 0 cells at each radius and momentum.
-        # Far above the momenta the source reaches, f underflows, and a
-        # relative error has no meaning below FLOOR.
+        # Far above the momenta the source reaches, f underflows. The solve
+        # then leaves absolute errors of about the smallest normal number,
+        # which exceed the relative tolerance where scale is below FLOOR.
         scale = np.array([np.amax(np.abs(f[ir,~ignorable[ir],:]), axis=0) for ir in range(f.shape[0])])
         FLOOR = np.finfo(float).tiny/np.finfo(float).eps
+        if not np.any(scale > FLOOR):
+            dreamtests.print_error(f"{source}: f_re underflows at every momentum, so the test checks nothing.")
+            success = False
+            continue
 
         err, Smin = 0, np.inf
         for ir, j in zip(*np.nonzero(ignorable)):
