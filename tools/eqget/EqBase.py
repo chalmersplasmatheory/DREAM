@@ -701,7 +701,10 @@ class EqBase:
         # psi has its extremum on the axis: a minimum if it rises towards the
         # boundary, a maximum otherwise. The direction depends on the sign
         # of the plasma current, not only on the COCOS convention.
-        s = np.sign(self.psi_bdry - self.psi_axis)
+        # Normalised, so that the stopping tolerance of the minimiser does
+        # not depend on the size of psi.
+        dpsi = self.psi_bdry - self.psi_axis
+        s = 1/dpsi if dpsi != 0 else 0
 
         if tuple(int(v) for v in scipy.__version__.split('.')[:2]) >= (1, 9):
             def jac(x):
