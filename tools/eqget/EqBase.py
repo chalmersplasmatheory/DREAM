@@ -522,9 +522,9 @@ class EqBase:
         if override_psilim:
             self.psi_axis = self.psi(*self.opoint)
             if override_psilim == True:
-                eps = 2e-4 * np.sign(self.psi_bdry)
+                eps = 2e-4 * np.sign(self.psi_bdry - self.psi_axis)
             else:
-                eps = override_psilim * np.sign(self.psi_bdry)
+                eps = override_psilim * np.sign(self.psi_bdry - self.psi_axis)
 
             self.psi_bdry = self.psi(self.rplas[0], self.zplas[0]) - eps
 
@@ -685,19 +685,18 @@ class EqBase:
         """
         Locate the (R, Z) coordinates of the O-point.
         """
-        cocos = self.cocos()
-        sBp = cocos['sigma_Bp']
+        s = np.sign(self.psi_bdry - self.psi_axis)  # determines whether O-point sits at max/min psi
 
         if scipy.__version__ >= '1.9.0':
             def jac(x):
                 dpsi_dx = self.psi.partial_derivative(1, 0)
                 dpsi_dy = self.psi.partial_derivative(0, 1)
 
-                return np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
+                return s * np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
         else:
             jac = None
 
-        res = scipy.optimize.minimize(lambda x : self.psi(*x)*sBp, x0=(self.R0, self.Z0), jac=jac)
+        res = scipy.optimize.minimize(lambda x : self.psi(*x) * s, x0=(self.R0, self.Z0), jac=jac)
 
         if res.success:
             return res.x
