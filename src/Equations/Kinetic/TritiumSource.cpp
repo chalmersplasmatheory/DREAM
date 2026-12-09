@@ -146,6 +146,12 @@ real_t TritiumSource::GetSourceFunction(len_t ir, len_t i, len_t j){
         }  
         return scaleFactor * EvaluateTotalTritiumNumber(pc);
     }
+
+    // Negative-pitch trapped cells have V' = 0, and their rows only mirror f
+    // (PXiInternalTrapping). Like ParticleSourceTerm, add no source there.
+    if(grid->IsNegativePitchTrappedIgnorableCell(ir, j))
+        return 0;
+
     len_t offset = 0;
     for(len_t iir = 0; iir < ir; iir++)
         offset += n1[iir]*n2[iir];
