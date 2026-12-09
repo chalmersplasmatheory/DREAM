@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import re
 from scipy.constants import mu_0
-from scipy.interpolate import CubicSpline, InterpolatedUnivariateSpline, RectBivariateSpline
+from scipy.interpolate import InterpolatedUnivariateSpline, RectBivariateSpline
 import scipy.optimize
 
 
@@ -150,40 +150,46 @@ class EqBase:
             raise ValueError(msg)
 
         if theta is not None:
-            _theta = np.arctan2(R-self.R0, Z-self.Z0)
-            #_theta[-1] = _theta[0] + 2*np.pi
-            i = -1
-            while _theta[i] < 0:
-                _theta[i] += 2*np.pi
-                i -= 1
+            # Geometric angle about (R0, Z0), from +Z towards +R. Unwrap it,
+            # since the contour can start anywhere, also across the jump of
+            # arctan2 below the axis, and run in either direction.
+            _theta = np.unwrap(np.arctan2(R-self.R0, Z-self.Z0))
+            if _theta[-1] < _theta[0]:
+                _theta, R, Z = _theta[::-1], R[::-1], Z[::-1]
+            if not np.isclose(_theta[-1]-_theta[0], 2*np.pi):
+                raise ValueError(f'The flux surface psi_n={psi_n} does not encircle (R0, Z0) once.')
 
-            for i in range(1, _theta.size):
-                # The contour finding routine may sometimes give us the
-                # same point multiple times, so we have to remove them
-                # manually...
-                if _theta[i] == _theta[i-1]:
-                    _tt = np.zeros((_theta.size-1,))
-                    _tt[:i] = _theta[:i]
-                    _tt[i:] = _theta[(i+1):]
+            # The contour finding routine may give the same point more than
+            # once, or two points a roundoff apart where the level equals a
+            # grid value. A surface that is not star-shaped about (R0, Z0)
+            # cannot be described by this angle.
+            dtheta = np.diff(_theta)
+            tol = 1e-12
+            if np.any(dtheta < -tol):
+                raise ValueError(f'The flux surface psi_n={psi_n} is not star-shaped about (R0, Z0).')
+            keep = np.concatenate(([True], dtheta > tol))
+            _theta, R, Z = _theta[keep], R[keep], Z[keep]
 
-                    _r = np.zeros((_theta.size-1,))
-                    _r[:i] = R[:i]
-                    _r[i:] = R[(i+1):]
-
-                    _z = np.zeros((_theta.size-1,))
-                    _z[:i] = Z[:i]
-                    _z[i:] = Z[(i+1):]
-
-                    _theta = _tt
-                    R = _r
-                    Z = _z
+            # The contour is linear in psi_n between grid nodes and lies
+            # off the level by up to a few 1e-3. Start from its minor
+            # radius, linear in the angle, and move each point along its
+            # ray from (R0, Z0) onto the level of the psi spline.
+            t = theta+np.pi/2
+            s, c = np.sin(t), np.cos(t)
+            r = np.interp(t, _theta, np.hypot(R-self.R0, Z-self.Z0), period=2*np.pi)
+            dpsi = self.psi_bdry - self.psi_axis
+            # psi_n carries the roundoff of psi, which exceeds 1e-12 when
+            # |psi| is large compared to dpsi.
+            tol = max(1e-12, 16*np.finfo(float).eps*max(abs(self.psi_axis), abs(self.psi_bdry))/abs(dpsi))
+            for _ in range(60):
+                R, Z = self.R0 + r*s, self.Z0 + r*c
+                f = (self.psi(R, Z, grid=False)-self.psi_axis)/dpsi - psi_n
+                if np.amax(np.abs(f)) < tol:
                     break
-
-            _R = CubicSpline(_theta, R, bc_type='periodic')
-            _Z = CubicSpline(_theta, Z, bc_type='periodic')
-
-            R = _R(theta+np.pi/2)
-            Z = _Z(theta+np.pi/2)
+                df = (self.psi(R, Z, dx=1, grid=False)*s + self.psi(R, Z, dy=1, grid=False)*c)/dpsi
+                r = r - f/df
+            else:
+                raise ValueError(f'The flux surface psi_n={psi_n} could not be placed on its level.')
 
         return R, Z
 
@@ -516,8 +522,10 @@ class EqBase:
             self.rplas = []
             self.zplas = []
 
-        # Locate O-point
+        # Locate O-point. The axis given in the file can be off, and the
+        # flux surfaces are traced and written about (R0, Z0).
         self.opoint = self.find_o_point()
+        self.R0, self.Z0 = float(self.opoint[0]), float(self.opoint[1])
 
         if override_psilim:
             self.psi_axis = self.psi(*self.opoint)
@@ -558,12 +566,11 @@ class EqBase:
 
         rho = rho / rho[-1]
 
-        R_major[0] = R_major[1] + psi_n[1] * (R_major[2]-R_major[1]) / (psi_n[2]-psi_n[1])
+        # The surface psi_n = 0 is the magnetic axis
+        R_major[0] = self.R0
 
         self.rho = InterpolatedUnivariateSpline(psi_n, rho)
         self.R_major = InterpolatedUnivariateSpline(psi_n, R_major)
-
-        self.R0 = self.R_major(0)
 
 
     def plot_psi(self, ax=None, normalized=False, bdry=True, wall=True, opoint=True):
@@ -659,13 +666,19 @@ class EqBase:
         psi_n = np.linspace(0, 1, npsi+1)[1:]
 
         Rp, Zp = self.R0, self.Z0
-        psi_apRp = 2*np.pi * self.psi(Rp+self.rho(psi_n), self.Z0) * self.a_minor / Rp
 
         ptx = np.zeros((psi_n.size, ntheta))
         pty = np.zeros((psi_n.size, ntheta))
         for i in range(npsi):
             ptx[i,:], pty[i,:] = self.get_flux_surface(psi_n[i], theta=theta)
 
+        # DREAM divides psi_apRp by the outboard minor radius of the last
+        # surface (ptx at theta = 0) and expects 2*pi*psi/Rp, with psi the
+        # poloidal flux per radian, taken where ptx is (COCOS >= 11 stores
+        # the total flux)
+        psi = self.psi(ptx[:,0], pty[:,0], grid=False)
+        psi /= (2*np.pi)**self.cocos()['exp_Bp']
+        psi_apRp = 2*np.pi * psi * (ptx[-1,0]-Rp) / Rp
 
         ptBx = self.get_Br(ptx, pty)
         ptBy = self.get_Bz(ptx, pty)
@@ -685,19 +698,24 @@ class EqBase:
         """
         Locate the (R, Z) coordinates of the O-point.
         """
-        cocos = self.cocos()
-        sBp = cocos['sigma_Bp']
+        # psi has its extremum on the axis: a minimum if it rises towards the
+        # boundary, a maximum otherwise. The direction depends on the sign
+        # of the plasma current, not only on the COCOS convention.
+        # Normalised, so that the stopping tolerance of the minimiser does
+        # not depend on the size of psi.
+        dpsi = self.psi_bdry - self.psi_axis
+        s = 1/dpsi if dpsi != 0 else 0
 
-        if scipy.__version__ >= '1.9.0':
+        if tuple(int(v) for v in scipy.__version__.split('.')[:2]) >= (1, 9):
             def jac(x):
                 dpsi_dx = self.psi.partial_derivative(1, 0)
                 dpsi_dy = self.psi.partial_derivative(0, 1)
 
-                return np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
+                return s*np.array([dpsi_dx(*x), dpsi_dy(*x)]).flatten()
         else:
             jac = None
 
-        res = scipy.optimize.minimize(lambda x : self.psi(*x)*sBp, x0=(self.R0, self.Z0), jac=jac)
+        res = scipy.optimize.minimize(lambda x : self.psi(*x)*s, x0=(self.R0, self.Z0), jac=jac)
 
         if res.success:
             return res.x
