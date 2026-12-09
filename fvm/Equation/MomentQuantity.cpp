@@ -7,7 +7,7 @@
 #include "DREAM/Constants.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 
-#include <iostream>
+#include <algorithm>
 
 using namespace DREAM::FVM;
 
@@ -71,51 +71,27 @@ void MomentQuantity::AllocateDiffIntegrand(){
 
 
 
-/**
- * Returns the momentum grid spacing dp at momentum p0
- */
-real_t FindThresholdStep(real_t p0, MomentumGrid *mg){
-    const real_t *p = mg->GetP1();
-    for(len_t i=0; i<mg->GetNp1(); i++)
-        if(p[i]>p0)
-            return mg->GetDp1(i);
-    return p0 - mg->GetP1(mg->GetNp1()-1); // what else to do if p0 is outside the grid? 
-}
+namespace {
+    // Vary the smooth gate width continuously between adjacent cell centres.
+    // Extend the first and last widths as constants off-grid.
+    real_t FindThresholdStep(real_t p0, MomentumGrid *mg, real_t *slope = nullptr) {
+        const len_t np = mg->GetNp1();
+        const real_t *p = mg->GetP1();
+        const real_t *dp = mg->GetDp1();
+        if (slope)
+            *slope = 0;
+        if (p0 <= p[0])
+            return dp[0];
+        if (p0 >= p[np-1])
+            return dp[np-1];
 
-/**
- * Helper function to evaluate the ThresholdEnvelope function 
- * as well as its derivative with respect to the threshold 
- * momentum "p0" in the MIN_THERMAL mode. Interpolates in the
- * solution to obtain the same accuracy as the midpoint rule
- * in the cell containing the threshold.
- */
-real_t EvaluateMinThermalInterpolationEnvelope(len_t i, real_t p0, MomentumGrid *mg, real_t *dedp0=nullptr){
-    const real_t 
-        p   = mg->GetP1(i),
-        p_u = mg->GetP1_f(i+1),
-        p_l = mg->GetP1_f(i),
-        dp  = mg->GetDp1(i),
-        p_ll = (i>0) ? mg->GetP1_f(i-1) : 0;
-    
-    bool p0InThisCell = p0 > p_l && p0 < p_u;
-    bool p0InNearestCell = p0 > p_ll && p0 < p_l;
-    if(p0InThisCell){ // p0 in cell below
-        real_t p32 = (i<mg->GetNp1()-1) ? mg->GetP1(i+1) : p_u;
-        real_t q = 0.5*(p0+p_u); // midpoint p 
-        if(dedp0 != nullptr)
-            *dedp0 = -1.0/dp * (p32 - q)/(p32 - p) - 0.5*(p_u-p0)/(dp*(p32 - p));
-        return (p_u-p0)/dp * (p32 - q)/(p32 - p);
-    } else if(p0InNearestCell){
-        real_t p12 = mg->GetP1(i-1);
-        real_t q = 0.5*(p0+p_l); // midpoint p 
-        if(dedp0 != nullptr)
-            *dedp0 = -1.0/dp * (q - p12) / (p - p12) + 0.5*(p_l-p0)/(dp*(p - p12));
-        return (p_l-p0)/dp * (q - p12) / (p - p12);
-    }
-    else{
-        if(dedp0 != nullptr)
-            *dedp0 = 0;
-        return 0;
+        const len_t i = std::upper_bound(p, p+np, p0) - p - 1;
+        const real_t spacing = p[i+1] - p[i];
+        const real_t t = (p0 - p[i]) / spacing;
+        const real_t widthChange = dp[i+1] - dp[i];
+        if (slope)
+            *slope = 6*t*(1-t)*widthChange / spacing;
+        return dp[i] + t*t*(3-2*t)*widthChange;
     }
 }
 
@@ -158,25 +134,8 @@ real_t MomentQuantity::ThresholdEnvelope(len_t i, real_t pThreshold, pThresholdM
             return fracCellInRegion;
         }
         case P_THRESHOLD_MODE_MIN_THERMAL:{
-            real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
-
-            /*
-            real_t fracCellInRegion = 0;
-            if(p_l>=p0)
-                fracCellInRegion=1;
-            else if(p_u>=p0)
-                fracCellInRegion = (p_u-p0)/(p_u-p_l);
-            return fracCellInRegion;
-            */
-            /* HIGHER-ORDER METHOD WHICH APPEARS TO BE UNSTABLE -- JACOBIAN ERROR?
-            */
-           real_t envelope = 0;            
-            if(p0<=p_l)
-                envelope = 1;
-
-            envelope += EvaluateMinThermalInterpolationEnvelope(i, p0, mg);
-            return envelope;
-            //s*/
+            const real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
+            return std::clamp((p_u-p0)/(p_u-p_l), real_t(0), real_t(1));
         }
         case P_THRESHOLD_MODE_MIN_THERMAL_SMOOTH:{
             real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
@@ -194,13 +153,8 @@ real_t MomentQuantity::ThresholdEnvelope(len_t i, real_t pThreshold, pThresholdM
             return fracCellInRegion;
         }
         case P_THRESHOLD_MODE_MAX_THERMAL:{
-            real_t fracCellInRegion = 0;
-            real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV); 
-            if(p_u<=p0)
-                fracCellInRegion=1;
-            else if(p_l<p0)
-                fracCellInRegion = (p0-p_l)/(p_u-p_l);
-            return fracCellInRegion;
+            const real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
+            return 1-std::clamp((p_u-p0)/(p_u-p_l), real_t(0), real_t(1));
         }
         case P_THRESHOLD_MODE_MAX_THERMAL_SMOOTH:{
             real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
@@ -216,101 +170,37 @@ real_t MomentQuantity::ThresholdEnvelope(len_t i, real_t pThreshold, pThresholdM
 }
 
 /**
- * Returns the jacobian with respect to Tcold[ir] of the smooth threshold functions
- * XXX: Assumes p-xi grids
+ * Differentiate the thermal momentum gate with respect to local Tcold.
+ * At a sharp face use the one-sided slope approached from lower momentum.
  */
-real_t MomentQuantity::DiffThresholdEnvelope(len_t ir, len_t i){
-    if(!this->hasThreshold)
+real_t MomentQuantity::DiffThresholdEnvelope(len_t ir, len_t i) {
+    if (!hasThreshold || !HasMovingThreshold())
         return 0;
+
     MomentumGrid *mg = fGrid->GetMomentumGrid(ir);
-    const real_t Tcold = unknowns->GetUnknownData(id_Tcold)[ir];        
-    const real_t p = mg->GetP1(i);
-    switch(pMode){
-        case P_THRESHOLD_MODE_MIN_THERMAL:{
-            const real_t pTe = sqrt(2*Tcold/Constants::mc2inEV);
-            real_t p0 = pThreshold * pTe;
+    const real_t Tcold = unknowns->GetUnknownData(id_Tcold)[ir];
+    if (Tcold <= 0)
+        return 0;
+    const real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
+    const real_t dp0dT = p0/(2*Tcold);
+    const real_t sign = (pMode == P_THRESHOLD_MODE_MAX_THERMAL
+        || pMode == P_THRESHOLD_MODE_MAX_THERMAL_SMOOTH) ? 1 : -1;
 
-            /*
-            real_t dp0 = p0/(2*Tcold);
-            const real_t   
-                p_u = mg->GetP1_f(i+1),
-                p_l = mg->GetP1_f(i);
-            real_t fracCellInRegion = 0;
-            if(p_l<p0 && p_u>=p0)
-                fracCellInRegion = -dp0/(p_u-p_l);
-            return fracCellInRegion;
-            */
-
-            /* HIGHER-ORDER METHOD WHICH SEEMS TO BE UNSTABLE -- JACOBIAN ERROR?
-            */
-            real_t dedp0;
-            EvaluateMinThermalInterpolationEnvelope(i, p0, mg, &dedp0);
-            real_t dp0dT = p0 * 0.5/Tcold;
-            return dp0dT*dedp0;
-            //*/
-        }
-        case P_THRESHOLD_MODE_MIN_THERMAL_SMOOTH:{
-            // XXX: assumes p-xi grid
-            real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
-            real_t dp = FindThresholdStep(p0, mg);
-            real_t x = (p-p0)/(smoothEnvelopeStepWidth*dp);
-            real_t chx = std::cosh(x);
-            if(chx>sqrt(std::numeric_limits<real_t>::max()))
-                return 0;
-            else
-                return -p0/(4*Tcold*smoothEnvelopeStepWidth*dp*chx*chx);
-        }
-        case P_THRESHOLD_MODE_MAX_THERMAL:{
-            const real_t pTe = sqrt(2*Tcold/Constants::mc2inEV);
-            real_t p0 = pThreshold * pTe;
-            real_t dp0 = pThreshold/(Constants::mc2inEV * pTe); 
-            const real_t   
-                p_u = mg->GetP1_f(i+1),
-                p_l = mg->GetP1_f(i);
-            real_t fracCellInRegion = 0;
-            if(p_l<p0 && p_u>=p0)
-                fracCellInRegion = dp0/(p_u-p_l);
-            return fracCellInRegion;
-        }
-        case P_THRESHOLD_MODE_MAX_THERMAL_SMOOTH:{
-            // XXX: assumes p-xi grid
-            const real_t Tcold = unknowns->GetUnknownData(id_Tcold)[ir];
-            real_t p0 = pThreshold * sqrt(2*Tcold/Constants::mc2inEV);
-            real_t dp = FindThresholdStep(p0, mg);
-            real_t x = (p-p0)/(smoothEnvelopeStepWidth*dp);
-            real_t chx = std::cosh(x);
-            if(chx>sqrt(std::numeric_limits<real_t>::max()))
-                return 0;
-            else
-                return p0/(4*Tcold*smoothEnvelopeStepWidth*dp*chx*chx);
-        }
-        default:
-            return 0;
+    if (pMode == P_THRESHOLD_MODE_MIN_THERMAL || pMode == P_THRESHOLD_MODE_MAX_THERMAL) {
+        const real_t lower = mg->GetP1_f(i), upper = mg->GetP1_f(i+1);
+        return (lower < p0 && p0 <= upper) ? sign*dp0dT/(upper-lower) : 0;
     }
 
+    real_t widthSlope;
+    const real_t dp = FindThresholdStep(p0, mg, &widthSlope);
+    const real_t x = (mg->GetP1(i)-p0)/(smoothEnvelopeStepWidth*dp);
+    const real_t tanhX = std::tanh(x);
+    return sign*dp0dT*(1-tanhX*tanhX)*(1+smoothEnvelopeStepWidth*x*widthSlope)
+        / (2*smoothEnvelopeStepWidth*dp);
 }
 
-/**
- * Adds the jacobian of the envelope to the integrand jacobian.
- */
-void MomentQuantity::AddDiffEnvelope(){
-    len_t offset=0;
-    for(len_t ir=0; ir<fGrid->GetNr(); ir++){
-        MomentumGrid *mg = fGrid->GetMomentumGrid(ir);
-        len_t np1 = mg->GetNp1();
-        len_t np2 = mg->GetNp2();
-        for(len_t i=0;i<np1;i++){
-            real_t de = DiffThresholdEnvelope(ir,i);
-            real_t e = ThresholdEnvelope(ir,i);
-            if(!(de&&e))
-                continue;
-            for(len_t j=0; j<np2; j++){
-                len_t ind = offset + np1*j + i;
-                diffIntegrand[ind] += (de/e) * integrand[ind];
-            }
-        }
-        offset += np1*np2;
-    }
+bool MomentQuantity::HasMovingThreshold() const {
+    return hasThreshold && pMode != P_THRESHOLD_MODE_MIN_MC && pMode != P_THRESHOLD_MODE_MAX_MC;
 }
 
 /**
@@ -336,12 +226,13 @@ bool MomentQuantity::SetJacobianBlock(
     // Add off-diagonal contributions from fluid quantities
     ResetDiffIntegrand();
     SetDiffIntegrand(derivId);
-    if(derivId==id_Tcold)
-        AddDiffEnvelope();
+    const bool differentiateEnvelope = derivId == id_Tcold;
     
     len_t offset_n = 0;
+    #define DIFF_ENVELOPE (differentiateEnvelope ? DiffThresholdEnvelope(ir,i) : 0)
     #define X(ID,V) \
-        VAL += (V)*f[offset+(ID)]*diffIntegrand[offset_n + (ID)];
+        VAL += (V)*f[offset+(ID)]*(envelope*diffIntegrand[offset_n + offset + (ID)] \
+            + diffEnvelope*integrand[offset+(ID)]);
     #define ApplyX(IR) \
         IND = (IR) + n*nr; \
         jac->SetRow((IR), 1, &IND, &VAL); \
@@ -354,6 +245,7 @@ bool MomentQuantity::SetJacobianBlock(
     }
     #undef ApplyX
     #undef X
+    #undef DIFF_ENVELOPE
 
     return true;
 }
@@ -368,7 +260,7 @@ bool MomentQuantity::SetJacobianBlock(
 void MomentQuantity::SetMatrixElements(Matrix *mat, real_t*) {
     #define X(ID,V) \
         IND_ARR[N_IND] = offset + (ID); \
-        VAL_ARR[N_IND]= (V) * integrand[offset + (ID)]; \
+        VAL_ARR[N_IND]= (V) * envelope * integrand[offset + (ID)]; \
         N_IND++; 
     #define ApplyX(IR) \
         mat->SetRow((IR),N_IND,IND_ARR, VAL_ARR); \
@@ -393,7 +285,7 @@ void MomentQuantity::SetMatrixElements(Matrix *mat, real_t*) {
  *      this operator.
  */
 void MomentQuantity::SetVectorElements(real_t *vec, const real_t *f) {
-    #define X(ID,V) vec[ir] += f[offset+(ID)] * integrand[offset+(ID)] * (V);
+    #define X(ID,V) vec[ir] += f[offset+(ID)] * integrand[offset+(ID)] * envelope * (V);
     #define ApplyX(IR) {}; // do nothing
     #   include "MomentQuantity.setel.cpp"
     #undef ApplyX
