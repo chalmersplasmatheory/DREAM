@@ -160,14 +160,14 @@ void MollerDeltaAngleKernel::EvaluateXiStarRangeOnGrids(real_t &xiStarMin, real_
 // momentum-cell pairs that contribute to the knock-on source.
 //
 // Chiu–Harvey: the outgoing pitch of a pole is +xi_star or -xi_star where
-// B = Bmin, so in a cylinder its column is the indicator of the cell that
-// contains that pitch. It is constant in xi_star between outgoing pitch
-// faces and jumps at each of them. With uniform slices only, a cell
-// narrower than their spacing can lie between two slices and never
-// receive births (DREAM-LLM-issues KO-03). Adding a slice just below and
-// just above every face in the range makes linear interpolation exact in
-// a cylinder: the two slices around any xi_star then lie in its own cell.
-// In a torus the column varies continuously, and the face slices resolve
+// B = Bmin, so in a cylindrical plasma, its column is the indicator of 
+// the cell that contains that pitch. It is constant in xi_star between 
+// outgoing pitch faces and jumps at each of them. With uniform slices only, 
+// a cell narrower than their spacing can lie between two slices and never
+// receive births. Adding a slice just below and just above every face in 
+// the range makes linear interpolation exact in the cylindrical limit: the 
+// two slices around any xi_star then lie in its own cell. In toroidal 
+// geometry the column varies continuously, and the face slices resolve
 // it on the scale of the outgoing cells.
 void MollerDeltaAngleKernel::BuildXiStarTabulationGrid() {
     EvaluateXiStarRangeOnGrids(xiStarMin, xiStarMax);
