@@ -944,7 +944,7 @@ void SPIHandler::CalculateRCld(){
             // Very approximate. 
             // Could be improved based on the Parks 2005 paper, 
             // but the scaling given there does not agree with more advanced studies (eg Legnyel et al, NF 1999)
-            rCld[ip]=10*pow(Yp[ip],3.0/5.0);
+            rCld[ip]=10*pow(std::abs(Yp[ip]),3.0/5.0);
         }
     }
 }
