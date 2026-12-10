@@ -265,11 +265,11 @@ bool MollerDeltaAngleKernel::CheckMDK_GridRebuilt() {
 }
 
 /**
- * Chiu–Harvey in a cylinder: the births of every momentum pair belong in
- * the single outgoing pitch cell that contains +xi_star (or -xi_star for
- * the negative pole), also where that cell is much narrower than the
- * spacing of the uniform xi_star slices (DREAM-LLM-issues KO-03). Three
- * uniform slices, and cells down to 5e-4 wide near xi = +-1.
+ * Chiu–Harvey in the cylindrical limit: the births of every momentum pair 
+ * belong in the single outgoing pitch cell that contains +xi_star (or -xi_star 
+ * for the negative pole), also where that cell is much narrower than the
+ * spacing of the uniform xi_star slices. Three uniform slices, and cells 
+ * down to 5e-4 wide near xi = +-1.
  */
 bool MollerDeltaAngleKernel::CheckMDK_ChiuHarveyNarrowCells() {
     const real_t positive[] = {0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,0.95,0.97,0.98,0.985,
