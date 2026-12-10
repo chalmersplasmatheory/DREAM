@@ -26,9 +26,13 @@ class MollerDeltaAngleKernel {
     OptionConstants::boltzmann_model model;
 
 
-    // xi_star tabulation grid
+    // xi_star tabulation grid: nXiStarsTabulate uniform slices, plus (in
+    // Chiu–Harvey mode) one slice on either side of every outgoing pitch
+    // face in the tabulated range. Sorted, strictly increasing.
     real_t xiStarMin = 0, xiStarMax = 1, dXiStar = 1;
     real_t *xiStarsTab = nullptr;
+    len_t nSlices = 0;
+    bool uniformSlices = true;
     bool hasActivePairs = false;
 
     // Each slice stores NxiK entries per primary column.
@@ -63,7 +67,7 @@ class MollerDeltaAngleKernel {
 
     bool UsesChiuHarvey() const { return model == OptionConstants::BOLTZMANN_MODEL_CHIU_HARVEY; }
     len_t GetPrimaryPitchColumns(len_t ir) const { return UsesChiuHarvey() ? 2 : gridP->GetNp2(ir); }
-    len_t GetPitchScratchSize() const { return nXiStarsTabulate * GetPrimaryPitchColumns(0); }
+    len_t GetPitchScratchSize() const { return nSlices * GetPrimaryPitchColumns(0); }
 
     // In Chiu–Harvey mode, each momentum has weights for the +1 and -1 poles, in that order.
     void AccumulatePitch(

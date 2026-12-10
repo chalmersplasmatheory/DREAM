@@ -9,6 +9,7 @@
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/Equations/Kinetic/MollerDeltaAngleKernel.hpp"
 #include "DREAM/Equations/Kinetic/MollerEnergyKernel.hpp"
+#include "FVM/Grid/CylindricalRadialGridGenerator.hpp"
 #include "KnockOnTestGrid.hpp"
 
 using namespace DREAMTESTS::_DREAM;
@@ -23,6 +24,19 @@ real_t ScatteringCosine(const DREAM::FVM::Grid *target, const DREAM::FVM::Grid *
         DREAM::KnockOnUtilities::Kinematics::MaximumKnockOnMomentum(p1));
     return DREAM::KnockOnUtilities::Kinematics::EvaluateXiStar(
         std::clamp(mgK->GetP1(i),lower,upper),p1);
+}
+
+// Cylindrical p-xi grid with the given pitch faces.
+KnockOnTest::OwnedGrid CylindricalGrid(const std::vector<real_t>& faces, len_t np, real_t pMax) {
+    using namespace DREAM::FVM;
+    auto *radial = new RadialGrid(new CylindricalRadialGridGenerator(1,1));
+    auto *momentum = new PXiGrid::PXiMomentumGrid(new PXiGrid::MomentumGridGenerator(
+        new PXiGrid::PUniformGridGenerator(np,0,pMax),
+        new PXiGrid::XiCustomGridGenerator(faces.data(),faces.size()-1)
+    ),0,radial);
+    KnockOnTest::OwnedGrid grid(new Grid(radial,momentum));
+    grid->Rebuild(0);
+    return grid;
 }
 }
 
@@ -51,6 +65,12 @@ bool MollerDeltaAngleKernel::Run(bool) {
     else {
         success = false;
         PrintError("Angle-table rebuild regression failed.");
+    }
+    if (CheckMDK_ChiuHarveyNarrowCells())
+        PrintOK("Chiu-Harvey poles land in their own pitch cell on a grid with narrow cells.");
+    else {
+        success = false;
+        PrintError("Chiu-Harvey narrow-cell test failed.");
     }
     return success;
 }
@@ -242,4 +262,69 @@ bool MollerDeltaAngleKernel::CheckMDK_GridRebuilt() {
         mass += target->GetMomentumGrid(0)->GetDp2(j)*after[j];
     }
     return std::abs(mass-6)<1e-12;
+}
+
+/**
+ * Chiu–Harvey in a cylinder: the births of every momentum pair belong in
+ * the single outgoing pitch cell that contains +xi_star (or -xi_star for
+ * the negative pole), also where that cell is much narrower than the
+ * spacing of the uniform xi_star slices (DREAM-LLM-issues KO-03). Three
+ * uniform slices, and cells down to 5e-4 wide near xi = +-1.
+ */
+bool MollerDeltaAngleKernel::CheckMDK_ChiuHarveyNarrowCells() {
+    const real_t positive[] = {0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,0.95,0.97,0.98,0.985,
+        0.99,0.993,0.995,0.997,0.998,0.999,0.9995,1};
+    const len_t nPositive = sizeof(positive)/sizeof(positive[0]);
+    std::vector<real_t> faces;
+    for (len_t j=nPositive; j-->0;) faces.push_back(-positive[j]);
+    faces.push_back(0);
+    for (len_t j=0; j<nPositive; ++j) faces.push_back(positive[j]);
+    const len_t nxi = faces.size()-1;
+
+    const real_t cutoff = 0.1;
+    KnockOnTest::OwnedGrid target(CylindricalGrid(faces,40,200));
+    KnockOnTest::OwnedGrid primary(CylindricalGrid(faces,60,500));
+    DREAM::MollerEnergyKernel energy(target.get(),primary.get(),cutoff);
+    DREAM::MollerDeltaAngleKernel angle(target.get(),primary.get(),cutoff,3,8,4,
+        DREAM::OptionConstants::BOLTZMANN_MODEL_CHIU_HARVEY);
+    const auto *mgK = target->GetMomentumGrid(0);
+
+    real_t lo=1, hi=0;
+    for (len_t i=0; i<mgK->GetNp1(); ++i) for (len_t k=0; k<primary->GetMomentumGrid(0)->GetNp1(); ++k) {
+        if (energy.DifferentialCS(i,k)==0) continue;
+        const real_t chi = ScatteringCosine(target.get(),primary.get(),i,k,cutoff);
+        lo = std::min(lo,chi); hi = std::max(hi,chi);
+    }
+    const real_t spacing = (hi-lo)/2;
+
+    len_t narrowHits = 0;
+    std::vector<real_t> output(nxi);
+    for (len_t i=0; i<mgK->GetNp1(); ++i) for (len_t k=0; k<primary->GetMomentumGrid(0)->GetNp1(); ++k) {
+        if (energy.DifferentialCS(i,k)==0) continue;
+        const real_t chi = ScatteringCosine(target.get(),primary.get(),i,k,cutoff);
+        bool onFace = false;
+        for (real_t f : faces) onFace |= std::abs(std::abs(f)-chi) < 1e-9;
+        if (onFace) continue;
+        for (int pole : {+1,-1}) {
+            real_t weights[2] = {pole>0 ? 1. : 0., pole>0 ? 0. : 1.};
+            std::fill(output.begin(),output.end(),0);
+            angle.AccumulatePitch(0,i,k,weights,1,output.data());
+            const real_t xi = pole*chi;
+            len_t cell = 0;
+            while (cell+1<nxi && mgK->GetP2_f(cell+1)<xi) ++cell;
+            for (len_t j=0; j<nxi; ++j) {
+                const real_t births = mgK->GetDp2(j)*output[j];
+                const real_t expected = j==cell ? 1 : 0;
+                if (!std::isfinite(births) || std::abs(births-expected)>1e-12) {
+                    PrintError("Chiu-Harvey pole %+d: i=%ld k=%ld xi_star=%.10f expected all births "
+                        "in cell %ld [%g, %g], got %g in cell %ld.", pole,(long)i,(long)k,chi,
+                        (long)cell,mgK->GetP2_f(cell),mgK->GetP2_f(cell+1),births,(long)j);
+                    return false;
+                }
+            }
+            narrowHits += mgK->GetDp2(cell) < spacing/10;
+        }
+    }
+    // The pairs must reach the narrow cells for the test to mean anything.
+    return narrowHits > 0;
 }

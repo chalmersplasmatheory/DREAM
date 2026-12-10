@@ -158,6 +158,17 @@ void MollerDeltaAngleKernel::EvaluateXiStarRangeOnGrids(real_t &xiStarMin, real_
 
 // Tabulate the kinematic delta over the range of xi_star reached by
 // momentum-cell pairs that contribute to the knock-on source.
+//
+// Chiu–Harvey: the outgoing pitch of a pole is +xi_star or -xi_star where
+// B = Bmin, so in a cylinder its column is the indicator of the cell that
+// contains that pitch. It is constant in xi_star between outgoing pitch
+// faces and jumps at each of them. With uniform slices only, a cell
+// narrower than their spacing can lie between two slices and never
+// receive births (DREAM-LLM-issues KO-03). Adding a slice just below and
+// just above every face in the range makes linear interpolation exact in
+// a cylinder: the two slices around any xi_star then lie in its own cell.
+// In a torus the column varies continuously, and the face slices resolve
+// it on the scale of the outgoing cells.
 void MollerDeltaAngleKernel::BuildXiStarTabulationGrid() {
     EvaluateXiStarRangeOnGrids(xiStarMin, xiStarMax);
     hasActivePairs = std::isfinite(xiStarMin) && std::isfinite(xiStarMax);
@@ -166,10 +177,36 @@ void MollerDeltaAngleKernel::BuildXiStarTabulationGrid() {
         xiStarMin = xiStarMax = 0;
     dXiStar = (xiStarMax - xiStarMin) / (real_t)(nXiStarsTabulate - 1);
 
-    xiStarsTab = new real_t[nXiStarsTabulate];
-    for (len_t i = 0; i < nXiStarsTabulate; ++i) {
-        xiStarsTab[i] = xiStarMin + (real_t)i * dXiStar;
+    // Faces are only added to a range of non-zero width, where the uniform
+    // slices are distinct.
+    const bool addFaces = UsesChiuHarvey() && dXiStar > 0;
+    const auto *mgK = gridK->GetMomentumGrid(0);
+    const len_t nFaces = mgK->GetNp2() + 1;
+    real_t *nodes = new real_t[nXiStarsTabulate + (addFaces ? 2*nFaces : 0)];
+    len_t n = 0;
+    for (len_t i = 0; i < nXiStarsTabulate; ++i)
+        nodes[n++] = xiStarMin + (real_t)i * dXiStar;
+    if (addFaces) {
+        for (len_t j = 0; j < nFaces; ++j) {
+            // A face at -f bounds the outgoing cells of the negative pole
+            // at xi_star = f.
+            const real_t face = std::abs(mgK->GetP2_f(j));
+            if (face <= xiStarMin || face >= xiStarMax)
+                continue;
+            nodes[n++] = std::nextafter(face, (real_t)-1);
+            nodes[n++] = std::nextafter(face, (real_t)2);
+        }
+        // Faces at +f and -f give the same slices; the end slices may
+        // coincide with a slice of a face next to the range.
+        std::sort(nodes, nodes + n);
+        n = std::unique(nodes, nodes + n) - nodes;
     }
+
+    nSlices = n;
+    uniformSlices = (nSlices == nXiStarsTabulate);
+    xiStarsTab = new real_t[nSlices];
+    std::copy(nodes, nodes + nSlices, xiStarsTab);
+    delete[] nodes;
 }
 
 void MollerDeltaAngleKernel::AllocateDeltaTables() {
@@ -183,10 +220,10 @@ void MollerDeltaAngleKernel::AllocateDeltaTables() {
         const len_t NxiK = gridK->GetNp2(ir);
         const len_t sliceSize = NxiK * GetPrimaryPitchColumns(ir);
 
-        deltaTable[ir] = new real_t *[nXiStarsTabulate];
-        deltaTableStorage[ir] = new real_t[nXiStarsTabulate * sliceSize]();
+        deltaTable[ir] = new real_t *[nSlices];
+        deltaTableStorage[ir] = new real_t[nSlices * sliceSize]();
 
-        for (len_t m = 0; m < nXiStarsTabulate; ++m) {
+        for (len_t m = 0; m < nSlices; ++m) {
             deltaTable[ir][m] = deltaTableStorage[ir] + m * sliceSize;
         }
     }
@@ -217,7 +254,7 @@ void MollerDeltaAngleKernel::TabulateDeltaMatrixOnXiStarGrid() {
         const len_t NxiK = gridK->GetNp2(ir);
         const len_t nColumns = GetPrimaryPitchColumns(ir);
 
-        for (len_t m = 0; m < nXiStarsTabulate; ++m) {
+        for (len_t m = 0; m < nSlices; ++m) {
             real_t *slice = deltaTable[ir][m];
             for (len_t l = 0; l < nColumns; ++l) {
                 real_t *column = slice + l * NxiK;
@@ -238,7 +275,7 @@ void MollerDeltaAngleKernel::TabulateDeltaMatrixOnXiStarGrid() {
 // Precompute interpolation tables for linear interpolation in delta vs xi_star.
 void MollerDeltaAngleKernel::BuildXiStarInterp() {
     const real_t inv_dXiStar = (dXiStar > 0) ? 1.0 / dXiStar : 0;
-    const len_t n = nXiStarsTabulate;  // validated >= 2
+    const len_t n = nSlices;  // >= nXiStarsTabulate, validated >= 2
 
     for (len_t ir = 0; ir < gridK->GetNr(); ++ir) {
         const auto *mgK = gridK->GetMomentumGrid(ir);
@@ -269,13 +306,20 @@ void MollerDeltaAngleKernel::BuildXiStarInterp() {
                     continue;
                 }
 
-                const real_t s = (xs - xiStarMin) * inv_dXiStar;  // in (0, n-1)
-                len_t m0 = (len_t)s;                              // floor
-                if (m0 >= n - 1) {                                // safety
-                    m0 = n - 2;
+                if (uniformSlices) {
+                    const real_t s = (xs - xiStarMin) * inv_dXiStar;  // in (0, n-1)
+                    len_t m0 = (len_t)s;                              // floor
+                    if (m0 >= n - 1) {                                // safety
+                        m0 = n - 2;
+                    }
+                    T.m0 = m0;
+                    T.w1 = s - (real_t)m0;
+                } else {
+                    // First slice above xs; xiStarMin < xs < xiStarMax, so m1 is in [1, n-1].
+                    const len_t m1 = std::upper_bound(xiStarsTab, xiStarsTab + n, xs) - xiStarsTab;
+                    T.m0 = m1 - 1;
+                    T.w1 = (xs - xiStarsTab[m1-1]) / (xiStarsTab[m1] - xiStarsTab[m1-1]);
                 }
-                T.m0 = m0;
-                T.w1 = s - (real_t)m0;
             }
         }
     }
@@ -301,7 +345,7 @@ void MollerDeltaAngleKernel::AccumulatePitchAllPrimaries(
     }
     const len_t npP = gridP->GetNp1(ir);
     AccumulateMollerPitch(npP, GetPrimaryPitchColumns(ir), gridK->GetNp2(ir),
-        nXiStarsTabulate, xiInterp[ir] + i*npP, sigma, W, deltaTable[ir], scratch, Cj);
+        nSlices, xiInterp[ir] + i*npP, sigma, W, deltaTable[ir], scratch, Cj);
 }
 
 /** Apply the same contraction to a single incident momentum cell. */
