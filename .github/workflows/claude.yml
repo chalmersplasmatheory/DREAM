@@ -30,6 +30,37 @@ jobs:
         with:
           fetch-depth: 1
 
+      # Picks the model before Claude starts, at no cost (no AI involved):
+      #   - PR only touches docs, examples, tests, build files, plotting etc. -> haiku
+      #   - PR touches physics code (equations, grids, atomic data, constants,
+      #     settings)                                                        -> sonnet
+      #   - Override by writing model:haiku, model:sonnet or model:opus in the
+      #     @claude comment, e.g. "@claude review this PR model:opus"
+      - name: Pick model
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.pull_request && github.event.issue.number || github.event.pull_request.number }}
+          BODY: ${{ github.event.comment.body || github.event.review.body || github.event.issue.body }}
+        run: |
+          model=sonnet
+          if [ -n "$PR" ]; then
+            files=$(gh pr diff "$PR" --repo "$REPO" --name-only || true)
+            echo "Changed files:"; echo "$files"
+            physics='^(src/|fvm/|include/|iface/|dreampyface/|tools/ADAS/|tools/get_adas\.py|py/DREAM/Settings/|py/DREAM/Formulas/)'
+            if [ -n "$files" ] && ! echo "$files" | grep -qE "$physics"; then
+              model=haiku
+            fi
+          fi
+          case "$BODY" in
+            *model:haiku*)  model=haiku ;;
+            *model:sonnet*) model=sonnet ;;
+            *model:opus*)   model=opus ;;
+          esac
+          echo "Using model: $model"
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
@@ -48,9 +79,7 @@ jobs:
           # or https://code.claude.com/docs/en/cli-reference for available options
           # claude_args: '--allowed-tools Bash(gh pr *)'
 
-          # Model and cost limits:
-          #   --model      sonnet = good balance (recommended), haiku = cheapest,
-          #                opus = strongest but uses the most of your plan.
-          #   --max-turns  stops a single run from going on too long.
+          # --model comes from the "Pick model" step above.
+          # --max-turns stops a single run from going on too long.
           # The inline-comment tool lets Claude comment directly on diff lines.
-          claude_args: '--model sonnet --max-turns 30 --allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          claude_args: '--model ${{ steps.pick.outputs.model }} --max-turns 30 --allowedTools "mcp__github_inline_comment__create_inline_comment"'
