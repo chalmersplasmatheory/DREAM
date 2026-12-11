@@ -31,7 +31,7 @@ namespace DREAM {
             
         bool includePRB = true;
 
-        real_t GetAtomicIonTerm(len_t ir) const;
+        real_t GetIonTerm(len_t ir) const;
         real_t GetMolecularElectronEnergyLoss(const MolecularReaction&, const real_t Te) const;
 
 		real_t *Prad;   // radiation

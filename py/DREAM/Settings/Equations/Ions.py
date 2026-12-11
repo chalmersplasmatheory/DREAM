@@ -10,6 +10,7 @@ from ... DREAMException import DREAMException
 from ... helpers import scal
 from .IonSpecies import IONS_DYNAMIC
 from .. import MolecularReactionData as reaction_data
+from ..MolecularSpecies import Nuclide, Species, ELECTRON, RUNAWAY
 
 
 # Model to use for ion heat
@@ -70,19 +71,19 @@ class Ions(UnknownQuantity):
         self.user_rates = {}
         self.typeTn = IONS_T_N_NEGLECT
 
-    def addIon(self, name, Z, iontype=IONS_PRESCRIBED, Z0=None, isotope=0, SPIMolarFraction=-1, opacity_mode=ION_OPACITY_MODE_TRANSPARENT,
+    def addIon(self, name, Z=None, iontype=IONS_PRESCRIBED, Z0=None, isotope=0, SPIMolarFraction=-1, opacity_mode=ION_OPACITY_MODE_TRANSPARENT,
         charged_diffusion_mode=ION_CHARGED_DIFFUSION_MODE_NONE, charged_prescribed_diffusion=None, rChargedPrescribedDiffusion=None, tChargedPrescribedDiffusion=None,
         neutral_diffusion_mode=ION_NEUTRAL_DIFFUSION_MODE_NONE, neutral_prescribed_diffusion=None, rNeutralPrescribedDiffusion=None, tNeutralPrescribedDiffusion=None,
         charged_advection_mode=ION_CHARGED_ADVECTION_MODE_NONE, charged_prescribed_advection=None, rChargedPrescribedAdvection=None, tChargedPrescribedAdvection=None,
         neutral_advection_mode=ION_NEUTRAL_ADVECTION_MODE_NONE, neutral_prescribed_advection=None, rNeutralPrescribedAdvection=None, tNeutralPrescribedAdvection=None,
         t_transp_expdecay_all_cs = None, t_transp_start_expdecay_all_cs = 0, diffusion_initial_all_cs = None, diffusion_final_all_cs = 0, diffusion_offset_all_cs = 0, advection_initial_all_cs = None, advection_final_all_cs = 0, advection_offset_all_cs = 0, 
-        r_expdecay_all_cs = None, t_expdecay_all_cs = None, init_equil=False, T=None, n=None, r=None, t=None, tritium=False, hydrogen=False, Tn = None):
+        r_expdecay_all_cs = None, t_expdecay_all_cs = None, init_equil=False, T=None, n=None, r=None, t=None, tritium=False, hydrogen=False, Tn = None, species=None):
 
         """
         Adds a new ion species to the plasma.
 
         :param str name:        Name by which the ion species will be referred to.
-        :param int Z:           Ion charge number (and summed nuclear charges for molecular species).
+        :param int Z:           Ion charge number (and summed nuclear charges for molecular species). Default: ``species.Z``.
         :param int isotope:            Ion mass number.
         :param int iontype:     Method to use for evolving ions in time.
         :param int Z0:          Charge state to populate (used for populating exactly one charge state for the ion).
@@ -95,7 +96,30 @@ class Ions(UnknownQuantity):
         :param numpy.ndarray t: Time grid on which the input density is defined.
         :param bool tritium:    If ``True``, the ion species is treated as Tritium.
         :param bool hydrogen:   If ``True``, the ion species is treated as Hydrogen (single proton).
+        :param species:         Composition of the species (``MolecularSpecies.Species``, e.g. ``MolecularReactionData.D``),
+                                used to match it with the molecular reactions. Default: the atom in MolecularReactionData.NUCLIDES
+                                with charge Z and mass number ``isotope`` (for Z = 1 without isotope: H if ``hydrogen``, T if
+                                ``tritium``, otherwise D). Molecules must be added with addMolecule().
         """
+        if Z is None:
+            if species is None:
+                raise EquationException(f"ions: '{name}': Either Z or species must be given.")
+            Z = species.Z
+        elif species is not None and Z != species.Z:
+            raise EquationException(f"ions: '{name}': Z = {Z} does not match the summed nuclear charges {species.Z} of {species}.")
+
+        if species is None:
+            if isotope != 0:
+                A = isotope
+            elif Z == 1:
+                A = 1 if hydrogen else 3 if tritium else 2
+            else:
+                A = None    # The only known nuclide with this Z
+
+            for nuclide in reaction_data.NUCLIDES:
+                if nuclide.Z == Z and (A is None or nuclide.A == A):
+                    species = Species({nuclide: 1})
+
         if (self.r is not None) and (r is not None) and (np.any(self.r[:] != r[:])):
             if self.r.size == 1:
                 self.changeRadialGrid(r)
@@ -128,6 +152,7 @@ class Ions(UnknownQuantity):
             advection_final_all_cs = advection_final_all_cs, advection_offset_all_cs = advection_offset_all_cs, 
             r_expdecay_all_cs = r_expdecay_all_cs, t_expdecay_all_cs = t_expdecay_all_cs,
             init_equil=init_equil, T=T, n=n, r=r, t=t, interpr=self.r, interpt=None, tritium=tritium, hydrogen=hydrogen, Tn=Tn)
+        ion.species = species
 
         self.ions.append(ion)
 
@@ -152,27 +177,17 @@ class Ions(UnknownQuantity):
             self.tNeutralPrescribedAdvection = ion.getTNeutralPrescribedAdvection()
 
 
-    def addMolecule(self, name, kind=None, Z=None, mass=None, **kwargs):
+    def addMolecule(self, name, species, **kwargs):
         """
-        Adds a new molecular species to the plasma. Z and mass default to the
-        values in MolecularReactionData.py. All other arguments are passed on
-        to addIon().
+        Adds a new molecular species to the plasma. Z and mass are summed over
+        the nuclei of the species. All other arguments are passed on to addIon().
 
-        :param str name:   Name of the molecular species.
-        :param str kind:   Kind of the molecular species (as in the molecular reactions). Default: name.
-        :param int Z:      Summed nuclear charges.
-        :param float mass: Mass of the molecule [kg].
+        :param str name: Name of the molecular species (any name).
+        :param species:  Composition of the molecule (``MolecularSpecies.Species``),
+                         e.g. ``MolecularReactionData.D2`` or ``Species({NUCLIDE_D: 2})``.
         """
-        if kind is None:
-            kind = name
-        if Z is None:
-            Z = reaction_data.SPECIES_Z[kind]
-        if mass is None:
-            mass = reaction_data.MOLECULE_MASS[kind]
-
-        self.addIon(name=name, Z=Z, **kwargs)
-        self.ions[-1].molecule_mass = mass
-        self.ions[-1].kind = kind
+        self.addIon(name=name, species=species, **kwargs)
+        self.ions[-1].molecule_mass = species.mass
 
 
     def addIonSource(self, species, dNdt=None, t=None, Z0=0, source_type=ION_SOURCE_PRESCRIBED, r =None):
@@ -242,27 +257,33 @@ class Ions(UnknownQuantity):
 
 
                 for request in requests:
-                    # A list preserves repeated reactants.
-                    wanted = sorted(tuple(x) for x in request["reactants"])
-                    matches = []
+                    wanted = []
+                    for species, Z0 in request["reactants"]:
+                        wanted.append((species, Z0))
 
+                    found = False
                     for reaction in candidates:
+                        # Each reactant as (species, Z0), repeated 'coefficient' times
                         actual = []
+                        for species, Z0, coefficient in reaction["reactants"]:
+                            for i in range(coefficient):
+                                actual.append((species, Z0))
 
-                        for name, Z0, coefficient in reaction["reactants"]:
-                            actual.extend([(name, Z0)] * coefficient)
+                        # Same reactants, in any order
+                        same = len(actual) == len(wanted)
+                        for reactant in wanted:
+                            if actual.count(reactant) != wanted.count(reactant):
+                                same = False
 
-                        if sorted(actual) == wanted:
-                            matches.append(reaction)
+                        if same:
+                            found = True
+                            if reaction not in selected:
+                                selected.append(reaction)
 
-                    if not matches:
+                    if not found:
                         raise EquationException(
                             f"No reaction matches {request}."
                         )
-
-                    for reaction in matches:
-                        if reaction not in selected:
-                            selected.append(reaction)
 
             reactions = selected
 
@@ -270,24 +291,22 @@ class Ions(UnknownQuantity):
 
         self.reactions_enabled = True
         self.enabled_reaction_names = []
-        species_names = []
+        present = []
         for ion in self.ions:
-            species_names.append(ion.kind)
+            present.append(ion.species)
 
         # Check each reaction.
         for reaction in reactions:
             all_reactants_exist = True
 
-            for reactant in reaction["reactants"]:
-                name = reactant[0]
-
+            for species, Z0, coefficient in reaction["reactants"]:
                 # Electrons do not need to be declared as ion species.
-                if name in ("e", "RE"):
+                if species in (ELECTRON, RUNAWAY):
                     continue
 
-                if name not in species_names:
+                if species not in present:
                     all_reactants_exist = False
-                    print(f"Warning: Reaction '{reaction['name']}' is disabled because reactant species '{name}' does not exist.")
+                    print(f"Warning: Reaction '{reaction['name']}' is disabled because reactant species {species} does not exist.")
                     break
 
             # Save the reaction's name if all its reactant species exist.
@@ -297,93 +316,63 @@ class Ions(UnknownQuantity):
     def addRequiredSpecies(self, reactions):
         """
         Add all species required by reactions with available reactants.
+        Species are compared by composition, never by name.
         """
-        charges = {}
-        initial_names = set()
-
+        present = []    # Species in the simulation, and those added below
         for ion in self.ions:
-            name = ion.kind
-            Z = ion.getZ()
+            if ion.species is not None:
+                present.append(ion.species)
 
-            charges[name] = Z
-            initial_names.add(name)
-
+        added = []
         changed = True
 
         while changed:
-            changed = False 
+            changed = False
 
             for reaction in reactions:
                 all_reactants_exist = True
 
-                for name, Z0, coefficient in reaction["reactants"]:
-                    if name in ("e", "RE"):
-                        continue
-
-                    if name not in charges: #If the name is not in charges we add it in the next loop, and then we have to go though it again
+                for species, Z0, coefficient in reaction["reactants"]:
+                    if species not in (ELECTRON, RUNAWAY) and species not in present:
                         all_reactants_exist = False
                         break
 
                 if not all_reactants_exist:
                     continue
 
-                for name, Z0, coefficient in reaction["products"]:
-                    if name in ("e", "RE"):
-                        continue
-
-                    if name in charges:
-                        continue
-
-                    if name not in reaction_data.SPECIES_Z:
-                        raise EquationException(
-                            f"Add the charge Z of species '{name}' to SPECIES_Z in MolecularReactionData.py."
-                        )
-
-                    charges[name] = reaction_data.SPECIES_Z[name]
-                    changed = True
+                for species, Z0, coefficient in reaction["products"]:
+                    if species not in (ELECTRON, RUNAWAY) and species not in present:
+                        present.append(species)
+                        added.append(species)
+                        changed = True
 
         # Check charge states before adding species to self.ions.
         for reaction in reactions:
-            all_reactants_exist = True
-
-            for name, Z0, coefficient in reaction["reactants"]:
-                if name in ("e", "RE"):
+            for species, Z0, coefficient in reaction["reactants"] + reaction["products"]:
+                if species in (ELECTRON, RUNAWAY):
                     continue
 
-                if name not in charges:
-                    all_reactants_exist = False
-                    break
-
-            if not all_reactants_exist:
-                continue
-
-            participants = reaction["reactants"] + reaction["products"]
-
-            for name, Z0, coefficient in participants:
-                if name in ("e", "RE"):
-                    continue
-
-                if Z0 < 0 or Z0 > charges[name]:
+                if Z0 < 0 or Z0 > species.Z:
                     raise EquationException(
-                        f"Unsupported charge state {Z0} for '{name}'."
+                        f"Unsupported charge state {Z0} for {species} in reaction '{reaction['name']}'."
                     )
 
-        # Add the newly discovered species with zero density.
-        for name in charges:
-            if name in initial_names:
-                continue
+        # Add the newly discovered species with zero density, named by their formula.
+        names = []
+        for ion in self.ions:
+            names.append(ion.name)
 
-            if name in reaction_data.MOLECULE_MASS:
-                self.addMolecule(name=name, iontype=IONS_DYNAMIC, Z0=0, n=0, r=self.r)
-            else:
-                self.addIon(
-                    name=name,
-                    Z=charges[name],
-                    iontype=IONS_DYNAMIC,
-                    Z0=0,
-                    n=0,
-                    r=self.r,
+        for species in added:
+            if str(species) in names:
+                raise EquationException(
+                    f"ions: The molecular reactions need {species}, but the name '{species}' is already "
+                    f"taken by an ion species with another composition."
                 )
+
+            if species.nuclei > 1:
+                self.addMolecule(name=str(species), species=species, iontype=IONS_DYNAMIC, Z0=0, n=0, r=self.r)
+            else:
+                self.addIon(name=str(species), species=species, iontype=IONS_DYNAMIC, Z0=0, n=0, r=self.r)
 
     def setReactionRate(self, name, rate, T = None, n=None):
         """
@@ -819,10 +808,28 @@ class Ions(UnknownQuantity):
         else:
             molecule_masses = [0]*len(Z)
 
-        if 'kinds' in data and len(data['kinds'].split(';')[:-1]) == len(Z):
-            kinds = data['kinds'].split(';')[:-1]
-        else:
-            kinds = names
+        # Composition of the species, only used by Python (to keep the
+        # species of molecules when the settings are copied): number of nuclei
+        # of each species (0 if it is not in any reaction), followed by (Z, A)
+        # of each nucleus.
+        species = [None]*len(Z)
+        if 'species_nnuclei' in data and np.atleast_1d(data['species_nnuclei']).size == len(Z):
+            nnuclei = np.atleast_1d(data['species_nnuclei'])
+            nucleus_Z = np.atleast_1d(data['species_Z'])
+            nucleus_A = np.atleast_1d(data['species_A'])
+            k = 0
+            for i in range(len(Z)):
+                nuclides = {}
+                for j in range(k, k + int(nnuclei[i])):
+                    nucleus = Nuclide(int(nucleus_Z[j]), int(nucleus_A[j]))
+                    for known in reaction_data.NUCLIDES:
+                        if known == nucleus:
+                            nucleus = known     # with mass and symbol
+                    nuclides[nucleus] = nuclides.get(nucleus, 0) + 1
+
+                if nuclides:
+                    species[i] = Species(nuclides)
+                k += int(nnuclei[i])
 
         if 'isotopes' in data and len(data['isotopes']) == len(Z):
             isotopes = data['isotopes']
@@ -1023,9 +1030,10 @@ class Ions(UnknownQuantity):
                 # Neutral advection
                 neutral_advection_mode=neutral_advection_modes[i], neutral_prescribed_advection = npa,
                 rNeutralPrescribedAdvection=rnpa, tNeutralPrescribedAdvection = tnpa,
-                T=T, Tn = Tn,n=dens, r=r, t=t, tritium=tritium, hydrogen=hydrogen, init_equil=init_equil)
+                T=T, Tn = Tn,n=dens, r=r, t=t, tritium=tritium, hydrogen=hydrogen, init_equil=init_equil, species=species[i])
             self.ions[-1].molecule_mass = molecule_masses[i]
-            self.ions[-1].kind = kinds[i]
+            if molecule_masses[i] > 0 and species[i] is None:
+                self.ions[-1].species = None    # A molecule must not get the default species of an atom
 
             # Load ion source
             if ion_source_types is not None and ion_source_types[i] == ION_SOURCE_PRESCRIBED:
@@ -1057,6 +1065,33 @@ class Ions(UnknownQuantity):
             self.enabled_reaction_names = [
                 name for name in reaction_names.split(";") if name
             ]
+
+            # Output files do not contain the species of molecules, so restore
+            # them from the species index of each reactant and product of the
+            # enabled reactions (in the same order as in todict()).
+            enabled = []
+            nparticipants = 0
+            for reaction in reaction_data.MOLECULAR_REACTIONS:
+                if reaction["name"] in self.enabled_reaction_names:
+                    enabled.append(reaction)
+                    nparticipants += len(reaction["reactants"]) + len(reaction["products"])
+
+            if "reactant_species" in reactions and "product_species" in reactions:
+                reactant_iz = np.atleast_1d(reactions["reactant_species"])
+                product_iz = np.atleast_1d(reactions["product_species"])
+                if reactant_iz.size + product_iz.size == nparticipants:
+                    ir, ip = 0, 0
+                    for reaction in enabled:
+                        for species, Z0, coefficient in reaction["reactants"]:
+                            iz = int(reactant_iz[ir])
+                            ir += 1
+                            if iz >= 0 and self.ions[iz].species is None:
+                                self.ions[iz].species = species
+                        for species, Z0, coefficient in reaction["products"]:
+                            iz = int(product_iz[ip])
+                            ip += 1
+                            if iz >= 0 and self.ions[iz].species is None:
+                                self.ions[iz].species = species
 
             if "user_rates" in reactions:
                 ur = reactions["user_rates"]
@@ -1100,7 +1135,7 @@ class Ions(UnknownQuantity):
         charged_prescribed_advection = None
         neutral_prescribed_advection = None
         names   = ""
-        kinds   = ""
+        species_nnuclei, species_Z, species_A = [], [], []
         molecule_masses = []
         scattering_radii = []
         init_equil = []
@@ -1113,10 +1148,17 @@ class Ions(UnknownQuantity):
 
         for ion in self.ions:
             names += '{};'.format(ion.getName())
-            kinds += '{};'.format(ion.kind)
+            if ion.species is None:
+                species_nnuclei.append(0)
+            else:
+                species_nnuclei.append(ion.species.nuclei)
+                for nuclide, count in ion.species.nuclides.items():
+                    for i in range(count):
+                        species_Z.append(nuclide.Z)
+                        species_A.append(nuclide.A)
             molecule_masses.append(ion.molecule_mass)
-            scattering_radii.append(reaction_data.MOMENTUM_SCATTERING_RADIUS.get(ion.kind, 0))
-            if ion.molecule_mass == 0 and ion.kind in reaction_data.MOLECULE_MASS:
+            scattering_radii.append(reaction_data.MOMENTUM_SCATTERING_RADIUS.get(ion.species, 0))
+            if ion.molecule_mass == 0 and ion.species is not None and ion.species.nuclei > 1:
                 raise EquationException(f"ions: '{ion.getName()}' is a molecule. Add it with addMolecule().")
 
             if ion.tritium:
@@ -1223,7 +1265,10 @@ class Ions(UnknownQuantity):
             'names': names,
             'molecule_masses': molecule_masses,
             'scattering_radii': scattering_radii,
-            'kinds': kinds,
+            # Only used by Python (not defined in the C++ settings)
+            'species_nnuclei': species_nnuclei,
+            'species_Z': species_Z,
+            'species_A': species_A,
             'Z': Z,
             'isotopes':isotopes,
             'SPIMolarFraction':SPIMolarFraction,
@@ -1335,33 +1380,50 @@ class Ions(UnknownQuantity):
         }
 
         if self.reactions_enabled:
-            # Species indices (-1 for "e", -2 for "RE"), in the same order as in
-            # MolecularReactionData.py. Species are found by their kind.
-            species = [ion.kind for ion in self.ions]
-            electrons = {"e": -1, "RE": -2}
+            # Species indices (-1 for electrons, -2 for runaways), in the same
+            # order as in MolecularReactionData.py. Species are found by their
+            # composition.
+            iz_of = {ELECTRON: -1, RUNAWAY: -2}
+            for iz, ion in enumerate(self.ions):
+                if ion.species is None:
+                    continue
+                if ion.species in iz_of:
+                    raise EquationException(
+                        f"ions: '{self.ions[iz_of[ion.species]].name}' and '{ion.name}' are both {ion.species}. "
+                        "The molecular reactions need each species to be unique."
+                    )
+                iz_of[ion.species] = iz
+
             reaction_names, reactant_species, product_species, temperature_species = [], [], [], []
             for reaction in reaction_data.MOLECULAR_REACTIONS:
                 if reaction["name"] not in self.enabled_reaction_names:
                     continue
 
+                for species, Z0, coefficient in reaction["reactants"] + reaction["products"]:
+                    if species not in iz_of:
+                        raise EquationException(
+                            f"ions: Reaction '{reaction['name']}' needs {species}, which is not in the simulation. "
+                            "(Molecules in settings loaded from an output file have no species: add them again with addMolecule().)"
+                        )
+
                 reaction_names.append(reaction["name"])
-                for name, Z0, coefficient in reaction["reactants"]:
-                    reactant_species.append(electrons[name] if name in electrons else species.index(name))
-                for name, Z0, coefficient in reaction["products"]:
-                    product_species.append(electrons[name] if name in electrons else species.index(name))
+                for species, Z0, coefficient in reaction["reactants"]:
+                    reactant_species.append(iz_of[species])
+                for species, Z0, coefficient in reaction["products"]:
+                    product_species.append(iz_of[species])
 
                 T = reaction["temperature_input"]
                 if T["kind"] == "species":
-                    temperature_species += [species.index(T["name"]), -1]
+                    temperature_species += [iz_of[T["species"]], -1]
                 elif T["kind"] == "relative":
-                    temperature_species += [species.index(s["name"]) for s in T["species"]]
+                    temperature_species += [iz_of[s["species"]] for s in T["species"]]
                 else:
                     temperature_species += [-1, -1]
 
             line_radiation_species = []
             for radiation in reaction_data.MOLECULAR_LINE_RADIATION:
-                kind, Z0 = radiation["species"]
-                line_radiation_species.append(species.index(kind) if kind in species else -1)
+                species, Z0 = radiation["species"]
+                line_radiation_species.append(iz_of.get(species, -1))
 
             data["reactions"] = {
                 "enabled": 1,

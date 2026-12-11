@@ -239,44 +239,65 @@ In addition to atoms, DREAM can evolve the densities of molecules and molecular
 ions, such as :math:`\mathrm{D}_2`, :math:`\mathrm{D}_2^+`,
 :math:`\mathrm{D}_3^+`, :math:`\mathrm{ArD}^+` and :math:`\mathrm{HeD}^+`.
 Molecules are added with ``addMolecule()``, which takes the same arguments as
-``addIon()`` and in addition stores the mass of the molecule:
+``addIon()`` and in addition the composition of the molecule:
 
 .. code-block:: python
 
-   ds.eqsys.n_i.addMolecule(name, kind=None, Z=None, mass=None, **kwargs)
+   ds.eqsys.n_i.addMolecule(name, species, **kwargs)
 
-- The ``name`` is the name of the species in the simulation (and in the output).
-- The ``kind`` must be one of the names in the table below, so that the
-  molecule can be matched to the species in the
-  :ref:`list of molecular reactions<ds-eqsys-molecular-reactions>`. If it is
-  not given, it is the same as ``name``.
+- The ``name`` is the name of the species in the simulation (and in the
+  output). It can be anything, since species are matched to the
+  :ref:`molecular reactions<ds-eqsys-molecular-reactions>` by their
+  composition and never by their name.
+- The ``species`` is the composition of the molecule, given as a
+  ``Species`` object. The molecules in the reactions are defined in
+  ``py/DREAM/Settings/MolecularReactionData.py`` and can be imported from
+  there, e.g. ``D2``, ``D3``, ``DT``, ``HeD`` and ``ArD``.
 - The charge ``Z`` is the *sum of the nuclear charges* of the molecule, e.g.
   ``Z=2`` for :math:`\mathrm{D}_2`, ``Z=3`` for :math:`\mathrm{D}_3` and
-  ``Z=19`` for :math:`\mathrm{ArD}`. As for atoms, DREAM evolves all
-  :math:`Z+1` charge states :math:`Z_0 = 0, 1, \ldots, Z`, where :math:`Z_0` is
-  the net charge of the molecule (e.g. :math:`Z_0=1` for
-  :math:`\mathrm{D}_2^+`). If ``Z`` is not given, it is taken from
-  ``SPECIES_Z`` in ``py/DREAM/Settings/MolecularReactionData.py`` for the
-  given ``kind``.
-- The ``mass`` (in kg) is the mass of the molecule. If it is not given, it is
-  taken from ``MOLECULE_MASS`` in the same file.
+  ``Z=19`` for :math:`\mathrm{ArD}`, and the mass is the sum of the masses of
+  its nuclei. Both are computed from ``species``. As for atoms, DREAM evolves
+  all :math:`Z+1` charge states :math:`Z_0 = 0, 1, \ldots, Z`, where
+  :math:`Z_0` is the net charge of the molecule (e.g. :math:`Z_0=1` for
+  :math:`\mathrm{D}_2^+`).
 - All other arguments (``iontype``, ``n``, ``r``, ``T``, ...) are passed on
   to ``addIon()``.
-
-A species is treated as a molecule in DREAM if it has a non-zero mass, i.e. if
-it was added with ``addMolecule()``. Adding a molecule from the table below
-with ``addIon()`` gives an error.
 
 The following species appear in the molecular reactions:
 
 .. molecularspecieslist::
 
-Atomic species (e.g. ``D``, ``He`` and ``Ar``) are added with ``addIon()``,
-and their ``name`` must be one of these names for the molecular reactions to
-find them. Each kind should only be added once, since the reactions only act on
-the first species of each kind.
-Molecules should be added as ``IONS_DYNAMIC`` species, and cannot be
-initialized in coronal equilibrium.
+Species and nuclides
+^^^^^^^^^^^^^^^^^^^^
+A ``Species`` (defined in ``py/DREAM/Settings/MolecularSpecies.py``) is a
+dictionary of nuclides and how many of each the species contains. A
+``Nuclide`` is identified by its proton number ``Z`` and mass number ``A``, so
+that for example deuterium and tritium are different nuclides. Two species are
+equal if they consist of the same nuclides:
+
+.. code-block:: python
+
+   from DREAM.Settings.MolecularReactionData import NUCLIDE_D, NUCLIDE_Ar, D2, ArD
+   from DREAM.Settings.MolecularSpecies import Species
+
+   Species({NUCLIDE_D: 2}) == D2                     # True
+   Species({NUCLIDE_D: 1, NUCLIDE_Ar: 1}) == ArD     # True (the order does not matter)
+
+Atomic species (e.g. D, He and Ar) are added with ``addIon()`` as usual. Their
+species is found from ``Z`` and ``isotope``: for ``Z=1`` without ``isotope``,
+the species is hydrogen if ``hydrogen=True``, tritium if ``tritium=True`` and
+deuterium otherwise. The species can also be given explicitly with the
+``species`` argument of ``addIon()``.
+
+.. note::
+
+   - Molecules must be added with ``addMolecule()``. A molecule added with
+     ``addIon()`` is treated as the atom with the same ``Z`` (e.g. a
+     "D2" added with ``addIon(Z=2)`` is helium).
+   - Each species may only be added once, since the reactions must know which
+     ion species to act on.
+   - Molecules should be added as ``IONS_DYNAMIC`` species, and cannot be
+     initialized in coronal equilibrium.
 
 Example
 ^^^^^^^
@@ -287,6 +308,7 @@ together with atomic deuterium which is formed when the molecules break up:
 
    import numpy as np
    import DREAM.Settings.Equations.IonSpecies as Ions
+   from DREAM.Settings.MolecularReactionData import D2
 
    ds = DREAMSettings()
    ...
@@ -297,8 +319,8 @@ together with atomic deuterium which is formed when the molecules break up:
    nD2[0,:] = 1e19     # D2
    nD2[1,:] = 1e18     # D2+
 
-   ds.eqsys.n_i.addMolecule(name='D2', iontype=Ions.IONS_DYNAMIC, n=nD2, r=r, T=1)
-   ds.eqsys.n_i.addIon(name='D',  Z=1, iontype=Ions.IONS_DYNAMIC, Z0=1, n=1e18, T=1)
+   ds.eqsys.n_i.addMolecule(name='D2', species=D2, iontype=Ions.IONS_DYNAMIC, n=nD2, r=r, T=1)
+   ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC, Z0=1, n=1e18, T=1)
 
 Molecular reactions
 ^^^^^^^^^^^^^^^^^^^
@@ -317,22 +339,25 @@ which all possible reactant species have been added to the simulation:
 To enable only some reactions, pass a dictionary where each key is a reaction
 classification. The value is either ``'all'``, which enables all reactions of
 that classification, or a list of reactant selections. A reactant selection
-lists the reactants as ``(name, Z0)`` pairs, where the cold electrons are
-denoted ``('e', -1)``. All reactions of the classification with exactly these
+lists the reactants as ``(species, Z0)`` pairs, where the species are the
+``Species`` objects from ``MolecularReactionData.py`` and the cold electrons
+are denoted ``(ELECTRON, -1)``. All reactions of the classification with exactly these
 reactants are enabled, so that for example selecting
 :math:`\mathrm{e}^- + \mathrm{D}_2` under ``DISSOCIATION`` enables both
 dissociation branches:
 
 .. code-block:: python
 
+   from DREAM.Settings.MolecularReactionData import ELECTRON, D, D2
+
    ds.eqsys.n_i.enableReactions({
        'IONIZATION': 'all',
        'DISSOCIATION': [
-           {'reactants': [('e', -1), ('D2', 0)]},   # e + D2  -> e + 2D,       e + D2  -> 2e + D + D+
-           {'reactants': [('e', -1), ('D2', 1)]},   # e + D2+ -> e + D + D+,   e + D2+ -> 2e + 2D+
+           {'reactants': [(ELECTRON, -1), (D2, 0)]},   # e + D2  -> e + 2D,       e + D2  -> 2e + D + D+
+           {'reactants': [(ELECTRON, -1), (D2, 1)]},   # e + D2+ -> e + D + D+,   e + D2+ -> 2e + 2D+
        ],
        'CHARGE_EXCHANGE': [
-           {'reactants': [('D2', 1), ('D', 0)]},    # D2+ + D -> D2 + D+
+           {'reactants': [(D2, 1), (D, 0)]},           # D2+ + D -> D2 + D+
        ],
    })
 
@@ -343,7 +368,8 @@ dissociation branches:
 
    A reaction is only enabled if all its reactant species have been added to
    the simulation. Product species which have not been added are added automatically as
-   ``IONS_DYNAMIC`` species with zero density.
+   ``IONS_DYNAMIC`` species with zero density, named by their chemical formula
+   (e.g. ``D3`` or ``ArD``).
 
 .. note::
 
@@ -387,6 +413,13 @@ strictly positive, and the grids must be strictly increasing.
 
    ``setReactionRate()`` only replaces the rate of a reaction. The reaction
    must also be enabled with ``enableReactions()``.
+
+Plotting reaction rates
+^^^^^^^^^^^^^^^^^^^^^^^
+The reaction rates :math:`\mathcal{R}_r` of the enabled reactions are saved
+in the output when ``ds.other.include('fluid')`` is set, and can be plotted
+with ``do.eqsys.n_i.plotRates()``. See
+:ref:`IonHandler<do-ionhandler-reaction-rates>` for the available options.
 
 
 Ion temperature

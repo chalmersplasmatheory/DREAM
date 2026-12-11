@@ -1,8 +1,8 @@
 # AUTO-GENERATE DOCUMENTATION FOR DREAM MOLECULAR REACTIONS
 #
 # Builds a table of the reactions defined in
-# py/DREAM/Settings/MolecularReactionData.py, and of the species in
-# SPECIES_Z and MOLECULE_MASS, so that the documentation
+# py/DREAM/Settings/MolecularReactionData.py, and of the species appearing
+# in them, so that the documentation
 # always matches the reactions available in the Python interface.
 #
 # Usage:
@@ -22,6 +22,7 @@ from docutils.parsers.rst import Directive, directives
 from docutils.parsers.rst.directives.tables import ListTable
 
 from DREAM.Settings import MolecularReactionData
+from DREAM.Settings.MolecularSpecies import ELECTRON, RUNAWAY
 
 
 class MolecularReactionList(ListTable, Directive):
@@ -72,12 +73,12 @@ class MolecularReactionList(ListTable, Directive):
 
     def format_side(self, participants):
         """
-        Convert a list of (name, Z0, coefficient) tuples into LaTeX,
-        e.g. [('e', -1, 1), ('D2', 0, 1)] -> 'e^- + D_2'.
+        Convert a list of (species, Z0, coefficient) tuples into LaTeX,
+        e.g. [(ELECTRON, -1, 1), (D2, 0, 1)] -> 'e^- + D_2'.
         """
         terms = []
-        for name, Z0, coefficient in participants:
-            s = self.format_species(name, Z0)
+        for species, Z0, coefficient in participants:
+            s = self.format_species(species, Z0)
             if coefficient > 1:
                 s = '{}\\,{}'.format(coefficient, s)
             terms.append(s)
@@ -85,15 +86,17 @@ class MolecularReactionList(ListTable, Directive):
         return ' + '.join(terms)
 
 
-    def format_species(self, name, Z0):
+    def format_species(self, species, Z0):
         """
-        Convert a species name and charge state into LaTeX,
-        e.g. ('D2', 1) -> '\\mathrm{D}_2^{+}'.
+        Convert a species and charge state into LaTeX,
+        e.g. (D2, 1) -> '\\mathrm{D}_2^{+}'.
         """
-        if name == 'e':
+        if species is ELECTRON:
             return r'\mathrm{e}^-'
-        elif name == 'RE':
+        elif species is RUNAWAY:
             return r'\mathrm{e}^-_\mathrm{RE}'
+
+        name = str(species)
 
         # Write the number of atoms as subscripts (D2 -> D_2)
         s = re.sub(r'([A-Za-z]+)(\d+)', r'\\mathrm{\1}_{\2}', name)
@@ -128,13 +131,19 @@ class MolecularSpeciesList(ListTable, Directive):
         ])
 
         # Add rows to table
-        for name, Z in MolecularReactionData.SPECIES_Z.items():
-            isMolecule = name in MolecularReactionData.MOLECULE_MASS
+        species = []
+        for reaction in MolecularReactionData.MOLECULAR_REACTIONS:
+            for s, Z0, coefficient in reaction['reactants'] + reaction['products']:
+                if s not in (ELECTRON, RUNAWAY) and s not in species:
+                    species.append(s)
+
+        for s in sorted(species, key=lambda s: (s.Z, s.nuclei)):
+            isMolecule = s.nuclei > 1
             table_data.append([
-                nodes.paragraph('', '', nodes.literal(text=name)),
-                nodes.paragraph(text=str(Z)),
+                nodes.paragraph('', '', nodes.literal(text=str(s))),
+                nodes.paragraph(text=str(s.Z)),
                 nodes.paragraph(text='Molecule' if isMolecule else 'Atom'),
-                nodes.paragraph(text='{:.4e}'.format(MolecularReactionData.MOLECULE_MASS[name]) if isMolecule else '-')
+                nodes.paragraph(text='{:.4e}'.format(s.mass) if isMolecule else '-')
             ])
 
         # Construct the table node

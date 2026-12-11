@@ -116,8 +116,8 @@ A reaction entry has the following form:
 
    {
        "name": "D_2_ionization",
-       "reactants": [("e", -1, 1), ("D2", 0, 1)],          # (name, Z0, number of particles)
-       "products": [("e", -1, 2), ("D2", 1, 1)],
+       "reactants": [(ELECTRON, -1, 1), (D2, 0, 1)],       # (species, Z0, number of particles)
+       "products": [(ELECTRON, -1, 2), (D2, 1, 1)],
        "classification": "IONIZATION",
        "data_type": "AMJUEL_POLYNOMIAL",                     # How the rate is evaluated
        "data": {...},                                       # Coefficients for 'data_type'
@@ -127,6 +127,12 @@ A reaction entry has the following form:
        "franck_condon": 0.0                                  # Optional [eV], default 0
    }
 
+The species are the ``Species`` objects defined at the top of
+``MolecularReactionData.py`` (e.g. ``D``, ``D2`` and ``ArD``), and
+``ELECTRON`` and ``RUNAWAY`` denote the cold and runaway electrons. A species
+temperature is selected with
+``{"kind": "species", "species": D2, "charge": 1}``.
+
 ``energy_released`` is required and is computed from the potential energies
 listed at the top of ``MolecularReactionData.py`` (negative for endothermic
 reactions). ``franck_condon`` is the kinetic energy that the fragments get
@@ -135,7 +141,8 @@ of :math:`-\Delta E`, and given to the heavy products.
 
 .. note::
 
-   If a reaction involves a species which is not yet used by any reaction, its
-   charge ``Z`` must be added to ``SPECIES_Z`` in
-   ``MolecularReactionData.py``. If the species is a molecule, its mass (in kg)
-   must also be added to ``MOLECULE_MASS`` in the same file.
+   If a reaction involves a species which is not yet defined, define it at the
+   top of ``MolecularReactionData.py`` from its nuclides, e.g.
+   ``HeD = Species({NUCLIDE_He: 1, NUCLIDE_D: 1})``. Its charge ``Z`` and mass
+   are computed from the nuclides. A new element also needs a new ``Nuclide``,
+   which must be added to ``NUCLIDES``.

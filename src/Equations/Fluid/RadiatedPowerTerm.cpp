@@ -228,7 +228,7 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
      */
     if(!includePRB) 
         for(len_t i=0; i<NCells; i++){
-            real_t ionTerm = GetAtomicIonTerm(i);
+            real_t ionTerm = GetIonTerm(i);
             real_t relativisticCorrection = bremsRel1*ionTerm + bremsRel2*n_cold[i];
             real_t L = bremsPrefactor*sqrt(T_cold[i])*(ionTerm + relativisticCorrection*T_cold[i]/Constants::mc2inEV);
 			weights[i] += L;
@@ -237,15 +237,14 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
 }
 
 /**
- * Atomic contribution to sum(n_i * Z0^2), in m^-3. Molecular populations
- * are excluded, while electron-electron bremsstrahlung is handled separately.
+ * Ion contribution to bremsstrahlung, sum(n_i * Z0^2), in m^-3. Charged
+ * molecules are included, since bremsstrahlung only depends on the net charge
+ * Z0. Electron-electron bremsstrahlung is handled separately.
  */
-real_t RadiatedPowerTerm::GetAtomicIonTerm(len_t ir
+real_t RadiatedPowerTerm::GetIonTerm(len_t ir
 ) const {
     real_t ionTerm = 0;
     for (len_t iz = 0; iz < ionHandler->GetNZ(); iz++) {
-        if (ionHandler->IsMolecule(iz))
-            continue;
         for (len_t Z0 = 1; Z0 <= ionHandler->GetZ(iz); Z0++) {
             ionTerm +=  ionHandler->GetIonDensity(ir, iz, Z0) * Z0 * Z0;
         }
@@ -353,8 +352,7 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
         if(!includePRB){ //bremsstrahlung contribution
             for(len_t i=0; i<NCells; i++){
                 for(len_t iz = 0; iz<nZ; iz++) {
-                    if (ionHandler->IsMolecule(iz))
-                        continue;
+                    // Molecules are included (bremsstrahlung depends on the net charge Z0)
                     for(len_t Z0=0; Z0<=Zs[iz]; Z0++){
                         len_t indZ = ionHandler->GetIndex(iz,Z0);
                         real_t dIonTerm = Z0*Z0;
@@ -499,7 +497,7 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
         }
         if(!includePRB){ //bremsstrahlung contribution
             for(len_t i=0; i<NCells; i++){
-                real_t ionTerm = GetAtomicIonTerm(i);
+                real_t ionTerm = GetIonTerm(i);
                 real_t relativisticCorrection = bremsRel1*ionTerm + bremsRel2*n_cold[i]; 
                 diffWeights[i] += 0.5*bremsPrefactor/sqrt(T_cold[i])*(ionTerm + 3.0*relativisticCorrection*T_cold[i]/Constants::mc2inEV);
             }
