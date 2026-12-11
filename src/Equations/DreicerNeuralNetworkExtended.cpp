@@ -14,7 +14,12 @@
  *     a C++ source file by 'tools/get_dreicer_nn_extended.py' when DREAM is built.
  *   - The inputs are normalized using a StandardScaler, i.e.
  *       x_normalized = (x - mean) / std.
- *   - The network output is y = -log2(rate), so that rate = 2^(-y).
+ *   - The network output is y = -log2(rate), so that rate = 2^(-y). Here,
+ *     'rate' is the Dreicer runaway rate normalized to nfree/tauEE, where
+ *     tauEE is the thermal electron-electron collision time (i.e. the
+ *     runaway rate dnRE/dt obtained from a kinetic DREAM simulation,
+ *     multiplied by tauEE/nfree). Unlike for the original network, there
+ *     is therefore no factor 4/(3*sqrt(pi)) in the denormalization.
  */
 
 #include <cmath>
@@ -202,13 +207,13 @@ bool DreicerNeuralNetworkExtended::ExtrapolationCoefficients(
     real_t epsilon = std::numeric_limits<double>::epsilon();
     real_t dE = sqrt(epsilon)*boundary;
 
-    real_t gamma = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+    real_t gamma = RunawayRate_derived_params(
         boundary, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
         log2Nfree, nfree_ntot);
-    real_t gamma_high = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+    real_t gamma_high = RunawayRate_derived_params(
         boundary+dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
         log2Nfree, nfree_ntot);
-    real_t gamma_low = 4.0/(3.0*M_SQRTPI) * RunawayRate_derived_params(
+    real_t gamma_low = RunawayRate_derived_params(
         boundary-dE, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
         log2Nfree, nfree_ntot);
 
@@ -252,7 +257,7 @@ real_t DreicerNeuralNetworkExtended::NNFix(
         real_t rr = RunawayRate_derived_params(
         EDD, log2Theta, Zeff, Zeff0, Z0Z, Z0_Z,
         log2Nfree, nfree_ntot);
-        return 4.0/(3.0*M_SQRTPI)*(nfree/tauEE) * rr;
+        return (nfree/tauEE) * rr;
     }
 }
 
