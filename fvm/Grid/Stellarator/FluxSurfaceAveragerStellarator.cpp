@@ -187,6 +187,9 @@ real_t FluxSurfaceAveragerStellarator::EvaluateFluxSurfaceIntegral(len_t ir, flu
         GSL_func.params = &params;
         real_t epsabs = 0, epsrel = 1e-4, lim = gsl_adaptive_phi->limit, error;
         gsl_integration_qag(&GSL_func, 0, phi_max,epsabs,epsrel,lim,QAG_KEY,gsl_adaptive_phi,&fluxSurfaceIntegral, &error);
+
+        if(this->nfp > 0)
+            fluxSurfaceIntegral *= this->nfp;
     }
     return fluxSurfaceIntegral;  
 } 
@@ -272,10 +275,11 @@ void FluxSurfaceAveragerStellarator::InitializeQuadrature(quadrature_method q_me
     for(len_t ip=0; ip<nphi_interp; ip++)
         weights_phi[ip]/= QuadWeightFunction(phi[ip],0,phi_max);
 
-    // If symmetric field we integrate from 0 to pi and multiply result by 2. 
+    // With nfp field periods we integrate phi over one period,
+    // [0, 2*pi/nfp], and multiply the result by nfp.
     if(this->nfp > 0)
-        for(len_t it=0; it<ntheta_interp; it++)
-            weights_phi[it] *= this->nfp;
+        for(len_t ip=0; ip<nphi_interp; ip++)
+            weights_phi[ip] *= this->nfp;
 }
 
 /**
