@@ -584,30 +584,3 @@ const real_t *NumericStellaratorRadialGridGenerator::GetToroidalAngle() {
 	
 	return phi;
 }
-
-
-/**
- * Save the magnitude of the magnetic field vector to the named
- * output file (saved using the 'SFile' API).
- *
- * filename: Name of file to save data to.
- */
-/*void NumericStellaratorRadialGridGenerator::__SaveB(const char *filename) {
-    // DEBUG: Save magnetic field
-    const len_t NTHETA = 100, NPHI = 100;
-    real_t **B = new real_t*[GetNr()];
-    B[0] = new real_t[GetNr()*NTHETA*NPHI];
-    for (len_t i = 0; i < GetNr(); i++) {
-        if (i > 0)
-            B[i] = B[i-1] + NTHETA*NPHI;
-
-        for (len_t j = 0; j < NPHI; j++)
-            for (len_t k = 0; k < NTHETA; k++)
-                B[i][j*NTHETA + k] = this->BAtThetaPhi(i, k*2*M_PI/NTHETA, j*2*M_PI/NPHI);
-    }
-
-    SFile *sf = SFile::Create(filename, SFILE_MODE_WRITE);
-    sf->WriteArray("B", B, GetNr(), NTHETA*NPHI);
-    sf->Close();
-}*/
-

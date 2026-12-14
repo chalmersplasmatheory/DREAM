@@ -128,8 +128,6 @@ namespace DREAM::FVM {
         static real_t AssembleFSAFunc(
             real_t BOverBmin, real_t BdotGradphi, real_t gttOverJ2, real_t gtpOverJ2, const int_t *Flist
         );
-        
-		//void PrintBOfThetaPhi(const len_t ir, const len_t N=100, enum fluxGridType fgt=FLUXGRIDTYPE_DISTRIBUTION);
     };
 }
 

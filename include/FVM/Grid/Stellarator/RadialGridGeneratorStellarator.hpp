@@ -29,12 +29,6 @@ namespace DREAM::FVM {
                 *iota,               *iota_f,               // Rotational transform
                 *Fpassing,           *Fpassing_f;
        
-        // Tolerance to use when switching between cartesian and flux surface coordinates
-        // Increasing the value of this tolerance seem to make it hard for SPI simulations
-        // to converge without also increasing the overall generak tolerance for the Newton solver,
-        // which is why we use this rather small value here. It does however not seem to slow down the
-        // simulations significantly
-        
         len_t nfp = 0;  // Number of field periods
         real_t thetaMax = 2*M_PI, phiMax= 2*M_PI;
 

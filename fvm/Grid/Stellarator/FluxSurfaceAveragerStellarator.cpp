@@ -372,25 +372,3 @@ real_t FluxSurfaceAveragerStellarator::AssembleFSAFunc(real_t BOverBmin, real_t 
             FSA_Func /= gtpOverJ2;
     return FSA_Func;
 }
-
-/** TODO: This is a bit wrong.... We write the first element twice, but it is never used. Should I remove?
- * Print the variation of B(theta, phi) to stdout.
- */
-/*void FluxSurfaceAveragerStellarator::PrintBOfThetaPhi(const len_t ir, const len_t N, enum fluxGridType fgt) {
-	printf("B(theta,phi) at ir = " LEN_T_PRINTF_FMT "\n", ir);
-	printf("theta = [%.12e", -M_PI);
-	for (len_t i = 1; i < N; i++)
-		printf(",%.12e", 2*M_PI * (i/((real_t)N)) - M_PI);
-	printf("]\n");
-	printf("phi = [%.12e", 0.);
-	for (len_t i = 1; i < N; i++)
-		printf(",%.12e", 2*M_PI * (i/((real_t)N)));
-	printf("]\n");
-		
-	printf("B     = [%.12e", BAtThetaPhi(ir, -M_PI, 0,  fgt));
-	for (len_t i = 0; i < N; i++)
-        for (len_t j = 0; j < N; j++)
-		    printf(",%.12e", BAtThetaPhi(ir, 2*M_PI * (j/((real_t)N)) - M_PI, 2*M_PI * (i/((real_t)N)), fgt));
-	printf("]\n");
-}*/
-
