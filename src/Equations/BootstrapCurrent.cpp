@@ -70,8 +70,8 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
 
             // calculate safety factor (fix reference geometry)
             const real_t VpVol = rGrid->GetVpVol(ir);					// V' / R0
-            const real_t FSA_1OverR2 = rGrid->GetFSA_1OverR2(ir);		// <R0^2 / R^2>
-            qR0[ir] = VpVol * abs(BtorGOverR0) * FSA_1OverR2 / (2*M_PI * psiPrimeRef);
+            const real_t FSA_BdotGradphi = rGrid->GetFSA_BdotGradphi(ir);		// <R0^2 / R^2>
+            qR0[ir] = VpVol * abs(FSA_BdotGradphi) / (2*M_PI * psiPrimeRef);
 
             eps[ir] = rGrid->GetR(ir) / rGrid->GetR0();
         }

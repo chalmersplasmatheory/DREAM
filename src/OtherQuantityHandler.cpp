@@ -1499,10 +1499,10 @@ real_t OtherQuantityHandler::evaluateMagneticEnergy(){ // TODO: Not accurate for
         }
     } else {
         const real_t *G_R0 = rGrid->GetBTorG();
-        const real_t *FSA_1OverR2 = rGrid->GetFSA_1OverR2();
+        const real_t *FSA_BdotGradphi = rGrid->GetFSA_BdotGradphi();
 
         for(len_t ir=0; ir<rGrid->GetNr(); ir++)
-            E_mag -= fourPiInv*dr[ir] * VpVol[ir] * G_R0[ir] * FSA_1OverR2[ir] * jtot[ir] * psi_p[ir] / Bmin[ir];
+            E_mag -= fourPiInv*dr[ir] * VpVol[ir] * FSA_BdotGradphi[ir] * jtot[ir] * psi_p[ir] / Bmin[ir];
     }
 
     return E_mag;

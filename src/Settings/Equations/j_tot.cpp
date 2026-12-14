@@ -103,82 +103,40 @@ void SimulationGenerator::ConstructEquation_j_tot_prescribed(
 		ConvertJDotGradPhi(rGrid, dd->x, dd->nt);
 	} else if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_JTOR_OVER_R) {
 		// Conversion from <j . B> / <B . grad phi>  -->  j_||
-		if (type == OptionConstants::RADIALGRID_TYPE_NUMERICAL_STELLARATOR) {
-			const len_t nr_f = rGrid->GetNr()+1;
-			const real_t *r_f = rGrid->GetR_f();
-			const real_t *BdotGradPhi_f = rGrid->GetFSA_BdotGradphi_f();
-			const real_t *BOverBmin2_f = rGrid->GetFSA_B2_f();
-			const real_t *Bmin_f = rGrid->GetBmin_f();
-			const real_t R0 = rGrid->GetR0();
+		const len_t nr_f = rGrid->GetNr()+1;
+		const real_t *r_f = rGrid->GetR_f();
+		const real_t *BdotGradPhi_f = rGrid->GetFSA_BdotGradphi_f();
+		const real_t *BOverBmin2_f = rGrid->GetFSA_B2_f();
+		const real_t *Bmin_f = rGrid->GetBmin_f();
+		const real_t R0 = rGrid->GetR0();
 
-			if (std::isinf(R0))
-				throw SettingsException(
-					"Cannot re-scale current density profile in cylindrical geometry. "
-					"A finite major radius R0 is required to do so."
-				);
-
-			FVM::Interpolator1D *iBdotGradPhi = new FVM::Interpolator1D(
-				nr_f, 1, r_f, BdotGradPhi_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-			FVM::Interpolator1D *iBOverBmin2 = new FVM::Interpolator1D(
-				nr_f, 1, r_f, BOverBmin2_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-			FVM::Interpolator1D *iBmin = new FVM::Interpolator1D(
-				nr_f, 1, r_f, Bmin_f, FVM::Interpolator1D::INTERP_LINEAR, false
+		if (std::isinf(R0))
+			throw SettingsException(
+				"Cannot re-scale current density profile in cylindrical geometry. "
+				"A finite major radius R0 is required to do so."
 			);
 
-			for (len_t ir = 0; ir < dd->nr; ir++) {
-				const real_t r = dd->r[ir];
-				real_t geom = iBdotGradPhi->Eval(r)[0] / (iBOverBmin2->Eval(r)[0] * iBmin->Eval(r)[0] * R0);
+		FVM::Interpolator1D *iBdotGradPhi = new FVM::Interpolator1D(
+			nr_f, 1, r_f, BdotGradPhi_f, FVM::Interpolator1D::INTERP_LINEAR, false
+		);
+		FVM::Interpolator1D *iBOverBmin2 = new FVM::Interpolator1D(
+			nr_f, 1, r_f, BOverBmin2_f, FVM::Interpolator1D::INTERP_LINEAR, false
+		);
+		FVM::Interpolator1D *iBmin = new FVM::Interpolator1D(
+			nr_f, 1, r_f, Bmin_f, FVM::Interpolator1D::INTERP_LINEAR, false
+		);
 
-				for (len_t i = 0; i < dd->nt; i++)
-					dd->x[i*(dd->nr)+ir] *= geom;
-			}
+		for (len_t ir = 0; ir < dd->nr; ir++) {
+			const real_t r = dd->r[ir];
+			real_t geom = iBdotGradPhi->Eval(r)[0] / (iBOverBmin2->Eval(r)[0] * iBmin->Eval(r)[0] * R0);
 
-			delete iBmin;
-			delete iBdotGradPhi;
-			delete iBOverBmin2;
-		} else {
-			const len_t nr_f = rGrid->GetNr()+1;
-			const real_t *r_f = rGrid->GetR_f();
-			const real_t *GR0_f = rGrid->GetBTorG_f();
-			const real_t *R02OverR2_f = rGrid->GetFSA_1OverR2_f();
-			const real_t *BOverBmin2_f = rGrid->GetFSA_B2_f();
-			const real_t *Bmin_f = rGrid->GetBmin_f();
-			const real_t R0 = rGrid->GetR0();
-
-			if (std::isinf(R0))
-				throw SettingsException(
-					"Cannot re-scale current density profile in cylindrical geometry. "
-					"A finite major radius R0 is required to do so."
-				);
-
-			FVM::Interpolator1D *iGR0 = new FVM::Interpolator1D(
-				nr_f, 1, r_f, GR0_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-			FVM::Interpolator1D *iR02OverR2 = new FVM::Interpolator1D(
-				nr_f, 1, r_f, R02OverR2_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-			FVM::Interpolator1D *iBOverBmin2 = new FVM::Interpolator1D(
-				nr_f, 1, r_f, BOverBmin2_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-			FVM::Interpolator1D *iBmin = new FVM::Interpolator1D(
-				nr_f, 1, r_f, Bmin_f, FVM::Interpolator1D::INTERP_LINEAR, false
-			);
-
-			for (len_t ir = 0; ir < dd->nr; ir++) {
-				const real_t r = dd->r[ir];
-				real_t geom = iGR0->Eval(r)[0] * iR02OverR2->Eval(r)[0] / (iBOverBmin2->Eval(r)[0] * iBmin->Eval(r)[0] * R0);
-
-				for (len_t i = 0; i < dd->nt; i++)
-					dd->x[i*(dd->nr)+ir] *= geom;
-			}
-
-			delete iBmin;
-			delete iR02OverR2;
-			delete iBOverBmin2;
-			delete iGR0;
+			for (len_t i = 0; i < dd->nt; i++)
+				dd->x[i*(dd->nr)+ir] *= geom;
 		}
+
+		delete iBmin;
+		delete iBdotGradPhi;
+		delete iBOverBmin2;
 	}
 
 	// Re-scale to get right initial plasma current (Ip)?
@@ -261,38 +219,21 @@ void SimulationGenerator::ConstructEquation_j_tot_consistent(
 			ConvertJDotGradPhi(rGrid, johm_init, 1);
 		} else if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_JTOR_OVER_R) {
 			// Conversion from <j . B> / <B . grad phi>  -->  j_||
-			if (type == OptionConstants::RADIALGRID_TYPE_NUMERICAL_STELLARATOR) {
-				const len_t nr = rGrid->GetNr();
-				const real_t *BdotGradphi = rGrid->GetFSA_BdotGradphi();
-				const real_t *BOverBmin2 = rGrid->GetFSA_B2();
-				const real_t *Bmin = rGrid->GetBmin();
-				const real_t R0 = rGrid->GetR0();
-				
-				if (std::isinf(R0))
-					throw SettingsException(
-						"Cannot re-scale current density profile in cylindrical geometry. "
-						"A finite major radius R0 is required to do so."
-					);
+			const len_t nr = rGrid->GetNr();
+			const real_t *BdotGradphi = rGrid->GetFSA_BdotGradphi();
+			const real_t *BOverBmin2 = rGrid->GetFSA_B2();
+			const real_t *Bmin = rGrid->GetBmin();
+			const real_t R0 = rGrid->GetR0();
+			
+			if (std::isinf(R0))
+				throw SettingsException(
+					"Cannot re-scale current density profile in cylindrical geometry. "
+					"A finite major radius R0 is required to do so."
+				);
 
-				for (len_t ir = 0; ir < nr; ir++)
-					johm_init[ir] *= BdotGradphi[ir] / (BOverBmin2[ir] * Bmin[ir] * R0);
-			} else {
-				const len_t nr = rGrid->GetNr();
-				const real_t *GR0 = rGrid->GetBTorG();
-				const real_t *R02OverR2 = rGrid->GetFSA_1OverR2();
-				const real_t *BOverBmin2 = rGrid->GetFSA_B2();
-				const real_t *Bmin = rGrid->GetBmin();
-				const real_t R0 = rGrid->GetR0();
-				
-				if (std::isinf(R0))
-					throw SettingsException(
-						"Cannot re-scale current density profile in cylindrical geometry. "
-						"A finite major radius R0 is required to do so."
-					);
-
-				for (len_t ir = 0; ir < nr; ir++)
-					johm_init[ir] *= GR0[ir] * R02OverR2[ir] / (BOverBmin2[ir] * Bmin[ir] * R0);
-			}
+			for (len_t ir = 0; ir < nr; ir++)
+				johm_init[ir] *= BdotGradphi[ir] / (BOverBmin2[ir] * Bmin[ir] * R0);
+			
 		}
 
 		// Re-scale to get right plasma current (Ip)?

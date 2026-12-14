@@ -61,11 +61,7 @@ namespace DREAM {
             const real_t dr = rGrid->GetDr(ir);
             const real_t VpVol = rGrid->GetVpVol(ir);
             const real_t Bmin = rGrid->GetBmin(ir);
-            real_t BdotGradphi;
-            if (rGrid->isStellarator())
-                BdotGradphi = rGrid->GetFSA_BdotGradphi(ir);
-            else
-                BdotGradphi = rGrid->GetFSA_1OverR2(ir) * rGrid->GetBTorG(ir);
+            real_t BdotGradphi = rGrid->GetFSA_BdotGradphi(ir);
             return dr*VpVol*BdotGradphi/(2*M_PI*Bmin);
         }
 
