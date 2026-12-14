@@ -3,8 +3,9 @@
 radialgrid
 ==========
 The radial grid module handles the specification of the spatial grid used in the
-DREAM simulation. DREAM currently provides three different types of radial
-grids: cylindrical, analytic toroidal, and numeric toroidal.
+DREAM simulation. DREAM currently provides four different types of radial
+grids: cylindrical, analytic toroidal and numeric toroidal for tokamak 
+configurations, as well numeric stellarator.
 
 .. contents:: Page overview
    :local:
@@ -333,6 +334,86 @@ should be present in the file:
    ``equil`` structs, corresponding to equilibria at different times. DREAM
    does not currently support time evolving magnetic fields and will not be able
    to read such files at all.
+
+.. _radialgrid-stellarator:
+
+Numeric stellarator grid
+------------------------
+.. note::
+
+   The stellarator grid can currently only be used in fluid simulations, i.e.
+   both the hot-tail and runaway grids must be disabled. Loading a stellarator
+   equilibrium also requires the `DESC <https://github.com/PlasmaControl/DESC>`_
+   Python package to be installed.
+
+DREAM can also be run with non-axisymmetric (stellarator) magnetic equilibria,
+following the model described in
+`Ekmark and Landreman (2026) <https://doi.org/10.1103/t12b-ccjk>`_. The
+equilibrium is read with DESC, either from a DESC output file or from a VMEC
+``wout`` file (``.nc``). 
+
+In the evolution of the poloidal flux :math:`\psi_{\rm p}`, the tokamak factor 
+:math:`G\langle R^{-2}\rangle` is replaced by 
+:math:`\langle\boldsymbol{B}\cdot\nabla\varphi\rangle`, and Ampère's law is 
+generalized to
+
+.. math::
+
+   \mu_0 I = \frac{V'}{4\pi^2}\left\langle\frac{g_{\theta\theta}}{g}\right\rangle
+   \frac{\partial\psi_{\rm p}}{\partial r} +
+   \frac{V'}{4\pi^2}\left\langle\frac{g_{\theta\varphi}(1+\lambda_\theta) -
+   g_{\theta\theta}\lambda_\varphi}{g}\right\rangle
+   \frac{\partial\psi_{\rm t}}{\partial r},
+
+where :math:`g_{\theta\theta}` and :math:`g_{\theta\varphi}` are elements of the
+covariant metric tensor, :math:`\lambda` is the stream function and
+:math:`\psi_{\rm t}` is the toroidal flux, which is assumed constant in time.
+
+The following information is loaded from the equilibrium and passed to DREAM:
+
+- :math:`R_0, a, N_{\rm fp}`: major radius, minor radius and number of field periods.
+- :math:`\rho, \theta, \varphi`: radial, poloidal and toroidal coordinates of the equilibrium grid.
+- :math:`R, Z`: mapping of flux surfaces to cylindrical coordinates.
+- :math:`G, I, \iota, \psi_{\rm t}`: Boozer covariant field components, rotational transform and toroidal flux.
+- :math:`B, \boldsymbol{B}\cdot\nabla\varphi, \sqrt{g}, g_{\theta\theta}, g_{\theta\varphi}, \lambda_\theta, \lambda_\varphi`: field strength, Jacobian, metric elements and stream function derivatives on each flux surface.
+
+Example
+*******
+The following illustrates how a stellarator magnetic field could be specified in
+DREAM (see also ``examples/stellarator``):
+
+.. code-block:: python
+
+   import DREAM.Settings.RadialGrid as RGrid
+
+   ds = DREAMSettings()
+   ...
+   nr = 100
+
+   ds.radialgrid.setType(RGrid.TYPE_STELLARATOR)
+   ds.radialgrid.setStellarator('QA_A5.nc', nr_equil=nr+1, ntheta_equil=65,
+       nphi_equil=65, savefilename='QA_A5_settingsData')
+
+   ds.radialgrid.setNr(nr)
+   ds.radialgrid.setMinorRadius(ds.radialgrid.num_stellarator.getMinorRadius())
+   ds.radialgrid.setWallRadius(1.1*ds.radialgrid.num_stellarator.getMinorRadius())
+   ds.radialgrid.setMajorRadius(ds.radialgrid.num_stellarator.getMajorRadius())
+
+   # Kinetic simulations are not yet possible in stellarator mode
+   ds.hottailgrid.setEnabled(False)
+   ds.runawaygrid.setEnabled(False)
+
+The parameters ``nr_equil``, ``ntheta_equil`` and ``nphi_equil`` set the
+resolution on which DESC evaluates the equilibrium, while
+:py:meth:`DREAM.Settings.RadialGrid.RadialGrid.setNtheta` and
+:py:meth:`DREAM.Settings.RadialGrid.RadialGrid.setNphi` set the resolution used
+for flux surface averages (64 points each by default). Since evaluating the
+equilibrium can be slow, the data can be saved to an HDF5 file with
+``savefilename`` and reused in later runs by passing ``loadfilename`` instead.
+Custom radial grid points given with
+:py:meth:`DREAM.Settings.RadialGrid.RadialGrid.setCustomGridPoints` must lie in
+the interval :math:`[0, 1]`. A stellarator version of the bootstrap current
+model is also available, see :ref:`ds-eqsys-j_bs`.
 
 .. _radgrid-restrictions:
 

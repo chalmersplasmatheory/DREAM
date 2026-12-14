@@ -47,7 +47,13 @@ The following table summarises the available options:
 +----------------------------------------------+-------------------------------------------------------------------------------------------------+
 | ``BOOTSTRAP_MODE_REDL``                      | Uses the model given in the Redl paper.                                                         |
 +----------------------------------------------+-------------------------------------------------------------------------------------------------+
+| ``BOOTSTRAP_MODE_STELLARATOR``               | Uses the Redl model adapted to :ref:`stellarator geometry<radialgrid-stellarator>`.             |
++----------------------------------------------+-------------------------------------------------------------------------------------------------+
 
+In the stellarator model, the radial gradients in the formula above are divided
+by the rotational transform :math:`\iota`, and the inverse aspect ratio entering
+the collisionalities is replaced by the effective value
+:math:`(B_{\rm max}-B_{\rm min})/(B_{\rm max}+B_{\rm min})`.
 
 The bootstrap current model can be set following the following example:
 
