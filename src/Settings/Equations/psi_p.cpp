@@ -402,7 +402,7 @@ void SimulationGenerator::ConstructEquation_psi_wall_selfconsistent(
             Op_I_w_1->AddTerm(new FVM::TransientTerm(scalarGrid,id_psi_wall));
             Op_I_w_2->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_w, L_ext));
             Op_I_w_3->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_p, L_ext));
-            if (fluidGrid->GetRadialGrid()->isStellarator())
+            if (fluidGrid->GetRadialGrid()->GetPsiExtraAtWall() != 0.)
                 Op_I_w_1->AddTerm(new PsiWallStellaratorTerm(scalarGrid, fluidGrid));
 
 
@@ -451,7 +451,7 @@ void SimulationGenerator::ConstructEquation_psi_wall_selfconsistent(
             }
 
             psiw_desc += "- L_ext*(I_p+I_w)";
-            if (fluidGrid->GetRadialGrid()->isStellarator())
+            if (fluidGrid->GetRadialGrid()->GetPsiExtraAtWall() != 0.)
                 psiw_desc += "- psi_extra(b)";
 
             eqsys->SetOperator(id_I_w,id_psi_wall,Op_I_w_1, psiw_desc);
