@@ -30,6 +30,33 @@ void SimulationGenerator::DefineOptions_j_tot(Settings*){
 
 
 /**
+ * Convert flux-surface averaged j.grad(phi) to j_parallel at cell centres.
+ * Both the radial initial profile and the prescribed data have been
+ * interpolated onto these centres when they reach this function.
+ */
+static void ConvertJDotGradPhi(FVM::RadialGrid *rGrid, real_t *profile, len_t nt) {
+    const real_t R0 = rGrid->GetR0();
+    if (std::isinf(R0))
+        throw SettingsException(
+            "Cannot re-scale current density profile in cylindrical geometry. "
+            "A finite major radius R0 is required to do so."
+        );
+
+    const len_t nr = rGrid->GetNr();
+    const real_t *GR0 = rGrid->GetBTorG();
+    const real_t *R02OverR2 = rGrid->GetFSA_1OverR2();
+    const real_t *Bmin = rGrid->GetBmin();
+
+    // <B.grad(phi)> = (G/R0) <R0^2/R^2> / R0.
+    for (len_t ir=0; ir<nr; ir++) {
+        const real_t conversion = Bmin[ir] * R0 / (GR0[ir] * R02OverR2[ir]);
+        for (len_t it=0; it<nt; it++)
+            profile[it*nr+ir] *= conversion;
+    }
+}
+
+
+/**
  * Construct the equation for the total plasma current density, 'j_tot',
  * and for the total plasma current 'I_p'.
  *
@@ -73,41 +100,7 @@ void SimulationGenerator::ConstructEquation_j_tot_prescribed(
 
 	// Re-scale if not j_parallel
 	if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_J_DOT_GRADPHI) {
-		// Conversion from <j . grad phi>  -->  j_||
-		const len_t nr_f = rGrid->GetNr()+1;
-		const real_t *r_f = rGrid->GetR_f();
-		const real_t *GR0_f = rGrid->GetBTorG_f();
-		const real_t *R02OverR2_f = rGrid->GetFSA_1OverR2_f();
-		const real_t *Bmin_f = rGrid->GetBmin_f();
-		const real_t R0 = rGrid->GetR0();
-
-		if (std::isinf(R0))
-			throw SettingsException(
-				"Cannot re-scale current density profile in cylindrical geometry. "
-				"A finite major radius R0 is required to do so."
-			);
-
-		FVM::Interpolator1D *iGR0 = new FVM::Interpolator1D(
-			nr_f, 1, r_f, GR0_f, FVM::Interpolator1D::INTERP_LINEAR, false
-		);
-		FVM::Interpolator1D *iR02OverR2 = new FVM::Interpolator1D(
-			nr_f, 1, r_f, R02OverR2_f, FVM::Interpolator1D::INTERP_LINEAR, false
-		);
-		FVM::Interpolator1D *iBmin = new FVM::Interpolator1D(
-			nr_f, 1, r_f, Bmin_f, FVM::Interpolator1D::INTERP_LINEAR, false
-		);
-
-		for (len_t ir = 0; ir < dd->nr; ir++) {
-			const real_t r = dd->r[ir];
-			real_t geom = iBmin->Eval(r)[0] * R0*R0*R0 / (iGR0->Eval(r)[0] * iR02OverR2->Eval(r)[0]);
-
-			for (len_t i = 0; i < dd->nt; i++)
-				dd->x[i*(dd->nr)+ir] *= geom;
-		}
-
-		delete iBmin;
-		delete iR02OverR2;
-		delete iGR0;
+		ConvertJDotGradPhi(rGrid, dd->x, dd->nt);
 	} else if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_JTOR_OVER_R) {
 		// Conversion from <j . B> / <B . grad phi>  -->  j_||
 		const len_t nr_f = rGrid->GetNr()+1;
@@ -227,22 +220,7 @@ void SimulationGenerator::ConstructEquation_j_tot_consistent(
 
 		// Need to convert to j_|| first?
 		if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_J_DOT_GRADPHI) {
-			// Conversion from <j . grad phi>  -->  j_||
-			const len_t nr = rGrid->GetNr();
-			const real_t *GR0 = rGrid->GetBTorG();
-			const real_t *R02OverR2 = rGrid->GetFSA_1OverR2();
-			const real_t *Bmin = rGrid->GetBmin();
-			const real_t R0 = rGrid->GetR0();
-
-			if (std::isinf(R0))
-				throw SettingsException(
-					"Cannot re-scale current density profile in cylindrical geometry. "
-					"A finite major radius R0 is required to do so."
-				);
-
-			for (len_t ir = 0; ir < nr; ir++)
-				johm_init[ir] *= Bmin[ir] * R0*R0*R0 / (GR0[ir] * R02OverR2[ir]);
-
+			ConvertJDotGradPhi(rGrid, johm_init, 1);
 		} else if (prof_type == OptionConstants::CURRENT_PROFILE_TYPE_JTOR_OVER_R) {
 			// Conversion from <j . B> / <B . grad phi>  -->  j_||
 			const len_t nr = rGrid->GetNr();
