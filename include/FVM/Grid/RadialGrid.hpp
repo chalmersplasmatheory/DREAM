@@ -84,7 +84,9 @@ namespace DREAM::FVM {
             *FSA_nablaR2OverR2          = nullptr, // R0^2*<|nabla r|^2/R^2>
             *FSA_nablaR2OverR2_f        = nullptr, // R0^2*<|nabla r|^2/R^2>
             *FSA_1OverR2                = nullptr, // R0^2*<1/R^2>
-            *FSA_1OverR2_f              = nullptr; // R0^2*<1/R^2>
+            *FSA_1OverR2_f              = nullptr, // R0^2*<1/R^2>
+            *FSA_BdotGradphi            = nullptr, // <|B\dot\nabla\varphi|>=G/R0*R0^2*<1/R^2>
+            *FSA_BdotGradphi_f          = nullptr; // <|B\dot\nabla\varphi|>=G/R0*R0^2*<1/R^2>
             
         void SetFluxSurfaceAverage(real_t *&FSA_quantity, real_t *&FSA_quantity_f, real_t(*F)(real_t,real_t,real_t,void*), void *par=nullptr, const int_t *Flist = nullptr);
 
@@ -327,8 +329,8 @@ namespace DREAM::FVM {
                 return std::numeric_limits<real_t>::infinity();
             real_t twoPi = 2*M_PI;
             real_t twoPiCubed = twoPi*twoPi*twoPi;
-            return VpVol[ir]*VpVol[ir]/(twoPiCubed*mu0Ip) * GetBTorG(ir)
-                    * GetFSA_1OverR2(ir) * GetFSA_NablaR2OverR2(ir);
+            return VpVol[ir]*VpVol[ir]/(twoPiCubed*mu0Ip)
+                    * GetFSA_BdotGradphi(ir) * GetFSA_NablaR2OverR2(ir);
         }
 
         const real_t *GetToroidalFlux() const
@@ -369,6 +371,10 @@ namespace DREAM::FVM {
         const real_t   GetFSA_1OverR2(const len_t ir) const { return this->FSA_1OverR2[ir]; }
         const real_t  *GetFSA_1OverR2_f() const { return this->FSA_1OverR2_f; }
         const real_t   GetFSA_1OverR2_f(const len_t ir) const { return this->FSA_1OverR2_f[ir]; }
+        virtual const real_t  *GetFSA_BdotGradphi() const { return this->FSA_BdotGradphi; }
+        virtual const real_t   GetFSA_BdotGradphi(const len_t ir) const { return this->FSA_BdotGradphi[ir]; }
+        virtual const real_t  *GetFSA_BdotGradphi_f() const { return this->FSA_BdotGradphi_f; }
+        virtual const real_t   GetFSA_BdotGradphi_f(const len_t ir) const { return this->FSA_BdotGradphi_f[ir]; }
         const real_t  *GetFSA_NablaR2OverR2() const { return this->FSA_nablaR2OverR2; }
         const real_t   GetFSA_NablaR2OverR2(const len_t ir) const { return this->FSA_nablaR2OverR2[ir]; }
         const real_t  *GetFSA_NablaR2OverR2_f() const { return this->FSA_nablaR2OverR2_f; }
@@ -382,10 +388,6 @@ namespace DREAM::FVM {
         /**
          * Getters of stellarator quantities
          */
-        virtual const real_t  *GetFSA_BdotGradphi() const { return nullptr; }
-        virtual const real_t   GetFSA_BdotGradphi(const len_t) const { return 0.; }
-        virtual const real_t  *GetFSA_BdotGradphi_f() const { return nullptr; }
-        virtual const real_t   GetFSA_BdotGradphi_f(const len_t) const { return 0.; }
         virtual const real_t  *GetFSA_gttOverJ2() const { return nullptr; }
         virtual const real_t   GetFSA_gttOverJ2(const len_t) const { return 0.; }
         virtual const real_t  *GetFSA_gttOverJ2_f() const { return nullptr; }

@@ -224,6 +224,14 @@ void RadialGrid::RebuildFluxSurfaceAveragedQuantities(){
     InitializeFSAvg(effectivePassingFraction,effectivePassingFraction_f,
         FSA_B,FSA_B_f,FSA_B2,FSA_B2_f,FSA_1OverB,FSA_1OverB_f,FSA_1OverR2,FSA_1OverR2_f,FSA_nablaR2OverR2,FSA_nablaR2OverR2_f);
 
+    // <|B.grad(phi)|> = G/R0 * R0^2<1/R^2>
+    this->FSA_BdotGradphi   = new real_t[nr];
+    this->FSA_BdotGradphi_f = new real_t[nr+1];
+    for (len_t ir = 0; ir < nr; ir++)
+        this->FSA_BdotGradphi[ir] = FSA_1OverR2[ir] * BtorGOverR0[ir];
+    for (len_t ir = 0; ir <= nr; ir++)
+        this->FSA_BdotGradphi_f[ir] = FSA_1OverR2_f[ir] * BtorGOverR0_f[ir];
+
     // set toroidal flux psi_t defined by dpsi_t/dpsi_p = qR0 (safety factor)
     // or equivalently as the toroidal magnetic field integrated over a 
     // poloidal cross section
@@ -354,6 +362,13 @@ void RadialGrid::DeallocateFSAvg(){
     delete [] this->FSA_nablaR2OverR2_f;
     delete [] this->FSA_1OverR2;
     delete [] this->FSA_1OverR2_f;
+
+    if (this->FSA_BdotGradphi != nullptr)
+        delete [] this->FSA_BdotGradphi;
+    if (this->FSA_BdotGradphi_f != nullptr)
+        delete [] this->FSA_BdotGradphi_f;
+    this->FSA_BdotGradphi   = nullptr;
+    this->FSA_BdotGradphi_f = nullptr;
 }
 
 /**
