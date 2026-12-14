@@ -104,6 +104,8 @@ namespace DREAM::FVM {
 
         static constexpr real_t realeps = std::numeric_limits<real_t>::epsilon();
 
+        static constexpr real_t phi[1] = {0.0};
+
 	protected:
         // Number of radial grid points
         len_t nr;
@@ -309,7 +311,7 @@ namespace DREAM::FVM {
 		virtual const real_t *GetFluxSurfaceZMinusZ0() { return this->generator->GetFluxSurfaceZMinusZ0(); }
 		virtual const real_t *GetFluxSurfaceZMinusZ0_f() { return this->generator->GetFluxSurfaceZMinusZ0_f(); }
 		virtual const real_t *GetPoloidalAngle() { return this->generator->GetPoloidalAngle(); }
-        virtual const real_t *GetToroidalAngle() { return nullptr; }
+        virtual const real_t *GetToroidalAngle() { return phi; }
         real_t GetFluxSurfaceRMinusR0_theta(len_t ir, real_t theta);
         real_t GetFluxSurfaceZMinusZ0_theta(len_t ir, real_t theta);
         real_t ComputeConfigurationSpaceJacobian(len_t ir, real_t theta);
@@ -379,23 +381,19 @@ namespace DREAM::FVM {
         const real_t   GetFSA_NablaR2OverR2(const len_t ir) const { return this->FSA_nablaR2OverR2[ir]; }
         const real_t  *GetFSA_NablaR2OverR2_f() const { return this->FSA_nablaR2OverR2_f; }
         const real_t   GetFSA_NablaR2OverR2_f(const len_t ir) const { return this->FSA_nablaR2OverR2_f[ir]; }
+        virtual const real_t  *GetFSA_gttOverJ2() const { return this->FSA_nablaR2OverR2; }
+        virtual const real_t   GetFSA_gttOverJ2(const len_t ir) const { return this->FSA_nablaR2OverR2[ir]; }
+        virtual const real_t  *GetFSA_gttOverJ2_f() const { return this->FSA_nablaR2OverR2_f; }
+        virtual const real_t   GetFSA_gttOverJ2_f(const len_t ir) const { return this->FSA_nablaR2OverR2_f[ir]; }
+        virtual const real_t  *GetFSA_gtpOverJ2() const { return nullptr; }
+        virtual const real_t   GetFSA_gtpOverJ2(const len_t ) const { return 0; }
+        virtual const real_t  *GetFSA_gtpOverJ2_f() const { return nullptr; }
+        virtual const real_t   GetFSA_gtpOverJ2_f(const len_t ) const { return 0; }
 
         FluxSurfaceAverager *GetFluxSurfaceAverager() const {return fluxSurfaceAverager;}
 
 		bool HasMagneticFieldMultipleOptima() { return this->generator->HasFieldMultipleOptima(); }
         bool NeedsRebuild(const real_t t) const { return this->generator->NeedsRebuild(t); }
-
-        /**
-         * Getters of stellarator quantities
-         */
-        virtual const real_t  *GetFSA_gttOverJ2() const { return nullptr; }
-        virtual const real_t   GetFSA_gttOverJ2(const len_t) const { return 0.; }
-        virtual const real_t  *GetFSA_gttOverJ2_f() const { return nullptr; }
-        virtual const real_t   GetFSA_gttOverJ2_f(const len_t) const { return 0.; }
-        virtual const real_t  *GetFSA_gtpOverJ2() const { return nullptr; }
-        virtual const real_t   GetFSA_gtpOverJ2(const len_t) const { return 0.; }
-        virtual const real_t  *GetFSA_gtpOverJ2_f() const { return nullptr; }
-        virtual const real_t   GetFSA_gtpOverJ2_f(const len_t) const { return 0.; }
 
         virtual real_t GetPsiExtraAtWall() {return 0.;}
 

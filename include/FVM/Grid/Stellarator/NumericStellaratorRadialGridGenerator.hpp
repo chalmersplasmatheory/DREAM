@@ -103,6 +103,7 @@ namespace DREAM::FVM {
 
 
 		// Output generation helper routines
+		virtual const real_t GetZ0() override { return 0; }
 		virtual const len_t GetNPsi() override { return this->GetNr(); }
 		virtual const len_t GetNTheta() override { return this->ntheta; }
         virtual const len_t GetNPhi() override { return this->nphi; }

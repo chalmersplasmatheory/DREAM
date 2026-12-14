@@ -32,8 +32,8 @@ namespace DREAM {
         virtual void SetWeights() override {
             len_t offset = 0;
             for (len_t ir = 0; ir < nr; ir++){
-                real_t w = 2*M_PI*Constants::mu0 
-                    * grid->GetRadialGrid()->GetFSA_BdotGradphi(ir) / grid->GetRadialGrid()->GetBmin(ir);
+                real_t w = 2*M_PI*Constants::mu0 * grid->GetRadialGrid()->GetFSA_BdotGradphi(ir)
+                     / grid->GetRadialGrid()->GetBmin(ir);
                 for(len_t i = 0; i < n1[ir]*n2[ir]; i++)
                     weights[offset + i] = w;
                 offset += n1[ir]*n2[ir];
@@ -46,34 +46,6 @@ namespace DREAM {
         AmperesLawDiffusionTerm(FVM::Grid *g ) : FVM::DiffusionTerm(g) {}        
         virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override {
             for (len_t ir = 0; ir <= nr; ir++) {
-                real_t drr = grid->GetRadialGrid()->GetFSA_NablaR2OverR2_f(ir);
-                for (len_t j = 0; j < n2[0]; j++) 
-                    for (len_t i = 0; i < n1[0]; i++) 
-                        Drr(ir, i, j) += drr;
-            }
-        }
-    };
-    class AmperesLawJTotTermStellarator : public FVM::DiagonalLinearTerm {
-    public:
-        AmperesLawJTotTermStellarator(FVM::Grid* g) : FVM::DiagonalLinearTerm(g){}
-
-        virtual void SetWeights() override {
-            len_t offset = 0;
-            for (len_t ir = 0; ir < nr; ir++){
-                real_t w = 2*M_PI*Constants::mu0 * grid->GetRadialGrid()->GetFSA_BdotGradphi(ir) 
-                    / grid->GetRadialGrid()->GetBmin(ir);
-                for(len_t i = 0; i < n1[ir]*n2[ir]; i++)
-                    weights[offset + i] = w;
-                offset += n1[ir]*n2[ir];
-            }
-        }
-    };
-    // Term representing the diffusion term on psi_p
-    class AmperesLawDiffusionTermStellaratorPoloidalFlux : public FVM::DiffusionTerm {
-    public:
-        AmperesLawDiffusionTermStellaratorPoloidalFlux(FVM::Grid *g ) : FVM::DiffusionTerm(g) {}        
-        virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override {
-            for (len_t ir = 0; ir <= nr; ir++) {
                 real_t drr = grid->GetRadialGrid()->GetFSA_gttOverJ2_f(ir);
                 for (len_t j = 0; j < n2[0]; j++) 
                     for (len_t i = 0; i < n1[0]; i++) 
@@ -82,16 +54,16 @@ namespace DREAM {
         }
     };
     // Term representing the diffusion term on psi_p
-    class AmperesLawConstantTermStellaratorToroidalFlux : public FVM::EquationTerm {
+    class AmperesLawConstantTermToroidalFlux : public FVM::EquationTerm {
     private: 
         real_t *term = nullptr; 
     public:
-        AmperesLawConstantTermStellaratorToroidalFlux(FVM::Grid *g ) : FVM::EquationTerm(g) {
+        AmperesLawConstantTermToroidalFlux(FVM::Grid *g ) : FVM::EquationTerm(g) {
             AllocateTerm();
 
         }
 
-        ~AmperesLawConstantTermStellaratorToroidalFlux()
+        ~AmperesLawConstantTermToroidalFlux()
         {
             DeallocateTerm();
         }
@@ -194,14 +166,10 @@ void SimulationGenerator::ConstructEquation_psi_p(
     FVM::Operator *eqn_j2 = new FVM::Operator(fluidGrid);
     FVM::Operator *eqn_j3 = new FVM::Operator(fluidGrid);
 
-    if (fluidGrid->GetRadialGrid()->isStellarator()) {
-        eqn_j1->AddTerm(new AmperesLawJTotTermStellarator(fluidGrid));
-        eqn_j2->AddTerm(new AmperesLawDiffusionTermStellaratorPoloidalFlux(fluidGrid));
-        eqn_j2->AddTerm(new AmperesLawConstantTermStellaratorToroidalFlux(fluidGrid));
-    } else {
-        eqn_j1->AddTerm(new AmperesLawJTotTerm(fluidGrid));
-        eqn_j2->AddTerm(new AmperesLawDiffusionTerm(fluidGrid));
-    }
+    eqn_j1->AddTerm(new AmperesLawJTotTerm(fluidGrid));
+    eqn_j2->AddTerm(new AmperesLawDiffusionTerm(fluidGrid));
+    if (fluidGrid->GetRadialGrid()->GetFSA_gtpOverJ2() != nullptr)
+        eqn_j2->AddTerm(new AmperesLawConstantTermToroidalFlux(fluidGrid));
     eqsys->SetOperator(id_psi_p, id_j_tot, eqn_j1, "Poloidal flux Ampere's law");
 	/*enum OptionConstants::uqty_E_field_eqn Etype =
 		(enum OptionConstants::uqty_E_field_eqn)s->GetInteger("eqsys/E_field/type");*/
@@ -285,29 +253,16 @@ void SimulationGenerator::ConstructEquation_psi_init_integral(
         const real_t *dr = rGrid->GetDr();
         const real_t a = rGrid->GetR_f(nr);
         
-        if (rGrid->isStellarator()) {
-            #define integrand(I, Ip) 2*M_PI*Constants::mu0*Ip/(rGrid->GetVpVol(I)*rGrid->GetFSA_gttOverJ2_f(I)) - rGrid->GetFSA_gtpOverJ2_f(I)/rGrid->GetFSA_gttOverJ2_f(I) * rGrid->GetPsiPrimeRef_f(I)
-            psi_p_init[nr-1] = psi_edge_init - (a-r[nr-1])*integrand(nr-1, I_p_init[0]);
-            if(nr>1)
-                for(len_t ir = nr-2; true; ir--){
-                    psi_p_init[ir] = psi_p_init[ir+1] - dr[ir]*integrand(ir, Itot[ir]);
-                    if(ir==0)
-                        break;
-                }
+        #define integrand(I, Ip) 2*M_PI*Constants::mu0*Ip/(rGrid->GetVpVol(I)*rGrid->GetFSA_gttOverJ2_f(I)) - rGrid->GetFSA_gtpOverJ2_f(I)/rGrid->GetFSA_gttOverJ2_f(I) * rGrid->GetPsiPrimeRef_f(I)
+        psi_p_init[nr-1] = psi_edge_init - (a-r[nr-1])*integrand(nr-1, I_p_init[0]);
+        if(nr>1)
+            for(len_t ir = nr-2; true; ir--){
+                psi_p_init[ir] = psi_p_init[ir+1] - dr[ir]*integrand(ir, Itot[ir]);
+                if(ir==0)
+                    break;
+            }
 
-            #undef integrand
-        } else {
-            #define integrand(I, Ip) 2*M_PI*Constants::mu0*Ip/(rGrid->GetVpVol(I)*rGrid->GetFSA_NablaR2OverR2_f(I))
-            psi_p_init[nr-1] = psi_edge_init - (a-r[nr-1])*integrand(nr-1, I_p_init[0]);
-            if(nr>1)
-                for(len_t ir = nr-2; true; ir--){
-                    psi_p_init[ir] = psi_p_init[ir+1] - dr[ir]*integrand(ir, Itot[ir]);
-                    if(ir==0)
-                        break;
-                }
-
-            #undef integrand
-        }
+        #undef integrand
         delete [] Itot;
     };
             
@@ -448,7 +403,7 @@ void SimulationGenerator::ConstructEquation_psi_wall_selfconsistent(
             Op_I_w_2->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_w, L_ext));
             Op_I_w_3->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_p, L_ext));
             if (fluidGrid->GetRadialGrid()->isStellarator())
-                Op_I_w_1->AddTerm(new PsiWallStellaratorTerm(scalarGrid, fluidGrid)); // TODO: not tested
+                Op_I_w_1->AddTerm(new PsiWallStellaratorTerm(scalarGrid, fluidGrid));
 
 
             string psiw_desc = "psi_w = ";

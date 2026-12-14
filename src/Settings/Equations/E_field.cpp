@@ -74,34 +74,19 @@ namespace DREAM {
             len_t offset = 0;
             FVM::RadialGrid *rGrid = grid->GetRadialGrid();
             
-            if (type == OptionConstants::RADIALGRID_TYPE_NUMERICAL_STELLARATOR) { 
-                for (len_t ir = 0; ir < nr; ir++){
-                    real_t BdotgradPhi = rGrid->GetFSA_BdotGradphi(ir);
+            
+            for (len_t ir = 0; ir < nr; ir++){
+                real_t BdotgradPhi = rGrid->GetFSA_BdotGradphi(ir);
 
-                    // psit'/VpVol, multiplied by 2*pi
-                    real_t psitPrimeOverVpVol  = BdotgradPhi;
+                // psit'/VpVol, multiplied by 2*pi
+                real_t psitPrimeOverVpVol  = BdotgradPhi;
 
-                    real_t w = -psitPrimeOverVpVol;
+                real_t w = -psitPrimeOverVpVol;
 
-                    for(len_t i = 0; i < n1[ir]*n2[ir]; i++)
-                        weights[offset + i] = w;
+                for(len_t i = 0; i < n1[ir]*n2[ir]; i++)
+                    weights[offset + i] = w;
 
-                    offset += n1[ir]*n2[ir];
-                }
-            } else {
-                for (len_t ir = 0; ir < nr; ir++){
-                    real_t BdotgradPhi = rGrid->GetFSA_BdotGradphi(ir);
-
-                    // psit'/VpVol, multiplied by 2*pi
-                    real_t psitPrimeOverVpVol  = BdotgradPhi;
-
-                    real_t w = -psitPrimeOverVpVol;
-
-                    for(len_t i = 0; i < n1[ir]*n2[ir]; i++)
-                        weights[offset + i] = w;
-
-                    offset += n1[ir]*n2[ir];
-                }
+                offset += n1[ir]*n2[ir];
             }
         }
     };
