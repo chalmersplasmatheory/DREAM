@@ -208,7 +208,9 @@ class IonHandler(UnknownQuantity):
             if show is None:
                 show = True
 
-        R = self.output.other.fluid['molecularReactionRates'].data   # (nt, nReactions, nr)
+        R = self.output.other.fluid['molecularReactionRates'].data[:]   # (nt, nReactions, nr)
+        if R.ndim == 2:
+            R = R[:, None, :]
         names = self.output.settings.eqsys.n_i.enabled_reaction_names
         t = self.grid.t[1:]
         reactions = {reaction["name"]: reaction for reaction in reaction_data.MOLECULAR_REACTIONS}
