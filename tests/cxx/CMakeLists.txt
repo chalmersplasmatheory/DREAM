@@ -88,3 +88,26 @@ if (PETSC_FOUND)
     target_link_libraries(dreamtests PUBLIC "${PETSC_LIBRARIES}")
     add_definitions(${PETSC_DEFINITIONS})
 endif()
+
+######################
+# TOOL FOR COMPARING THE DREICER NEURAL NETWORKS
+######################
+# Compares the original and extended Dreicer neural networks for random
+# plasmas in which both networks should be valid (not run as a unit test).
+add_executable(compare_dreicer_nn "${PROJECT_SOURCE_DIR}/tests/cxx/CompareDreicerNeuralNetworks.cpp")
+target_include_directories(compare_dreicer_nn PUBLIC "${PROJECT_BINARY_DIR}/include" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(compare_dreicer_nn PUBLIC dream)
+set_target_properties(compare_dreicer_nn PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+if (MATH_LIBRARY)
+    target_link_libraries(compare_dreicer_nn PUBLIC ${MATH_LIBRARY})
+endif()
+if (GSL_FOUND)
+    target_include_directories(compare_dreicer_nn PUBLIC "${GSL_INCLUDE_DIRS}")
+    target_link_libraries(compare_dreicer_nn PUBLIC "${GSL_LIBRARIES}")
+    target_link_libraries(compare_dreicer_nn PUBLIC "${GSL_CBLAS_LIBRARY}")
+endif()
+target_link_libraries(compare_dreicer_nn PUBLIC softlib)
+if (PETSC_FOUND)
+    target_include_directories(compare_dreicer_nn PUBLIC "${PETSC_INCLUDES}")
+    target_link_libraries(compare_dreicer_nn PUBLIC "${PETSC_LIBRARIES}")
+endif()
