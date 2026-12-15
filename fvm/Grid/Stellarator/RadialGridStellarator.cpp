@@ -206,9 +206,10 @@ void RadialGridStellarator::RebuildFluxSurfaceAveragedQuantities(){
         real_t a = this->generator->GetMinorRadius(), b = this->generator->GetWallRadius();
         if (b > a){
             real_t C_gtt[2], C_gtp[2], C_psi[2];
-            extrapolator(r_f, FSA_gttOverJ2_f, nr, C_gtt);
-            extrapolator(r_f, FSA_gtpOverJ2_f, nr, C_gtp);
-            extrapolator(r_f, psiPrimeRef_f, nr, C_psi);
+            // face arrays have nr+1 points; extrapolate from the two outermost (r_f[nr-1], r_f[nr] = a)
+            extrapolator(r_f, FSA_gttOverJ2_f, nr+1, C_gtt);
+            extrapolator(r_f, FSA_gtpOverJ2_f, nr+1, C_gtp);
+            extrapolator(r_f, psiPrimeRef_f, nr+1, C_psi);
             
             
             struct paramsPsiBC params = {C_gtt, C_gtp, C_psi};
