@@ -142,9 +142,9 @@ namespace DREAM::FVM {
         }
         void GeometricQuantitiesAtThetaPhi(const len_t ir, const real_t theta, const real_t phi, real_t &B, real_t &Jacobian, real_t &BdotGradphi, real_t &gttOverJ2, real_t &gtpOverJ2, fluxGridType fluxGridType){
             if(fluxGridType == FLUXGRIDTYPE_RADIAL)
-                gridGenerator->EvaluateGeometricQuantities(ir, theta, phi, B, Jacobian, BdotGradphi, gttOverJ2, gtpOverJ2);
-            else 
                 gridGenerator->EvaluateGeometricQuantities_fr(ir, theta, phi, B, Jacobian, BdotGradphi, gttOverJ2, gtpOverJ2);
+            else 
+                gridGenerator->EvaluateGeometricQuantities(ir, theta, phi, B, Jacobian, BdotGradphi, gttOverJ2, gtpOverJ2);
         }
 
 
