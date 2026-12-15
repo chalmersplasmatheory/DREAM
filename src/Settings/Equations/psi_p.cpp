@@ -101,43 +101,6 @@ namespace DREAM {
 
     };
 
-    // Term representing the extra term to psi_wall
-    class PsiWallStellaratorTerm : public FVM::EquationTerm {
-    private: 
-        real_t *term = nullptr; 
-        FVM::Grid *fluidGrid = nullptr;
-    public:
-        PsiWallStellaratorTerm(FVM::Grid *g, FVM::Grid *fg) : fluidGrid(fg), FVM::EquationTerm(g) {
-            AllocateTerm();
-        }
-
-        ~PsiWallStellaratorTerm()
-        {
-            DeallocateTerm();
-        }
-        
-        void AllocateTerm() {
-            term = new real_t[1];
-        }
-
-        void DeallocateTerm() {
-            delete [] term;
-        }
-
-        virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override {
-            term[0] = fluidGrid->GetRadialGrid()->GetPsiExtraAtWall();
-        }
-        
-        virtual len_t GetNumberOfNonZerosPerRow() const { return 1; };
-        virtual len_t GetNumberOfNonZerosPerRow_jac() const { return 0; };
-
-        virtual bool SetJacobianBlock(const len_t, const len_t, FVM::Matrix*, const real_t*) override {return false;};
-
-        virtual void SetVectorElements(real_t* vec, const real_t*) override {
-            vec[0] += term[0];
-        }
-
-    };
 }
 
 #define MODULENAME "eqsys/E_field/bc"
@@ -402,8 +365,6 @@ void SimulationGenerator::ConstructEquation_psi_wall_selfconsistent(
             Op_I_w_1->AddTerm(new FVM::TransientTerm(scalarGrid,id_psi_wall));
             Op_I_w_2->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_w, L_ext));
             Op_I_w_3->AddTerm(new FVM::TransientTerm(scalarGrid,id_I_p, L_ext));
-            if (fluidGrid->GetRadialGrid()->GetPsiExtraAtWall() != 0.)
-                Op_I_w_1->AddTerm(new PsiWallStellaratorTerm(scalarGrid, fluidGrid));
 
 
             string psiw_desc = "psi_w = ";
@@ -451,8 +412,6 @@ void SimulationGenerator::ConstructEquation_psi_wall_selfconsistent(
             }
 
             psiw_desc += "- L_ext*(I_p+I_w)";
-            if (fluidGrid->GetRadialGrid()->GetPsiExtraAtWall() != 0.)
-                psiw_desc += "- psi_extra(b)";
 
             eqsys->SetOperator(id_I_w,id_psi_wall,Op_I_w_1, psiw_desc);
             eqsys->SetOperator(id_I_w,id_I_w,Op_I_w_2);
