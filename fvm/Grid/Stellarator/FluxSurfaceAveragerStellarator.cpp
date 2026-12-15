@@ -10,6 +10,7 @@
 
 #include "FVM/Grid/Stellarator/FluxSurfaceAveragerStellarator.hpp"
 #include "gsl/gsl_errno.h"
+#include <limits>
 using namespace std;
 using namespace DREAM::FVM;
 
@@ -191,8 +192,67 @@ real_t FluxSurfaceAveragerStellarator::EvaluateFluxSurfaceIntegral(len_t ir, flu
         if(this->nfp > 0)
             fluxSurfaceIntegral *= this->nfp;
     }
-    return fluxSurfaceIntegral;  
-} 
+    return fluxSurfaceIntegral;
+}
+
+
+/**
+ * Adapters from the axisymmetric FSA signature F(B/Bmin, R/R0, |nabla r|^2, par)
+ * to the stellarator signature F(B/Bmin, B.grad(phi), g_tt/J^2, g_tp/J^2, par).
+ *
+ * R/R0 and |nabla r|^2 are not defined for the stellarator geometry, so they
+ * are passed as NaN: a function that only depends on B/Bmin (such as
+ * RadialGrid::FSA_FUNC_XI) is evaluated correctly, and one that depends on
+ * the axisymmetric metric produces NaN rather than a silently wrong value.
+ */
+namespace {
+    struct AxisymmetricFSAParams {
+        real_t(*F)(real_t,real_t,real_t,void*);
+        void *par;
+    };
+    real_t AxisymmetricFSAFunction(real_t BOverBmin, real_t, real_t, real_t, void *p){
+        struct AxisymmetricFSAParams *params = (struct AxisymmetricFSAParams*)p;
+        const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
+        return params->F(BOverBmin, nan, nan, params->par);
+    }
+
+    /**
+     * Convert an axisymmetric parametric representation {B, R/R0, |nabla r|^2, const}
+     * to the stellarator one {B, B.grad(phi), g_tt/J^2, g_tp/J^2, const}.
+     */
+    void ConvertAxisymmetricFlist(const int_t *Flist, int_t *Flist_stell){
+        if(Flist[1] != 0 || Flist[2] != 0)
+            throw FVMException(
+                "FluxSurfaceAveragerStellarator: flux surface averages depending on R/R0 or "
+                "|nabla r|^2 are not defined for stellarator geometry."
+            );
+        Flist_stell[0] = Flist[0];
+        Flist_stell[1] = 0;
+        Flist_stell[2] = 0;
+        Flist_stell[3] = 0;
+        Flist_stell[4] = Flist[3];
+    }
+}
+
+real_t FluxSurfaceAveragerStellarator::EvaluateFluxSurfaceIntegral(len_t ir, fluxGridType fluxGridType, real_t(*F)(real_t,real_t,real_t,void*), void *par, const int_t *F_list){
+    if(F_list != nullptr){
+        int_t Flist_stell[5];
+        ConvertAxisymmetricFlist(F_list, Flist_stell);
+        return EvaluateFluxSurfaceIntegral(ir, fluxGridType, RadialGridStellarator::FSA_FUNC_UNITY /*(not used)*/, nullptr, Flist_stell);
+    }
+    struct AxisymmetricFSAParams params = {F, par};
+    return EvaluateFluxSurfaceIntegral(ir, fluxGridType, &AxisymmetricFSAFunction, &params, nullptr);
+}
+
+real_t FluxSurfaceAveragerStellarator::CalculateFluxSurfaceAverage(len_t ir, fluxGridType fluxGridType, real_t(*F)(real_t,real_t,real_t,void*), void *par, const int_t *F_list){
+    if(F_list != nullptr){
+        int_t Flist_stell[5];
+        ConvertAxisymmetricFlist(F_list, Flist_stell);
+        return CalculateFluxSurfaceAverage(ir, fluxGridType, RadialGridStellarator::FSA_FUNC_UNITY /*(not used)*/, nullptr, Flist_stell);
+    }
+    struct AxisymmetricFSAParams params = {F, par};
+    return CalculateFluxSurfaceAverage(ir, fluxGridType, &AxisymmetricFSAFunction, &params, nullptr);
+}
 
 
 
