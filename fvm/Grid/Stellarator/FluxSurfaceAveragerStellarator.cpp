@@ -14,6 +14,27 @@
 using namespace std;
 using namespace DREAM::FVM;
 
+namespace {
+    // x^n for integer n
+    real_t IntPow(real_t x, int_t n){
+        real_t r = 1;
+        for(int_t k=0; k<std::abs(n); k++)
+            r *= x;
+        return (n >= 0) ? r : 1/r;
+    }
+
+    // 8-point Gauss-Legendre rule on [-1,1], used for the bounce integrals
+    const len_t GL_N = 8;
+    const real_t GL_x[GL_N] = {
+        -0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+         0.1834346424956498,  0.5255324099163290,  0.7966664774136267,  0.9602898564975363
+    };
+    const real_t GL_w[GL_N] = {
+         0.1012285362903763,  0.2223810344533745,  0.3137066458778873,  0.3626837833783620,
+         0.3626837833783620,  0.3137066458778873,  0.2223810344533745,  0.1012285362903763
+    };
+}
+
 
 /**
  * Constructor.
@@ -77,6 +98,9 @@ FluxSurfaceAveragerStellarator::~FluxSurfaceAveragerStellarator(){
  */
 void FluxSurfaceAveragerStellarator::Rebuild(){
     this->nr = rGrid->GetNr();
+
+    bounceMeasure.clear();
+    bounceMeasure_f.clear();
 
     // if using fixed quadrature, store all quantities on the theta grid
     if(!integrateAdaptive){
@@ -343,63 +367,262 @@ void FluxSurfaceAveragerStellarator::InitializeQuadrature(quadrature_method q_me
 }
 
 /**
- * Evaluates the bounce-integral integrand normalized to p^2*R0 at an arbitrary 
- * poloidal angle theta, in a form that can be used by gsl quadratures.
+ * Returns the measure dA/db of flux surface ir binned in b = B/Bmin, with
+ *   dA = J * (B.grad(phi))^c * (g_tt/J^2)^d * (g_tp/J^2)^e dtheta dphi,
+ * where {c, d, e} = metricExponents. The surface is sampled on a uniform
+ * (theta, phi) grid that is BOUNCE_SAMPLING_REFINEMENT times finer than the
+ * flux-surface quadrature grid.
  */
-real_t FluxSurfaceAveragerStellarator::BounceIntegralFunction(real_t, void *par){
-    struct BounceIntegralParams *params = (struct BounceIntegralParams *) par;
-    
-    FluxSurfaceAverager *fluxAvg = params->fsAvg; 
-    int_t *Flist_eval = params->Flist_eval;
-    
-    real_t BOverBmin = 1;
-    real_t xiOverXi0 = 1;
-    real_t Jacobian = 1;
+const FluxSurfaceAveragerStellarator::BounceMeasure &FluxSurfaceAveragerStellarator::GetBounceMeasure(len_t ir, fluxGridType fluxGridType, const std::array<int_t,3> &metricExponents){
+    const bool isRadial = (fluxGridType == FLUXGRIDTYPE_RADIAL);
+    std::vector<BounceMeasure> &measures = isRadial ? bounceMeasure_f[metricExponents] : bounceMeasure[metricExponents];
+    if(measures.empty())
+        measures.resize(isRadial ? nr+1 : nr);
+    BounceMeasure &m = measures.at(ir);
+    if(!m.p.empty())
+        return m;
 
-    real_t Function = (Flist_eval != nullptr) ? 
-        fluxAvg->AssembleBAFunc(xiOverXi0,BOverBmin, 0., 0.,Flist_eval)
-        : params->F_eval(xiOverXi0,BOverBmin,0.,0.,params);
-    
-    real_t sqrtG = MomentumGrid::evaluatePXiMetricOverP2(xiOverXi0,BOverBmin);
-    real_t S = 2*M_PI*Jacobian*sqrtG*Function;
+    const real_t Bmin = (fluxGridType == FLUXGRIDTYPE_RADIAL) ? rGrid->GetBmin_f(ir) : rGrid->GetBmin(ir);
+    const len_t NT = BOUNCE_SAMPLING_REFINEMENT*ntheta_interp;
+    const len_t NP = BOUNCE_SAMPLING_REFINEMENT*nphi_interp;
+    const len_t NB = (len_t)ceil(sqrt((real_t)(NT*NP)));
+    const real_t periods = (nfp > 0) ? nfp : 1;
+    const real_t dA = (2*M_PI/NT) * (phi_max/NP) * periods;
 
-    return S;
+    std::vector<real_t> b(NT*NP), w(NT*NP);
+    real_t bmin = std::numeric_limits<real_t>::infinity(), bmax = -bmin;
+    for(len_t it=0; it<NT; it++)
+        for(len_t ip=0; ip<NP; ip++){
+            real_t theta = 2*M_PI*(it+0.5)/NT, phi = phi_max*(ip+0.5)/NP;
+            len_t k = it*NP + ip;
+            b[k] = BAtThetaPhi(ir, theta, phi, fluxGridType) / Bmin;
+            w[k] = JacobianAtThetaPhi(ir, theta, phi, fluxGridType) * dA;
+            if(metricExponents[0] != 0)
+                w[k] *= IntPow(BdotGradphiAtThetaPhi(ir, theta, phi, fluxGridType), metricExponents[0]);
+            if(metricExponents[1] != 0)
+                w[k] *= IntPow(gttOverJ2AtThetaPhi(ir, theta, phi, fluxGridType), metricExponents[1]);
+            if(metricExponents[2] != 0)
+                w[k] *= IntPow(gtpOverJ2AtThetaPhi(ir, theta, phi, fluxGridType), metricExponents[2]);
+            bmin = std::min(bmin, b[k]);
+            bmax = std::max(bmax, b[k]);
+        }
+
+    // A surface with (numerically) constant B is stored as a single bin of zero width
+    if((bmax - bmin) < 1e3*std::numeric_limits<real_t>::epsilon()*bmax){
+        m.b0 = bmin;
+        m.span = 0;
+        m.p.assign(1, 0.0);
+        for(len_t k=0; k<NT*NP; k++)
+            m.p[0] += w[k];
+        return m;
+    }
+
+    // Within each sample cell, b is taken to vary linearly with theta and phi, so
+    // that its values are spread over the cell with a trapezoidal distribution
+    // (the sum of two uniform distributions with half-widths A and C). The cell's
+    // weight is deposited over the bins accordingly, which gives a smooth dA/db.
+    m.b0 = bmin;
+    m.span = bmax - bmin;
+    m.p.assign(NB, 0.0);
+    auto trapezoidCDF = [](real_t x, real_t A, real_t C) -> real_t {
+        // CDF at x of U1+U2, U1 ~ uniform[-A,A], U2 ~ uniform[-C,C], A >= C >= 0
+        if(x <= -(A+C)) return 0;
+        if(x >= A+C) return 1;
+        if(C <= 0) return (x+A)/(2*A);
+        real_t ax = fabs(x), F;
+        if(ax <= A-C)
+            F = 0.5 + ax/(2*A);
+        else
+            F = 1 - (A+C-ax)*(A+C-ax)/(8*A*C);
+        return (x >= 0) ? F : 1-F;
+    };
+    for(len_t it=0; it<NT; it++)
+        for(len_t ip=0; ip<NP; ip++){
+            len_t k = it*NP + ip;
+            // half the variation of b across the cell in each direction (periodic differences)
+            real_t A = 0.25*fabs(b[((it+1)%NT)*NP + ip] - b[((it+NT-1)%NT)*NP + ip]);
+            real_t C = 0.25*fabs(b[it*NP + (ip+1)%NP] - b[it*NP + (ip+NP-1)%NP]);
+            if(A < C) std::swap(A, C);
+            real_t lo = std::max(b[k]-A-C, bmin), hi = std::min(b[k]+A+C, bmax);
+            if(A <= 0 || hi - lo <= 0){
+                len_t ib = m.Bin(b[k]);
+                m.p[ib] += w[k];
+                continue;
+            }
+            // renormalize the part of the distribution that lies inside [bmin, bmax]
+            real_t F_lo = trapezoidCDF(lo-b[k], A, C), F_hi = trapezoidCDF(hi-b[k], A, C);
+            real_t norm = F_hi - F_lo;
+            len_t ib_lo = m.Bin(lo);
+            len_t ib_hi = m.Bin(hi);
+            real_t F_prev = F_lo;
+            for(len_t ib=ib_lo; ib<=ib_hi; ib++){
+                real_t edge = std::min(hi, m.Edge(ib+1));
+                real_t F_edge = (ib == ib_hi) ? F_hi : trapezoidCDF(edge-b[k], A, C);
+                m.p[ib] += w[k]*(F_edge - F_prev)/norm;
+                F_prev = F_edge;
+            }
+        }
+    // convert the area in each bin to dA/db
+    for(len_t ib=0; ib<NB; ib++)
+        m.p[ib] /= (m.Edge(ib+1) - m.Edge(ib));
+    return m;
 }
 
 /**
- * Evaluates the bounce integral normalized to p^2 of the function F = F(xi/xi0, B/Bmin, ROverR0, NablaR2)  
- * at radial grid point ir and pitch xi0, using an adaptive quadrature.
+ * Adapters from the axisymmetric bounce-average signature F(xi/xi0, B/Bmin, R/R0, |nabla r|^2, par)
+ * to the stellarator signature F(xi/xi0, B/Bmin, B.grad(phi), g_tt/J^2, g_tp/J^2, par).
+ *
+ * R/R0 and |nabla r|^2 are not defined for the stellarator geometry, so they
+ * are passed as NaN to functions, and parametric representations depending on
+ * them throw.
  */
-real_t FluxSurfaceAveragerStellarator::EvaluatePXiBounceIntegralAtP(len_t ir, real_t /*xi0*/, fluxGridType fluxGridType, real_t(*F_ref)(real_t,real_t,real_t,real_t,void*), void *F_ref_par, const int_t *Flist){
-    int_t Flist_copy[5];
-    int_t *Flist_eval = nullptr;
-    if(Flist != nullptr){
-        for(len_t k=0;k<5;k++)
-            Flist_copy[k] = Flist[k];
-        Flist_eval = Flist_copy;
+namespace {
+    struct AxisymmetricBAParams {
+        real_t(*F)(real_t,real_t,real_t,real_t,void*);
+        void *par;
+    };
+    real_t AxisymmetricBAFunction(real_t xiOverXi0, real_t BOverBmin, real_t, real_t, real_t, void *p){
+        struct AxisymmetricBAParams *params = (struct AxisymmetricBAParams*)p;
+        const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
+        return params->F(xiOverXi0, BOverBmin, nan, nan, params->par);
     }
 
-    real_t(*F_eval)(real_t,real_t,real_t,real_t,void*) = BA_FUNC_PASSING;
-    real_t theta_b1 = 0;
-    real_t theta_b2 = 2*M_PI;
+    /**
+     * Convert an axisymmetric parametric representation {xi, B, R/R0, |nabla r|^2, const}
+     * to the stellarator one {xi, B, B.grad(phi), g_tt/J^2, g_tp/J^2, const}.
+     */
+    void ConvertAxisymmetricBAFlist(const int_t *Flist, int_t *Flist_stell){
+        if(Flist[2] != 0 || Flist[3] != 0)
+            throw FVMException(
+                "FluxSurfaceAveragerStellarator: bounce integrals depending on R/R0 or "
+                "|nabla r|^2 are not defined for stellarator geometry."
+            );
+        Flist_stell[0] = Flist[0];
+        Flist_stell[1] = Flist[1];
+        Flist_stell[2] = 0;
+        Flist_stell[3] = 0;
+        Flist_stell[4] = 0;
+        Flist_stell[5] = Flist[4];
+    }
 
-    BounceIntegralParams params = {
-        ir,1,theta_b1,theta_b2,fluxGridType,
-        1,F_ref,F_eval,F_ref_par,Flist_eval,this,false
-    };
-
-    gsl_function GSL_func;
-    GSL_func.function = &(BounceIntegralFunction);
-    GSL_func.params = &params;
-    real_t bounceIntegral, error; 
-
-    real_t epsabs = 0, epsrel = 1e-3, lim = gsl_adaptive->limit; 
-    gsl_integration_qag(&GSL_func,theta_b1,theta_b2,epsabs,epsrel,lim,QAG_KEY,gsl_adaptive,&bounceIntegral,&error);
-    
-    return bounceIntegral;
+    real_t BA_FUNC_UNITY_STELLARATOR(real_t, real_t, real_t, real_t, real_t, void*){ return 1; }
+    const int_t BA_PARAM_UNITY_STELLARATOR[6] = {0,0,0,0,0,1};
 }
 
-/** TODO, if we add bounce-averaging for stellarators, see original FluxSurfaceAverager */
+real_t FluxSurfaceAveragerStellarator::EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, fluxGridType fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,void*), void *par, const int_t *F_list){
+    if(F_list != nullptr){
+        int_t Flist_stell[6];
+        ConvertAxisymmetricBAFlist(F_list, Flist_stell);
+        return EvaluatePXiBounceIntegralAtP(ir, xi0, fluxGridType, &BA_FUNC_UNITY_STELLARATOR /*(not used)*/, nullptr, Flist_stell);
+    }
+    struct AxisymmetricBAParams params = {F, par};
+    return EvaluatePXiBounceIntegralAtP(ir, xi0, fluxGridType, &AxisymmetricBAFunction, &params, nullptr);
+}
+
+/**
+ * Evaluates the bounce average of F at radial grid point ir and pitch xi0.
+ */
+real_t FluxSurfaceAveragerStellarator::CalculatePXiBounceAverageAtP(len_t ir, real_t xi0, fluxGridType fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,real_t,void*), void *par, const int_t *F_list){
+    real_t BI = EvaluatePXiBounceIntegralAtP(ir, xi0, fluxGridType, F, par, F_list);
+    if(!BI)
+        return 0;
+    real_t Vp = EvaluatePXiBounceIntegralAtP(ir, xi0, fluxGridType, &BA_FUNC_UNITY_STELLARATOR, nullptr, BA_PARAM_UNITY_STELLARATOR);
+    return BI / Vp;
+}
+
+/**
+ * Evaluates the bounce integral normalized to p^2 of
+ *   F = F_list[5] * (xi/xi0)^F_list[0] * (B/Bmin)^F_list[1]
+ *     * (B.grad(phi))^F_list[2] * (g_tt/J^2)^F_list[3] * (g_tp/J^2)^F_list[4]
+ * (or of a function F = F(xi/xi0, B/Bmin, B.grad(phi), g_tt/J^2, g_tp/J^2) if F_list is not given)
+ * at radial grid point ir and pitch xi0, as the integral of J * 2*pi*(B/Bmin)/(xi/xi0) * F
+ * over the part of the flux surface that is accessible to the particle (xi^2 > 0).
+ *
+ * The integral is carried out over b = B/Bmin, so the metric factors can only be
+ * included through F_list. A function F may only depend on xi/xi0 and B/Bmin, and
+ * is given NaN for B.grad(phi), g_tt/J^2 and g_tp/J^2.
+ *
+ * For passing particles this is exact. For trapped particles it assumes that
+ * every field line on the surface samples the same distribution of B between
+ * its bounce points, which holds in quasi-symmetric fields (and in tokamaks).
+ * As in FluxSurfaceAverager, trapped particles are counted for xi0 > 0 only,
+ * with the contributions from +xi and -xi added.
+ *
+ * The metric factors are included in the measure from GetBounceMeasure(), which
+ * is constant within each bin of b = B/Bmin. The integral over b uses the
+ * substitution u = sqrt(1-(1-xi0^2) b) that removes the 1/xi singularity at the
+ * bounce points.
+ */
+real_t FluxSurfaceAveragerStellarator::EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, fluxGridType fluxGridType, real_t(*F_ref)(real_t,real_t,real_t,real_t,real_t,void*), void *F_ref_par, const int_t *Flist){
+    std::array<int_t,3> metricExponents = {0, 0, 0};
+    if(Flist != nullptr)
+        metricExponents = {Flist[2], Flist[3], Flist[4]};
+    const BounceMeasure &m = GetBounceMeasure(ir, fluxGridType, metricExponents);
+
+    const real_t Bmin = (fluxGridType == FLUXGRIDTYPE_RADIAL) ? rGrid->GetBmin_f(ir) : rGrid->GetBmin(ir);
+    const real_t Bmax = (fluxGridType == FLUXGRIDTYPE_RADIAL) ? rGrid->GetBmax_f(ir) : rGrid->GetBmax(ir);
+    const real_t c = 1 - xi0*xi0;
+    const bool isTrapped = (Bmax > Bmin) && (c*Bmax/Bmin > 1);
+
+    real_t prefactor = (Flist != nullptr) ? Flist[5] : 1;
+    if(isTrapped){
+        if(xi0 <= 0)
+            return 0;
+        if(Flist != nullptr){
+            if(Flist[0]%2 != 0)
+                return 0;
+            prefactor *= 2;
+        }
+    }
+    const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
+    auto Function = [&](real_t xiOverXi0, real_t BOverBmin) -> real_t {
+        if(Flist != nullptr)
+            return prefactor * IntPow(xiOverXi0, Flist[0]) * IntPow(BOverBmin, Flist[1]);
+        real_t f = F_ref(xiOverXi0, BOverBmin, nan, nan, nan, F_ref_par);
+        if(isTrapped)
+            f += F_ref(-xiOverXi0, BOverBmin, nan, nan, nan, F_ref_par);
+        return f;
+    };
+
+    // xi/xi0 = 1 everywhere (xi0 = +-1), or a surface with constant B
+    if(c < 100*std::numeric_limits<real_t>::epsilon() || m.span == 0){
+        real_t I = 0;
+        for(len_t k=0; k<m.p.size(); k++){
+            if(m.p[k] == 0)
+                continue;
+            if(m.span == 0)    // B constant on the surface: xi = xi0
+                I += m.p[k] * 2*M_PI*m.b0 * Function(1, m.b0);
+            else
+                for(len_t q=0; q<GL_N; q++){
+                    real_t lo = m.Edge(k), hi = m.Edge(k+1);
+                    real_t bq = lo + 0.5*(hi-lo)*(1+GL_x[q]);
+                    I += m.p[k] * 0.5*(hi-lo)*GL_w[q] * 2*M_PI*bq * Function(1, bq);
+                }
+        }
+        return I;
+    }
+
+    // With u = sqrt(1 - c b): b/(xi/xi0) db = (2 |xi0| b / c) du
+    const real_t absXi0 = fabs(xi0);
+    const real_t bBounce = 1/c;
+    real_t I = 0;
+    for(len_t k=0; k<m.p.size(); k++){
+        real_t lo = m.Edge(k);
+        real_t hi = std::min(m.Edge(k+1), bBounce);
+        if(hi <= lo)
+            break;
+        if(m.p[k] == 0)
+            continue;
+        real_t u_lo = sqrt(std::max(0.0, 1-c*hi));
+        real_t u_hi = sqrt(std::max(0.0, 1-c*lo));
+        for(len_t q=0; q<GL_N; q++){
+            real_t u = 0.5*(u_hi+u_lo) + 0.5*(u_hi-u_lo)*GL_x[q];
+            real_t bq = (1-u*u)/c;
+            I += m.p[k] * 0.5*(u_hi-u_lo)*GL_w[q] * 2*M_PI * (2*absXi0*bq/c) * Function(u/absXi0, bq);
+        }
+    }
+    return I;
+}
 
 
 /**

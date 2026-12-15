@@ -9,6 +9,9 @@ namespace DREAM::FVM { class FluxSurfaceAveragerStellarator; }
 #include "FVM/Grid/FluxSurfaceAverager.hpp"
 #include "gsl/gsl_integration.h"
 #include "gsl/gsl_roots.h"
+#include <array>
+#include <map>
+#include <vector>
 
 
 namespace DREAM::FVM {
@@ -49,7 +52,22 @@ namespace DREAM::FVM {
     
         void InitializeQuadrature(quadrature_method);
         void DeallocateQuadrature();
+
+        // Flux-surface measure dA/db binned in b = B/Bmin, used for bounce integrals.
+        struct BounceMeasure {
+            real_t b0 = 0, span = 0;   // span = 0: constant B on the surface
+            std::vector<real_t> p;     // dA/db in each bin (total area if span = 0)
+            real_t Edge(len_t k) const { real_t x = (real_t)k/p.size(); return b0 + span*x*x; }
+            len_t Bin(real_t b) const {
+                real_t x = (b > b0) ? sqrt((b-b0)/span) : 0;
+                return std::min(p.size()-1, (len_t)(p.size()*x));
+            }
+        };
         
+        std::map<std::array<int_t,3>, std::vector<BounceMeasure>> bounceMeasure, bounceMeasure_f;
+        static constexpr len_t BOUNCE_SAMPLING_REFINEMENT = 8;
+        const BounceMeasure &GetBounceMeasure(len_t ir, fluxGridType, const std::array<int_t,3> &metricExponents);
+
         static real_t FluxSurfaceIntegralFunctionThetaPhi(real_t, void *p);
         static real_t FluxSurfaceIntegralFunctionPhi(real_t, void *p);
 
@@ -68,9 +86,13 @@ namespace DREAM::FVM {
         // Overrides of the axisymmetric-signature interface F(B/Bmin, R/R0, |nabla r|^2)
         virtual real_t EvaluateFluxSurfaceIntegral(len_t ir, fluxGridType, real_t(*F)(real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr) override;
         virtual real_t CalculateFluxSurfaceAverage(len_t ir, fluxGridType, real_t(*F)(real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr) override;
-        virtual real_t EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr) override;
+        // Bounce integrals of F(xi/xi0, B/Bmin, B.grad(phi), g_tt/J^2, g_tp/J^2), with
+        // F_list = {xi/xi0, B/Bmin, B.grad(phi), g_tt/J^2, g_tp/J^2, constant}
+        real_t EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr);
+        real_t CalculatePXiBounceAverageAtP(len_t ir, real_t xi0, fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr);
 
-        static real_t BounceIntegralFunction(real_t theta, void *par);
+        // Override of the axisymmetric-signature interface F(xi/xi0, B/Bmin, R/R0, |nabla r|^2)
+        virtual real_t EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, fluxGridType, real_t(*F)(real_t,real_t,real_t,real_t,void*), void *par=nullptr, const int_t *F_list=nullptr) override;
         
         const len_t GetNPhi() const
             {return nphi_interp;}    
