@@ -9,7 +9,11 @@
 #   - every traced point lies on its flux level,
 #   - the flux in psi_apRp equals the exact flux along the outboard ray,
 #   - the same file in COCOS 11, and with the sign of the plasma current
-#     reversed, gives the same geometry and flux.
+#     reversed, gives the same geometry and flux,
+#   - theta runs counter-clockwise from the outboard midplane,
+#   - with override_psilim, for either current direction and a flux that
+#     is nonzero on the axis, the last surface lies inside the boundary
+#     given in the file.
 #
 # The magnetic axis in the file header is 1 cm off the true axis in every
 # case, so the O-point search has to find it for both current directions.
@@ -40,10 +44,11 @@ def psiExact(R, Z):
 PSI_EDGE = psiExact(R0+A, 0)
 
 
-def writeGEQDSK(filename, cocos=1, sign=1, zaxis=0, n=129):
+def writeGEQDSK(filename, cocos=1, sign=1, zaxis=0, offset=0, n=129):
     """
     Write the equilibrium as a G-EQDSK file. 'sign' reverses the plasma
-    current, 'zaxis' offsets the magnetic axis given in the header.
+    current, 'zaxis' offsets the magnetic axis given in the header, and
+    'offset' is added to the flux everywhere.
     """
     scale = sign*(2*np.pi if cocos >= 11 else 1)
     rleft, rdim, zdim = R0-1.0, 2.0, 2.0
@@ -65,14 +70,14 @@ def writeGEQDSK(filename, cocos=1, sign=1, zaxis=0, n=129):
     with open(filename, 'w') as f:
         f.write(f"{'SOLOVEV':48s}{3:4d}{n:4d}{n:4d}\n")
         f.write(block([rdim, zdim, R0, rleft, 0]))
-        f.write(block([R0, zaxis, 0, scale*PSI_EDGE, B0]))
-        f.write(block([1e6, 0, 0, R0, 0]))
-        f.write(block([zaxis, 0, scale*PSI_EDGE, 0, 0]))
+        f.write(block([R0, zaxis, scale*offset, scale*(PSI_EDGE+offset), B0]))
+        f.write(block([1e6, scale*offset, 0, R0, 0]))
+        f.write(block([zaxis, 0, scale*(PSI_EDGE+offset), 0, 0]))
         f.write(block(np.sqrt((R0*B0)**2 + 2*FFPRIME*PSI_EDGE*psin)))   # F = R B_phi
         f.write(block(1e5 + PPRIME*PSI_EDGE*(psin-1)))                  # p
         f.write(block(np.full(n, FFPRIME/scale)))                         # FF'
         f.write(block(np.full(n, PPRIME/scale)))                          # p'
-        f.write(block(scale*psiExact(RR, ZZ).T))
+        f.write(block(scale*(psiExact(RR, ZZ)+offset).T))
         f.write(block(1 + 2*psin))                                        # q
         f.write(f'{rbdry.size:5d}{rlim.size:5d}\n')
         f.write(block(np.column_stack([rbdry, zbdry])))
@@ -95,16 +100,27 @@ def run(args):
     cases = {
         'COCOS 1': dict(cocos=1),
         'COCOS 11': dict(cocos=11),
-        'reversed current': dict(cocos=1, sign=-1)
+        'reversed current': dict(cocos=1, sign=-1),
+        # The flux is far from zero on the axis, so the boundary is only
+        # moved inwards if the shift follows psi_bdry-psi_axis.
+        'override psilim': dict(cocos=1, offset=-2*PSI_EDGE, override=True),
+        'override psilim, reversed current': dict(cocos=1, sign=-1, offset=-2*PSI_EDGE, override=True)
     }
     success = True
     luke = {}
     with tempfile.TemporaryDirectory() as tmp:
         gfile = str(pathlib.Path(tmp) / 'solovev.geqdsk')
         for name, kw in cases.items():
+            override = kw.pop('override', False)
             writeGEQDSK(gfile, zaxis=0.01, **kw)
             try:
-                luke[name] = EQDSK(gfile, cocos=kw['cocos'], plot_on_error=False).get_LUKE(npsi=npsi, ntheta=ntheta)
+                eq = EQDSK(gfile, cocos=kw['cocos'], override_psilim=override, plot_on_error=False)
+                luke[name] = eq.get_LUKE(npsi=npsi, ntheta=ntheta)
+                th = np.linspace(0, 2*np.pi, ntheta)
+                R, Z = eq.get_flux_surface(0.5, theta=th)
+                if R.shape != th.shape or Z.shape != th.shape:
+                    dreamtests.print_error(f"{name}: get_flux_surface returns shapes {R.shape}, {Z.shape} for theta of shape {th.shape}.")
+                    success = False
             except Exception as ex:
                 dreamtests.print_error(f"{name}: conversion failed: {ex}")
                 success = False
@@ -114,9 +130,19 @@ def run(args):
     # below carry this error.
     TOLERANCE = 1e-8
     for name, eq in luke.items():
-        sign = -1 if 'reversed' in name else 1
+        sign = cases[name].get('sign', 1)
+        offset = cases[name].get('offset', 0)
         R, Z = eq['ptx'] + eq['Rp'][0], eq['pty'] + eq['Zp'][0]
-        err = np.amax(np.abs(psiExact(R, Z)/PSI_EDGE - psi_n[None,:]))
+        psi_traced = psiExact(R, Z)/PSI_EDGE
+        if 'override' in name:
+            # psi_n is normalised to the shifted boundary: each surface is
+            # on one level, and the last one inside the file boundary.
+            err = np.amax(np.ptp(psi_traced, axis=0))
+            if np.amax(psi_traced) >= 1:
+                dreamtests.print_error(f"{name}: the last surface reaches psi/psi_edge = {np.amax(psi_traced):.6f}, outside the boundary.")
+                success = False
+        else:
+            err = np.amax(np.abs(psi_traced - psi_n[None,:]))
         if err > TOLERANCE:
             dreamtests.print_error(f"{name}: traced points are off their flux level by up to {err:.2e} in psi_n.")
             success = False
@@ -134,11 +160,19 @@ def run(args):
             dreamtests.print_error(f"{name}: theta = 0 is not the outboard point at the height of the axis.")
             success = False
 
+        # DREAM's theta runs counter-clockwise from the outboard midplane:
+        # points with 0 < theta < pi lie above the axis, the rest below.
+        sinth = np.sin(eq['theta'])
+        side = np.abs(sinth) > 1e-12
+        if np.any(np.sign(eq['pty'][side,:]) != np.sign(sinth[side])[:,None]):
+            dreamtests.print_error(f"{name}: theta does not run counter-clockwise from the outboard midplane.")
+            success = False
+
         # DREAM reads psi = psi_apRp/ptx[last, theta=0] = 2 pi psi/Rp at
         # r = ptx[:, theta=0], along the outboard ray from the axis.
         r = eq['ptx'][0,:]
         psi = sign*eq['psi_apRp'].ravel()/eq['ptx'][0,-1]*Rp/(2*np.pi)
-        err = np.amax(np.abs(psi - psiExact(Rp+r, Zp+0*r)))/abs(PSI_EDGE)
+        err = np.amax(np.abs(psi - offset - psiExact(Rp+r, Zp+0*r)))/abs(PSI_EDGE)
         if err > TOLERANCE:
             dreamtests.print_error(f"{name}: the flux in psi_apRp differs from the exact flux by up to {err:.2e} of psi_edge.")
             success = False

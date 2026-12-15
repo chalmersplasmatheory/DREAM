@@ -174,7 +174,9 @@ class EqBase:
             # off the level by up to a few 1e-3. Start from its minor
             # radius, linear in the angle, and move each point along its
             # ray from (R0, Z0) onto the level of the psi spline.
-            t = theta+np.pi/2
+            # DREAM's theta runs counter-clockwise from the outboard
+            # midplane, and t is the angle of _theta, from +Z towards +R.
+            t = np.pi/2 - theta
             s, c = np.sin(t), np.cos(t)
             r = np.interp(t, _theta, np.hypot(R-self.R0, Z-self.Z0), period=2*np.pi)
             dpsi = self.psi_bdry - self.psi_axis
@@ -337,7 +339,7 @@ class EqBase:
         """
         R, Z = self.get_flux_surface(psi_n)
         B = self.getB(R, Z)
-        theta = np.arctan2(R-self.R0, Z-self.Z0)
+        theta = np.arctan2(Z-self.Z0, R-self.R0)
 
         return theta, B
 
@@ -528,13 +530,13 @@ class EqBase:
         self.R0, self.Z0 = float(self.opoint[0]), float(self.opoint[1])
 
         if override_psilim:
-            self.psi_axis = self.psi(*self.opoint)
+            self.psi_axis = float(self.psi(*self.opoint, grid=False))
             if override_psilim == True:
-                eps = 2e-4 * np.sign(self.psi_bdry)
+                eps = 2e-4 * np.sign(self.psi_bdry - self.psi_axis)
             else:
-                eps = override_psilim * np.sign(self.psi_bdry)
+                eps = override_psilim * np.sign(self.psi_bdry - self.psi_axis)
 
-            self.psi_bdry = self.psi(self.rplas[0], self.zplas[0]) - eps
+            self.psi_bdry = float(self.psi(self.rplas[0], self.zplas[0], grid=False)) - eps
 
         # Set up contour generator
         psi2d = np.transpose(self.psi(self.R, self.Z))
@@ -704,7 +706,9 @@ class EqBase:
         # Normalised, so that the stopping tolerance of the minimiser does
         # not depend on the size of psi.
         dpsi = self.psi_bdry - self.psi_axis
-        s = 1/dpsi if dpsi != 0 else 0
+        if dpsi == 0:
+            raise ValueError('psi_axis equals psi_bdry, so the O-point cannot be located.')
+        s = 1/dpsi
 
         if tuple(int(v) for v in scipy.__version__.split('.')[:2]) >= (1, 9):
             def jac(x):
