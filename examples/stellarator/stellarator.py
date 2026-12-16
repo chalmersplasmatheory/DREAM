@@ -77,7 +77,7 @@ def getInitialIonDensityProfile(ne0=1e20, b=0.4):
     """  Returns the initial temperature profile. """
     r, ne = getInitialElectronDensityProfile(ne0,b)
 
-    return r*a, ne/2
+    return r, ne/2
 
 def getInitialCurrentDensityProfile(ds, bootstrap=False, s=0, p=1, nr=NR):
     """ Returns the initial current density profile. """
