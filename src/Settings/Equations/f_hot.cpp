@@ -10,6 +10,7 @@
 #include "DREAM/EquationSystem.hpp"
 #include "FVM/Equation/ConstantParameter.hpp"
 #include "FVM/Equation/DiagonalQuadraticTerm.hpp"
+#include "FVM/Equation/DiagonalLinearTerm.hpp"
 #include "FVM/Equation/Operator.hpp"
 #include "FVM/Equation/IdentityTerm.hpp"
 #include "FVM/Equation/TransientTerm.hpp"
@@ -18,15 +19,22 @@
 #include "DREAM/Equations/Fluid/DensityFromDistributionFunction.hpp"
 #include "DREAM/Equations/Fluid/FreeElectronDensityTransientTerm.hpp"
 #include "DREAM/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.hpp"
+#include "DREAM/Equations/Fluid/MollerProductionRateTerm.hpp"
+#include "DREAM/Equations/Kinetic/AvalancheSourceRP.hpp"
+#include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticAvalancheRP.hpp"
+#include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticCompton.hpp"
+#include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticTritium.hpp"
 #include "DREAM/Equations/Kinetic/BCIsotropicSourcePXi.hpp"
 #include "DREAM/Equations/Kinetic/ComptonSource.hpp"
 #include "DREAM/Equations/Kinetic/ElectricFieldTerm.hpp"
 #include "DREAM/Equations/Kinetic/ElectricFieldDiffusionTerm.hpp"
 #include "DREAM/Equations/Kinetic/EnergyDiffusionTerm.hpp"
+#include "DREAM/Equations/Kinetic/MollerBoltzmannOperator.hpp"
 #include "DREAM/Equations/Kinetic/PitchScatterTerm.hpp"
 #include "DREAM/Equations/Kinetic/SlowingDownTerm.hpp"
 #include "DREAM/Equations/Kinetic/ParticleSourceTerm.hpp"
 #include "DREAM/Equations/Kinetic/TritiumSource.hpp"
+
 #include "DREAM/IO.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalKineticKinetic.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
@@ -113,34 +121,68 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
 		));
     }
 
-    // Add avalanche source
-    OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
-    if(ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_KINETIC) {
-        if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
-            throw NotImplementedException("f_hot: Kinetic avalanche source only implemented for p-xi grid.");
+    const real_t sourceSign = -1.0;  // convention: sources moved to LHS with negative sign
 
-        real_t pCutoff = s->GetReal("eqsys/n_re/pCutAvalanche");
-        FVM::Operator *Op_ava = new FVM::Operator(hottailGrid);
-        Op_ava->AddTerm(new AvalancheSourceRP(hottailGrid, eqsys->GetUnknownHandler(), pCutoff, -1.0 ));
+    // several equation terms (Compton, Boltzmann) exist in the (f_hot, n_tot) block
+    // and need to share operator
+    len_t id_n_tot = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_TOT);
+    FVM::Operator *Op_ntot = new FVM::Operator(hottailGrid);
+
+    // Kinetic avalanche source for f_hot.
+    // - Boltzmann knock-on operator contributes in the (f_hot, n_tot) block (explicit in f_primary).
+    // - If no runaway grid exists, approximate external runaway primaries via RP and couple through (f_hot, n_re).
+    OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    const bool include_RP_source = ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI
+        || (kh && !eqsys->HasRunawayGrid());
+    if(include_RP_source){
+        if (eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
+            throw NotImplementedException(
+                "f_hot: Kinetic avalanche sources only implemented for p-xi grid."
+            );
         len_t id_n_re = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_RE);
+        real_t pCutoff = s->GetReal("eqsys/n_re/pCutAvalanche");
+
+        FVM::Operator *Op_ava = new FVM::Operator(hottailGrid);
+        oqty_terms->f_hot_knock_on_RP =
+            new AvalancheSourceRP(hottailGrid, eqsys->GetUnknownHandler(), pCutoff, sourceSign);
+        Op_ava->AddTerm(oqty_terms->f_hot_knock_on_RP);
         eqsys->SetOperator(id_f_hot, id_n_re, Op_ava);
     }
-    
+    if (kh && kh->HasHotHot()) {
+        // Boltzmann knock-ons on the hottail grid from resolved primaries.
+        oqty_terms->knock_on_general_hot_hot = new MollerBoltzmannOperator(
+            hottailGrid, hottailGrid, eqsys->GetUnknownHandler(), id_f_hot, kh->EnergyHotHot(),
+            kh->AngleHotHot(), sourceSign
+        );
+        Op_ntot->AddTerm(oqty_terms->knock_on_general_hot_hot);
+
+        if (kh->HasHotRe()) {
+            const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+            oqty_terms->knock_on_general_hot_re = new MollerBoltzmannOperator(
+                hottailGrid, eqsys->GetRunawayGrid(), eqsys->GetUnknownHandler(), id_f_re,
+                kh->EnergyHotRe(), kh->AngleHotRe(), sourceSign
+            );
+            Op_ntot->AddTerm(oqty_terms->knock_on_general_hot_re);
+        }
+    }
+
     // Add Compton source
     OptionConstants::eqterm_compton_mode compton_mode = (enum OptionConstants::eqterm_compton_mode)s->GetInteger("eqsys/n_re/compton/mode");
     if(compton_mode == OptionConstants::EQTERM_COMPTON_MODE_KINETIC) {
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic Compton source only implemented for p-xi grid.");
 
-        FVM::Operator *Op_compton = new FVM::Operator(hottailGrid);
         oqty_terms->comptonSource_hottail = new ComptonSource(hottailGrid, eqsys->GetUnknownHandler(), LoadDataT("eqsys/n_re/compton", s, "flux"), 
             s->GetReal("eqsys/n_re/compton/gammaInt"), s->GetReal("eqsys/n_re/compton/C1"), s->GetReal("eqsys/n_re/compton/C2"), s->GetReal("eqsys/n_re/compton/C3"), 
-            hottailGrid->GetMomentumGrid(0)->GetP1_f(hottailGrid->GetNp1(0)), -1.0);
-        Op_compton->AddTerm(oqty_terms->comptonSource_hottail);
-        len_t id_n_tot = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_TOT);
-        eqsys->SetOperator(id_f_hot, id_n_tot, Op_compton);
+            hottailGrid->GetMomentumGrid(0)->GetP1_f(hottailGrid->GetNp1(0)), sourceSign);
+        Op_ntot->AddTerm(oqty_terms->comptonSource_hottail);
     }
-    
+    if (!Op_ntot->IsEmpty()) {
+        eqsys->SetOperator(id_f_hot, id_n_tot, Op_ntot);
+    } else {
+        delete Op_ntot;
+    }
     // Add tritium source
     OptionConstants::eqterm_tritium_mode tritium_mode = (enum OptionConstants::eqterm_tritium_mode)s->GetInteger("eqsys/n_re/tritium");
     if(tritium_mode == OptionConstants::EQTERM_TRITIUM_MODE_KINETIC) {
@@ -150,7 +192,7 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
         FVM::Operator *Op_tritium = new FVM::Operator(hottailGrid);    
         const len_t *ti = eqsys->GetIonHandler()->GetTritiumIndices();
         for(len_t iT=0; iT<eqsys->GetIonHandler()->GetNTritiumIndices(); iT++){
-            oqty_terms->tritiumSource_hottail.push_back(new TritiumSource(hottailGrid, eqsys->GetUnknownHandler(), eqsys->GetIonHandler(), ti[iT], 0., -1.0));
+            oqty_terms->tritiumSource_hottail.push_back(new TritiumSource(hottailGrid, eqsys->GetUnknownHandler(), eqsys->GetIonHandler(), ti[iT], 0., sourceSign));
             Op_tritium->AddTerm(oqty_terms->tritiumSource_hottail[iT]);
         }
         len_t id_n_i = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_ION_SPECIES);
@@ -237,72 +279,6 @@ void SimulationGenerator::ConstructEquation_f_hot_prescribed(
 }
 
 /**
- * Implementation of an equation term which represents the total
- * number of electrons created by the kinetic Rosenbluth-Putvinski source
- */
-namespace DREAM {
-    class TotalElectronDensityFromKineticAvalanche : public FVM::DiagonalQuadraticTerm {
-    public:
-        real_t pLower, pUpper, scaleFactor;
-        TotalElectronDensityFromKineticAvalanche(FVM::Grid* g, real_t pLower, real_t pUpper, FVM::UnknownQuantityHandler *u, real_t scaleFactor = 1.0) 
-            : FVM::DiagonalQuadraticTerm(g,u->GetUnknownID(OptionConstants::UQTY_N_TOT),u), pLower(pLower), pUpper(pUpper), scaleFactor(scaleFactor) {}
-
-        virtual void SetWeights() override {
-            for(len_t i = 0; i<grid->GetNCells(); i++)
-                weights[i] = scaleFactor * AvalancheSourceRP::EvaluateNormalizedTotalKnockOnNumber(pLower, pUpper);
-        }
-    };
-}
-
-namespace DREAM {
-    class TotalElectronDensityFromKineticCompton : public FVM::DiagonalQuadraticTerm {
-    private: 
-        len_t limit;
-        gsl_integration_workspace * wp;
-        gsl_integration_workspace * wpOut;
-    public:
-        real_t pLower, pUpper;
-        real_t integratedComptonSpectrum, C1, C2, C3;
-        FVM::Interpolator1D *comptonPhotonFlux;
-        real_t scaleFactor;
-        real_t photonFlux;
-        TotalElectronDensityFromKineticCompton(FVM::Grid* g, real_t pLower, real_t pUpper, FVM::UnknownQuantityHandler *u, FVM::Interpolator1D *comptonPhotonFlux, 
-                real_t integratedComptonSpectrum, real_t C1, real_t C2, real_t C3, real_t scaleFactor = 1.0) 
-            : FVM::DiagonalQuadraticTerm(g,u->GetUnknownID(OptionConstants::UQTY_N_TOT),u), pLower(pLower), pUpper(pUpper), 
-                integratedComptonSpectrum(integratedComptonSpectrum), C1(C1), C2(C2), C3(C3), comptonPhotonFlux(comptonPhotonFlux), scaleFactor(scaleFactor) {
-                this->limit = 1000;
-                this->wp = gsl_integration_workspace_alloc(limit);
-                this->wpOut = gsl_integration_workspace_alloc(limit);
-            }
-        
-        virtual void Rebuild(const real_t t, const real_t, FVM::UnknownQuantityHandler*) override {
-            this->photonFlux = this->comptonPhotonFlux->Eval(t)[0];
-            this->DiagonalQuadraticTerm::Rebuild(0,0,nullptr);
-        }
-        virtual void SetWeights() override {
-            struct DREAM::ComptonSource::intparams params = {this->limit, this->wp, this->integratedComptonSpectrum, this->C1, this->C2, this->C3};
-            struct DREAM::ComptonSource::intparams paramsOut = {this->limit, this->wpOut, this->integratedComptonSpectrum, this->C1, this->C2, this->C3};
-            for(len_t i = 0; i<grid->GetNCells(); i++)
-                weights[i] = scaleFactor * this->photonFlux * ComptonSource::EvaluateTotalComptonNumber(pLower, &params, &paramsOut, pUpper);
-        }
-    };
-}
-
-namespace DREAM {
-    class TotalElectronDensityFromKineticTritium : public FVM::DiagonalQuadraticTerm {
-    public:
-        real_t pLower, pUpper, scaleFactor;
-        TotalElectronDensityFromKineticTritium(FVM::Grid* g, real_t pLower, real_t pUpper, FVM::UnknownQuantityHandler *u, real_t scaleFactor = 1.0) 
-            : FVM::DiagonalQuadraticTerm(g,u->GetUnknownID(OptionConstants::UQTY_N_TOT),u), pLower(pLower), pUpper(pUpper), scaleFactor(scaleFactor) {}
-
-        virtual void SetWeights() override {
-            for(len_t i = 0; i<grid->GetNCells(); i++)
-                weights[i] = scaleFactor * TritiumSource::EvaluateTotalTritiumNumber(pLower, pUpper);
-        }
-    };
-}
-
-/**
  * Build the equation for S_particle, which contains the rate at which the total local free electron density changes
  * (i.e. by ionization, transport of hot electrons, runaway sources).
  * Uses the implicit method, where the source amplitude is indirectly set by requiring
@@ -361,18 +337,46 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
     
     // Add contribution from kinetic avalanche source
     OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
-    if(ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_KINETIC) {
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    const bool include_RP_source = ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI
+        || (kh && !eqsys->HasRunawayGrid());
+    if(include_RP_source) {
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic avalanche source only implemented for p-xi grid.");
 
         real_t pCutoff = s->GetReal("eqsys/n_re/pCutAvalanche");
         real_t pMax = hottailGrid->GetMomentumGrid(0)->GetP1_f(hottailGrid->GetNp1(0));
         Op_Nre->AddTerm(
-            new TotalElectronDensityFromKineticAvalanche(fluidGrid, pCutoff, pMax, unknowns, -1.0)
+            new TotalElectronDensityFromKineticAvalancheRP(fluidGrid, pCutoff, pMax, unknowns, -1.0)
         );
         desc += " - internal avalanche";
     }
-    
+    if (kh && kh->HasHotHot()) {
+        const real_t sourceSign = -1.0;
+        const len_t id_f_hot = eqsys->GetUnknownID(OptionConstants::UQTY_F_HOT);
+
+        // (hot <- hot)
+        Op_Ntot->AddTerm(new MollerProductionRateTerm(
+            fluidGrid, hottailGrid, hottailGrid, unknowns, id_f_hot, kh->EnergyHotHot(), sourceSign
+        ));
+
+        // Include both pairs with runaway-grid primaries when present.
+        if (kh->HasHotRe()) {
+            const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+
+            // (hot <- re)
+            Op_Ntot->AddTerm(new MollerProductionRateTerm(
+                fluidGrid, hottailGrid, eqsys->GetRunawayGrid(), unknowns, id_f_re,
+                kh->EnergyHotRe(), sourceSign
+            ));
+
+            // (re <- re)
+            Op_Ntot->AddTerm(new MollerProductionRateTerm(
+                fluidGrid, eqsys->GetRunawayGrid(), eqsys->GetRunawayGrid(), unknowns, id_f_re,
+                kh->EnergyReRe(), sourceSign
+            ));
+        }
+    }
     // Add contribution from kinetic Compton source
     OptionConstants::eqterm_compton_mode compton_mode = (enum OptionConstants::eqterm_compton_mode)s->GetInteger("eqsys/n_re/compton/mode");
     if(compton_mode == OptionConstants::EQTERM_COMPTON_MODE_KINETIC) {
@@ -382,7 +386,7 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
             throw NotImplementedException("f_hot: Kinetic compton source only implemented for p-xi grid.");
 
         Op_Ntot->AddTerm(
-            new TotalElectronDensityFromKineticCompton(fluidGrid, 0, pMax, unknowns, LoadDataT("eqsys/n_re/compton", s, "flux"), 
+            new TotalElectronDensityFromKineticCompton(fluidGrid, 0, pMax, LoadDataT("eqsys/n_re/compton", s, "flux"), 
                 s->GetReal("eqsys/n_re/compton/gammaInt"), s->GetReal("eqsys/n_re/compton/C1"), s->GetReal("eqsys/n_re/compton/C2"), 
                 s->GetReal("eqsys/n_re/compton/C3"), -1.0)
         );
@@ -404,11 +408,16 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
             );
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic tritium source only implemented for p-xi grid.");
+        
+        const len_t *ti = eqsys->GetIonHandler()->GetTritiumIndices();
+        for(len_t iT=0; iT<eqsys->GetIonHandler()->GetNTritiumIndices(); iT++){
+            Op_Ni->AddTerm(
+                new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pLimTritium, unknowns, eqsys->GetIonHandler(), ti[iT], -1.0)
+            );
+        }
 
-        Op_Ni->AddTerm(
-            new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pLimTritium, unknowns, -1.0)
-        );
-        desc += " - internal Tritium";
+        
+        desc += " - internal tritium";
     }
     // Add source terms
     bool signPositive = false;

@@ -66,6 +66,7 @@ namespace DREAM {
         static FVM::RadialGrid *ConstructRadialGrid_ToroidalAnalytical(const int_t, Settings*);
         static FVM::RadialGrid *ConstructRadialGrid_Numerical(const int_t, Settings*);
 
+        static void VerifyTrappedPitchGrid(Settings*, FVM::Grid*, FVM::Grid*);
         static FVM::PXiGrid::PXiMomentumGrid *Construct_PXiGrid(
             Settings*, const std::string&, const real_t, FVM::RadialGrid*
         );
@@ -222,7 +223,7 @@ namespace DREAM {
         template<class T1, class T2>
         static T1 *ConstructTransportBoundaryCondition(
             enum OptionConstants::eqterm_transport_bc, T2*,
-            FVM::Operator*, const std::string&, FVM::Grid*
+            FVM::Operator*, const std::string&, FVM::Grid*, bool heat
         );
         template<typename T>
         static T *ConstructSvenssonTransportTerm_internal(const std::string&, FVM::Grid*, EquationSystem*, Settings*, const std::string& subname="transport");
