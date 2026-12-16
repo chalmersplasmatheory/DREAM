@@ -167,34 +167,34 @@ namespace DREAM::FVM {
 		virtual const real_t *GetFluxSurfaceZMinusZ0_f() override { return this->generator->GetFluxSurfaceZMinusZ0_f(); }
 
         /**
-         * Returns q*R0 on the distribution grid where q
-         * is the safety factor and R0 the major radius.
-         * The safety factor is signed, so that negative
-         * currents yield negative safety factor, which keeps
-         * track of the handed-ness of the field line twist
-         *  ir: radial grid index
-         *  mu0Ip: product of vacuum permeability and toroidal plasma
-         *         current enclosed by the flux surface ir.
+         * Returns the rotational transform 
          */
         const real_t RotationalTransform(const len_t ir, const real_t mu0Ip) const {
             real_t twoPi = 2*M_PI;
             real_t twoPiCubed = twoPi*twoPi*twoPi;
-            return twoPiCubed / (VpVol[ir]*VpVol[ir]*R0*R0)
-                        * (mu0Ip / GetFSA_BdotGradphi(ir) - GetFSA_gtpOverJ2(ir)) 
-                            / GetFSA_gttOverJ2(ir);
+            real_t iotaCurrent = R0*twoPiCubed*mu0Ip
+                / (VpVol[ir]*VpVol[ir]*GetFSA_BdotGradphi(ir)*GetFSA_gttOverJ2(ir));
+            return iotaCurrent - GetFSA_gtpOverJ2(ir)/GetFSA_gttOverJ2(ir);
         }
 
+        /**
+         * Returns q*R0 on the distribution grid where q = 1/iota
+         * is the safety factor and R0 the major radius.
+         * The safety factor is signed, as in the tokamak version,
+         * which keeps track of the handed-ness of the field line twist.
+         *  ir: radial grid index
+         *  mu0Ip: product of vacuum permeability and toroidal plasma
+         *         current enclosed by the flux surface ir.
+         */
         virtual const real_t SafetyFactorNormalized(const len_t ir, const real_t mu0Ip) const override {
             //real_t iota = this->iota[ir]; 
             // TODO: future option
             // real_t iota = RotationalTransform(ir, mu0Ip); 
             //return (this->BtorGOverR0[ir] + iota * BpolIOverR0[ir]) * R0 / iota * FSA_1OverB[ir] / Bmin[ir];
-            if(mu0Ip==0)
+            real_t iota = RotationalTransform(ir, mu0Ip);
+            if(iota == 0)
                 return std::numeric_limits<real_t>::infinity();
-            real_t twoPi = 2*M_PI;
-            real_t twoPiCubed = twoPi*twoPi*twoPi;
-            return VpVol[ir]*VpVol[ir]/(twoPiCubed*mu0Ip)
-                    * GetFSA_BdotGradphi(ir) * GetFSA_gttOverJ2(ir);
+            return R0/iota;
         }
 
         /**
