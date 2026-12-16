@@ -50,7 +50,7 @@ class MollerKernelHandler {
     static Bundle MakeBundle(
         const FVM::Grid *target, const FVM::Grid *primary, real_t pCutoff, len_t nXiStars,
         len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, len_t fieldNodes,
-        len_t scatteringResolution, bool linearPitch
+        len_t scatteringResolution, bool linearPitch, bool printTiming
     );
 
     std::unique_ptr<FVM::TimeKeeper> timeKeeper;
@@ -63,7 +63,7 @@ class MollerKernelHandler {
         len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model,
         real_t pRe = 0, len_t fieldNodes = 257,
         len_t scatteringResolution = MollerScatteringGrid::DEFAULT_RESOLUTION,
-        bool linearPitch = false
+        bool linearPitch = false, bool printTiming = false
     );
     ~MollerKernelHandler();
 

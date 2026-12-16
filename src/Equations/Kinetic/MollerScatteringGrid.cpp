@@ -20,9 +20,10 @@ namespace Q = KnockOnUtilities::Quadrature;
 namespace {
 using Wide = long double;
 
-// Keep the narrow-beam decision fixed when refining the table. Otherwise
-// raising the resolution can remove contacts and change the interpolant.
-constexpr real_t narrowPoleAngle = 1. / 128;
+constexpr real_t minimumPitchScale = 0.25;
+// Below this angle the polar cell limits every step of the default
+// linear table, independently of the magnetic geometry.
+constexpr real_t narrowPoleAngle = minimumPitchScale / MollerScatteringGrid::DEFAULT_RESOLUTION;
 
 // A polar primary cell spans a cap of this angular radius. Between
 // successive samples its outgoing cones must overlap at both poles.
@@ -32,6 +33,24 @@ real_t PolarCellAngle(const FVM::MomentumGrid *primary) {
     const real_t left = primary->GetP2_f(1);
     const real_t right = primary->GetP2_f(primary->GetNp2() - 1);
     return std::acos(std::min(real_t(1), std::max(-left, right)));
+}
+
+// On a fine pitch grid the cone edges of even one narrow primary cell
+// can introduce hundreds of contacts. Compare the number of angular
+// columns before building either table. Keep the choice fixed when K
+// changes so that a convergence scan refines the same interpolant.
+bool PreferLinearGrid(const std::vector<real_t> &contacts, real_t poleAngle) {
+    if (poleAngle <= 0)
+        return false;
+    const real_t span = std::acos(contacts.front()) - std::acos(contacts.back());
+    const real_t linear = std::ceil(span / poleAngle);
+    len_t quadratic = 0;
+    for (len_t m = 1; m < contacts.size(); ++m) {
+        const real_t gap = std::acos(contacts[m - 1]) - std::acos(contacts[m]);
+        quadratic += std::max<len_t>(1, std::ceil(gap * MollerScatteringGrid::DEFAULT_RESOLUTION));
+    }
+    // Both tables share endpoints. Each quadratic panel also needs a midpoint.
+    return linear <= 2 * quadratic;
 }
 
 std::vector<real_t> AngularKnots(
@@ -177,18 +196,22 @@ MollerScatteringGrid::MollerScatteringGrid(
     if (!target || resolution == 0 || nXi == 1 || !(pCutoff > 0) || !(betaMax >= 0 && betaMax < 1))
         throw DREAMException("MollerScatteringGrid: invalid grid, cutoff or field range.");
 
-    // A finite primary pitch cell smooths the steps of the pole kernel.
-    // Preserve the contact mesh for unresolved beams and for explicit
-    // resolution studies, including settings files from earlier runs.
+    // Finite primary cells smooth the steps of the pole kernel. Use
+    // contacts for an exceptionally thin cap only if they save work.
+    // Explicit nxi settings retain the previous contact construction.
     const real_t poleAngle = PolarCellAngle(fullPrimary);
+    const bool automaticFull = fullPrimary && nXi == 0;
     if (!fullPrimary && betaMax == 0)
         order = CONSTANT;
-    else if (fullPrimary && nXi == 0 && poleAngle >= narrowPoleAngle)
+    else if (automaticFull && poleAngle >= narrowPoleAngle)
         order = LINEAR;
 
     auto contacts = AngularKnots(target, pCutoff, betaMax, fullPrimary, nXi == 0, order != LINEAR);
     if (contacts.size() < 2)
         return;
+
+    if (automaticFull && order == QUADRATIC && PreferLinearGrid(contacts, poleAngle))
+        order = LINEAR;
 
     if (order == LINEAR)
         BuildLinearGrid(contacts.front(), contacts.back(), betaMax, resolution, poleAngle);
@@ -217,11 +240,14 @@ MollerScatteringGrid::MollerScatteringGrid(
 void MollerScatteringGrid::BuildLinearGrid(
     real_t lower, real_t upper, real_t betaMax, len_t resolution, real_t poleAngle
 ) {
+    // Refine the polar cap along with the rest of the table above the
+    // default resolution. Coarser settings must still give cone overlap.
+    const real_t poleStep = poleAngle * std::min(real_t(1), real_t(DEFAULT_RESOLUTION) / resolution);
     edges.push_back(lower);
     while (edges.back() < upper) {
         const real_t chi = edges.back();
         const real_t pitch = std::sqrt(chi * chi + betaMax * (1 - chi * chi));
-        const real_t step = std::min(poleAngle, std::max(real_t(0.25), pitch) / resolution);
+        const real_t step = std::min(poleStep, std::max(minimumPitchScale, pitch) / resolution);
         const real_t angle = std::max(real_t(0), std::acos(chi) - step);
         const real_t next = std::min(upper, std::cos(angle));
         if (next <= chi)
@@ -248,10 +274,11 @@ void MollerScatteringGrid::BuildQuadraticGrid(
     if (nXi == 0) {
         // Pole CDFs can change from zero to one even across a very short
         // contact interval. Refine these intervals too. Each angular
-        // sample only needs the two incident signs.
+        // sample only needs the two incident signs. For finite incident
+        // cells start with one panel and refine above DEFAULT_RESOLUTION.
         // The sine-squared map has maximum derivative pi/2. Allow for
         // this factor when imposing the maximum angular step.
-        const len_t minimum = poles ? 1 + (resolution - 1) / 10 : 1;
+        const len_t minimum = 1 + (resolution - 1) / (poles ? 10 : DEFAULT_RESOLUTION);
         const real_t scale = poles ? M_PI / 2 : 1;
         for (len_t m = 0; m < gaps; ++m)
             count[m] = std::max<len_t>(minimum, std::ceil(scale * length[m] * resolution));

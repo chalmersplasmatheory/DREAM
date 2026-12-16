@@ -43,6 +43,7 @@ class MollerDeltaAngleKernel {
     OptionConstants::boltzmann_model model;
     len_t fieldNodes, scratchSize;
     MollerPitchReconstruction::Scheme scheme;
+    bool printTiming;
     std::vector<Surface> surfaces;
 
     void ValidateGridAssumptions() const;
@@ -66,7 +67,8 @@ class MollerDeltaAngleKernel {
         OptionConstants::boltzmann_model model = OptionConstants::BOLTZMANN_MODEL_FULL_MOLLER,
         len_t fieldNodes = 257,
         len_t scatteringResolution = MollerScatteringGrid::DEFAULT_RESOLUTION,
-        MollerPitchReconstruction::Scheme scheme = MollerPitchReconstruction::CONSTANT
+        MollerPitchReconstruction::Scheme scheme = MollerPitchReconstruction::CONSTANT,
+        bool printTiming = false
     );
     void GridRebuilt();
 

@@ -935,11 +935,11 @@ interval. We sample this smoother kernel on a grid in the scattering
 angle $\alpha=\arccos\chi$. Starting at the smallest allowed $\chi$,
 decrease $\alpha$ in steps of
 \begin{equation}
- h_\alpha(\chi)=\min\left\{\delta,\frac{1}{K}\max\left(\frac14,
+ h_\alpha(\chi)=\min\left\{\delta\min(1,K_0/K),\frac{1}{K}\max\left(\frac14,
  \sqrt{\chi^2+(1-\chi^2)\beta_{\max}}\right)\right\}
 \end{equation}
 in radians, shortening the last step to end at the upper limit.
-The setting \emph{scattering\_resolution} gives $K$ (default $40$).
+The setting \emph{scattering\_resolution} gives $K$ (default $K_0=40$).
 We evaluate $\beta_{\max}$ separately on each flux surface. The rule
 tends continuously to the cylindrical spacing as $\beta_{\max}\to0$.
 The square root is the largest magnitude of the reference pitch
@@ -956,7 +956,10 @@ illuminates the interval $[\alpha-\delta,\alpha+\delta]$ in outgoing
 polar angle, clipped at the poles. The negative cap is its reflection.
 At larger fields the accessible local cap widens. Requiring a step
 of at most $\delta$ gives overlap even when a fine receiving grid would
-resolve a gap between successive samples. This is a support safeguard
+resolve a gap between successive samples. Above the default resolution,
+doubling $K$ also halves the step set by the polar cap. A coarser
+setting can leave the step unchanged where overlap limits it.
+This is a support safeguard
 for the polar cells. It does not prevent interpolation from spreading
 mass beyond the physical cone for a fixed momentum pair.
 
@@ -972,11 +975,22 @@ has this property. Clipping a quadratic separately for each incident
 column can break that last identity.
 
 \paragraph{Sharp contacts and explicit resolution.}
-CH and RP retain the pole contacts. Full M\o ller uses the contact
-mesh too if an interior primary face is within $1/128$ radian of
-either pole. Keep this decision independent of $K$. For a finite
-incident cell subdivide an angular gap $L$ into $\lceil KL\rceil$
-equal parts, with at least one panel. For a pole in a varying field use
+CH and RP retain the pole contacts. In the full operator the cost
+of a contact table depends on the number of receiving faces, while
+the step on the linear mesh can become small for a very thin polar
+cap. When $\delta<1/(4K_0)$ the cap limits every linear step at
+the default resolution. For an angular span $A$ and contact gaps $L_m$
+we can then compare the two sample counts before doing any quadrature,
+\begin{align}
+ N_{\rm lin}&=1+\lceil A/\delta\rceil,\\
+ N_{\rm quad}&=1+2\sum_m\max(1,\lceil K_0 L_m\rceil).
+\end{align}
+Use the contact mesh only in this regime and only when
+$N_{\rm quad}<N_{\rm lin}$. This comparison always uses $K_0$,
+so changing $K$ at fixed grids refines the same interpolant.
+For a finite primary cell the selected contact mesh subdivides gap $L$
+into $\max(\lceil K/K_0\rceil,\lceil KL\rceil)$ equal parts.
+For a pole in a varying field use
 \begin{equation}
  n=\max\{\lceil K/10\rceil,\lceil \pi K L/2\rceil\},\qquad
  \alpha_q=\alpha_0-L\sin^2\left(\frac{q\pi}{2n}\right),\quad 0\le q\le n.
@@ -996,7 +1010,7 @@ Including every pair would give a quadratic number of contacts.
 We add these edges for primary faces satisfying
 $\arccos|u|<\pi/(2N_\xi)$, where $N_\xi$ counts receiving pitch cells.
 On the automatic contact mesh we also include all primary faces
-within $1/128$ radian of a pole.
+within $1/(4K_0)$ radian of a pole.
 
 A positive legacy \emph{nxi} setting $N_\star\ge 2$ selects
 the earlier contact mesh. Give each gap one panel and distribute

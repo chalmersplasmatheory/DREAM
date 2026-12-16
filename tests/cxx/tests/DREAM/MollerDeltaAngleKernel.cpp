@@ -213,8 +213,8 @@ bool CheckAutomaticResolution() {
             return false;
         previous = coarse;
     }
-    // A cap slightly wider than the explicit contact fallback can still
-    // be narrower than the ungraded high-energy step. Check both signs.
+    // Grading can leave the unmodified high-energy step wider than
+    // the polar cap. Check both signs.
     for (real_t sign : {-1., 1.}) {
         auto beam = CylindricalGrid({-1., sign * .999968, 1.}, 1, 2000);
         const Mesh mesh(mg, .1, 0, 0, beam->GetMomentumGrid(0));
@@ -224,6 +224,29 @@ bool CheckAutomaticResolution() {
         for (len_t i = 1; i < s.size(); ++i)
             if (std::acos(s[i - 1]) - std::acos(s[i]) > std::acos(.999968) + 1e-13)
                 return false;
+    }
+    // Crossing 1/128 rad used to switch every column to a contact mesh.
+    // On a fine target grid the overlapping linear table is smaller.
+    // Also cover the narrower caps of a forward-refined grid.
+    auto fine = CylindricalGrid(KnockOnTest::UniformPitchFaces(200), 2, 384);
+    for (real_t delta : {.00782, .00780, .005, .0035}) {
+        const real_t u = std::cos(delta);
+        auto narrow = CylindricalGrid({-1., 0., u, 1.}, 1, 2000);
+        for (real_t beta : {0., .39}) {
+            len_t coarse = 0;
+            for (len_t k : {40, 80}) {
+                const Mesh mesh(
+                    fine->GetMomentumGrid(0), .04, beta, 0, narrow->GetMomentumGrid(0), k
+                );
+                const auto &s = mesh.GetSamples();
+                if (mesh.IsQuadratic() || s.size() < 2 || s.size() <= coarse)
+                    return false;
+                for (len_t i = 1; i < s.size(); ++i)
+                    if (std::acos(s[i - 1]) - std::acos(s[i]) > delta * 40 / k + 1e-12)
+                        return false;
+                coarse = s.size();
+            }
+        }
     }
     try {
         Mesh invalid(mg, .1, 0, 0, mg, 0);
@@ -608,10 +631,15 @@ bool MollerDeltaAngleKernel::CheckMDK_CellIntegratedHierarchy() {
     const real_t cutoff = .1, p1 = primary->GetMomentumGrid(0)->GetP1(0);
     const real_t inf = std::numeric_limits<real_t>::infinity();
     const auto *mg = target->GetMomentumGrid(0);
-    // The automatic rule must retain the cone contacts of a thin polar cell.
-    const DREAM::MollerScatteringGrid mesh(mg, cutoff, 0, 0, primary->GetMomentumGrid(0));
-    if (!mesh.IsQuadratic())
-        return false;
+    // At this width a uniform cap-limited table would need thousands
+    // of samples. The exact contacts remain cheaper even on refinement.
+    len_t count = 0;
+    for (len_t k : {40, 80}) {
+        const DREAM::MollerScatteringGrid mesh(mg, cutoff, 0, 0, primary->GetMomentumGrid(0), k);
+        if (!mesh.IsQuadratic() || mesh.GetSamples().size() <= count)
+            return false;
+        count = mesh.GetSamples().size();
+    }
     DREAM::MollerDeltaAngleKernel full(
         target.get(), primary.get(), cutoff, 0, 8, 4, OC::BOLTZMANN_MODEL_FULL_MOLLER, 257
     );

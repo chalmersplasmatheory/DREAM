@@ -378,7 +378,7 @@ in older settings files.
    * - ``scattering_resolution``
      - All
      - Inverse maximum scattering angle step in radians. A positive integer.
-       Higher values give a finer table on each flux surface.
+       Start at 40 and double it to check convergence.
    * - ``poloidal``
      - Full
      - Gauss order per panel in cumulative probability, at least 1.
@@ -432,18 +432,27 @@ step before accounting for narrow polar cells is
 It is bounded by :math:`1/K` radian, including on coarse pitch grids.
 DREAM constructs each radial table separately. Its spacing approaches
 the cylindrical rule as the local field variation goes to zero.
-The step is also limited to the angular width of the narrower primary
-polar cell. This ensures overlap of the cones from neighbouring samples.
-Set the kinetic pitch grids separately.
+The narrower primary polar cell has angular width :math:`\delta`.
+The step is limited to :math:`\delta\min(1,40/K)` to keep neighbouring
+cones overlapping. Above the default resolution, doubling :math:`K`
+halves this limit too. Reducing :math:`K` below 40 may have little
+effect where the polar cell already limits the step.
+
+On a very fine forward pitch grid, a single narrow primary cell can
+introduce hundreds of contacts. For :math:`\delta < 1/160` radian,
+Full compares the sample counts of the linear and quadratic contact
+tables at the default resolution. It uses contacts only when they
+require fewer samples. Changing :math:`K` at fixed grids preserves
+this choice. With timing output enabled, DREAM prints the selected
+interpolation and sample count before building each Full table.
+The interpolation in scattering angle is independent of the primary
+reconstruction selected by ``linear_pitch``.
 
 CH and RP split the table at **every** pitch-face contact at both field
 extrema, including contacts at the trapped boundary. In a constant
 field one interior sample per interval integrates each step exactly.
 In a varying field the contact intervals are further subdivided with
-points concentrated near their ends. Full Møller also uses a contact
-mesh for very narrow primary cells with an interior face within
-:math:`1/128` radian of either pole. This decision is independent of
-:math:`K` so that refinement preserves the reconstruction order.
+points concentrated near their ends.
 
 A positive legacy ``nxi`` requests the previous quadratic contact mesh
 with ``nxi // 2`` base panels. Older files containing ``nxi=0`` use the

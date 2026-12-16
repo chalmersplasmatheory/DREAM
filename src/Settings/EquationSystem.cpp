@@ -231,7 +231,7 @@ void SimulationGenerator::ConstructEquations(
         eqsys->SetMollerKernelHandler(new MollerKernelHandler(
             hottailGrid, runawayGrid, unknowns, pCutoff, nXiStars, poloidalOrder, pitchOrder,
             static_cast<OptionConstants::boltzmann_model>(model), pRe, fieldNodes, resolution,
-            s->GetBool("eqsys/n_re/boltzmann/linear_pitch")
+            s->GetBool("eqsys/n_re/boltzmann/linear_pitch"), s->GetBool("output/timingstdout")
         ));
     }
 

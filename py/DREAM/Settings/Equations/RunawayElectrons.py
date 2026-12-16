@@ -217,8 +217,9 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         Set the quadrature for the momentum-cell integrated Boltzmann gain.
 
         :param int scattering_resolution: Inverse maximum scattering angle
-            step in radians. Double it to refine the same construction at
-            every radius. This is independent of the kinetic pitch grid.
+            step in radians. Start at 40 and double it at fixed kinetic
+            grids. Full accounts for the width of the polar cells when
+            selecting the table. The choice is fixed during refinement.
             CH and RP always split at every pole contact. Their integrals
             in a constant field are exact for any resolution.
         :param bool linear_pitch: Experimental conservative piecewise-linear

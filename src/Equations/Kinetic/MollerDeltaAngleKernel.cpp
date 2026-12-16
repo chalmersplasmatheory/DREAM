@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/Equations/KnockOnFieldDistribution.hpp"
+#include "DREAM/IO.hpp"
 
 using namespace DREAM;
 
@@ -20,12 +22,12 @@ constexpr len_t batchSize = 4;
 MollerDeltaAngleKernel::MollerDeltaAngleKernel(
     const FVM::Grid *gridK, const FVM::Grid *gridP, real_t pCutoff, len_t nXiStars,
     len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, len_t fieldNodes,
-    len_t scatteringResolution, MollerPitchReconstruction::Scheme scheme
+    len_t scatteringResolution, MollerPitchReconstruction::Scheme scheme, bool printTiming
 )
     : gridK(gridK), gridP(gridP), pCutoff(pCutoff), nXiStars(nXiStars),
       poloidalOrder(poloidalOrder), pitchOrder(pitchOrder),
       scatteringResolution(scatteringResolution), model(model), fieldNodes(fieldNodes),
-      scheme(scheme) {
+      scheme(scheme), printTiming(printTiming) {
     if (model != OptionConstants::BOLTZMANN_MODEL_FULL_MOLLER && !UsesChiuHarvey() &&
         model != OptionConstants::BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI)
         throw DREAMException("MollerDeltaAngleKernel: unknown Boltzmann model.");
@@ -69,6 +71,18 @@ void MollerDeltaAngleKernel::GridRebuilt() {
             gridK->GetMomentumGrid(ir), pCutoff, field.GetBetaMax(), nXiStars,
             UsesChiuHarvey() ? nullptr : incident, scatteringResolution
         );
+        // The pitch table can dominate initialization. Report its actual
+        // size before starting the quadrature, including in redirected logs.
+        if (printTiming && model == OptionConstants::BOLTZMANN_MODEL_FULL_MOLLER) {
+            IO::PrintInfo(
+                "Building full Møller table at radius %zu/%zu with %zu %s scattering samples "
+                "(%zu primary and %zu secondary pitch cells).",
+                ir + 1, gridK->GetNr(), mesh.GetSamples().size(),
+                mesh.IsQuadratic() ? "quadratic contact" : "linear",
+                incident->GetNp2(), gridK->GetNp2(ir)
+            );
+            std::fflush(stdout);
+        }
         auto &s = surfaces[ir];
         s.momentum = mesh.BuildWeights(incident);
         if (s.momentum.groups.empty())
