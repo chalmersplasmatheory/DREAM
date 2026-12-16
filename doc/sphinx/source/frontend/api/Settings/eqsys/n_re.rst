@@ -443,8 +443,10 @@ introduce hundreds of contacts. For :math:`\delta < 1/160` radian,
 Full compares the sample counts of the linear and quadratic contact
 tables at the default resolution. It uses contacts only when they
 require fewer samples. Changing :math:`K` at fixed grids preserves
-this choice. With timing output enabled, DREAM prints the selected
-interpolation and sample count before building each Full table.
+this choice. For a slow Full table, DREAM reports progress after
+about ten seconds and then at one-minute intervals. To see the
+interpolation and sample count before each table starts, enable
+timing output with ``ds.output.setTiming(stdout=True)``.
 The interpolation in scattering angle is independent of the primary
 reconstruction selected by ``linear_pitch``.
 

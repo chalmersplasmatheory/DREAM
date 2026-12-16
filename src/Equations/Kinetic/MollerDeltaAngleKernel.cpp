@@ -6,6 +6,7 @@
 #include "DREAM/Equations/Kinetic/MollerDeltaAngleKernel.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -154,6 +155,22 @@ void MollerDeltaAngleKernel::BuildPitchTable(
     const len_t nl = s.incidentPitch.size(), nj = s.receivingPitch.size();
     s.columns.resize(samples.size() * nl);
     s.values.resize(samples.size());
+    // Keep short runs quiet. For a slow Full table, report completed
+    // samples even with timing disabled. Check once per angular block,
+    // outside both pitch loops, and flush redirected campaign logs.
+    using Clock = std::chrono::steady_clock;
+    auto nextReport = Clock::now() + std::chrono::seconds(10);
+    const auto reportProgress = [&](len_t completed) {
+        if (!primary || completed == samples.size() || Clock::now() < nextReport)
+            return;
+        IO::PrintInfo(
+            "Full Møller table at radius %zu/%zu, %zu of %zu scattering samples complete.",
+            ir + 1, gridK->GetNr(), completed, samples.size()
+        );
+        std::fflush(stdout);
+        nextReport = Clock::now() + std::chrono::minutes(1);
+    };
+
     std::vector<real_t> compact(nj);
     const auto store = [&](len_t m, len_t l, const real_t *column) {
         for (len_t j = 0; j < nj; ++j)
@@ -200,6 +217,7 @@ void MollerDeltaAngleKernel::BuildPitchTable(
             s.values[m].shrink_to_fit();
             if (quadratic)
                 previous = matrix;
+            reportProgress(m + 1);
         }
         return;
     }
@@ -231,6 +249,7 @@ void MollerDeltaAngleKernel::BuildPitchTable(
         s.values[m].shrink_to_fit();
         if (quadratic && m > 0)
             s.values[m - 1].shrink_to_fit();
+        reportProgress(m + 1);
     }
 }
 
