@@ -76,11 +76,15 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
             eps[ir] = rGrid->GetR(ir) / rGrid->GetR0();
         }
     } else if (mode == OptionConstants::EQTERM_BOOTSTRAP_MODE_REDL_STELLARATOR) {
+        if (!rGrid->isStellarator())
+            throw DREAMException("j_bs: the stellarator bootstrap current mode requires a stellarator radial grid.");
         stellarator = true;
+        const real_t N = rGrid->GetHelicity();
         real_t iotaSignFactor = 1.0;
         if (rGrid->GetIota(0) < 0)
             iotaSignFactor = -1.0;
         for (len_t ir = 0; ir < nr; ir++) {
+            const real_t iota = rGrid->GetIota(ir);
             // calculate the geometric prefactor
             const real_t BtorGOverR0 = rGrid->GetBTorG(ir);        // G / R0
             const real_t BpolIOverR0 = rGrid->GetBPolI(ir);        // I / R0
@@ -91,7 +95,7 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
             const real_t psiPrimeRef = rGrid->GetPsiPrimeRef(ir);  // d(psi_ref)/dr / R0
 
             // For stellarators, density and temperature gradients dX/dr->(dX/dr)/iota in the Redl formula
-            constantPrefactor[ir] = -BtorGOverR0 / (rGrid->GetIota(ir)*iotaSignFactor) / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
+            constantPrefactor[ir] = -(BtorGOverR0 + N * BpolIOverR0) / ((iota - N)*iotaSignFactor) / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
             if (ir == 0)
                 constantPrefactor[ir] /= 2 * rGrid->GetDr_f(ir);
             else if (ir == nr - 1)
@@ -105,7 +109,7 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
             // calculate fraction of trapped particles
             ft[ir] = 1. - rGrid->GetEffPassFrac(ir);
 
-            qR0[ir] = fabs((BtorGOverR0 + rGrid->GetIota(ir) * BpolIOverR0) * R0 / (rGrid->GetIota(ir)*iotaSignFactor) * FSA_1OverB / Bmin);
+            qR0[ir] = fabs((BtorGOverR0 + iota * BpolIOverR0) * R0 / ((iota - N)*iotaSignFactor) * FSA_1OverB / Bmin);
 
             eps[ir] = (Bmax - Bmin) / (Bmax + Bmin);
         }

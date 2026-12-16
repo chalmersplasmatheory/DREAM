@@ -98,8 +98,7 @@ class NumericStellaratorMagneticField(NumericalMagneticField):
         
         self.G = np.array(self.eq.compute('G', grid=self.grid)['G'][self.grid.unique_rho_idx], dtype=np.float64)
         self.I = np.array(self.eq.compute('I', grid=self.grid)['I'][self.grid.unique_rho_idx], dtype=np.float64)
-        iota = np.array(self.eq.compute('iota', grid=self.grid)['iota'], dtype=np.float64)
-        self.iota = -iota[self.grid.unique_rho_idx]
+        self.iota = np.array(self.eq.compute('iota', grid=self.grid)['iota'], dtype=np.float64)
         self.psi_T = np.array(self.eq.compute('Psi', grid=self.grid)['Psi'][self.grid.unique_rho_idx], dtype=np.float64)
 
         self.B = np.array(self.eq.compute('|B|', grid=self.grid)['|B|'], dtype=np.float64)
@@ -115,8 +114,8 @@ class NumericStellaratorMagneticField(NumericalMagneticField):
             self.g_tt[i] = self.g_tt[i+self.ntheta]
             self.g_tp[i] = self.g_tp[i+self.ntheta]
 
-        self.lambda_t = np.array(self.eq.compute('lambda_t', grid=self.grid)['lambda_t'] + iota*self.eq.compute('nu_t', grid=self.grid)['nu_t'], dtype=np.float64)
-        self.lambda_p = np.array(self.eq.compute('lambda_z', grid=self.grid)['lambda_z'] + iota*self.eq.compute('nu_z', grid=self.grid)['nu_z'], dtype=np.float64)
+        self.lambda_t = np.array(self.eq.compute('lambda_t', grid=self.grid)['lambda_t'] + self.iota*self.eq.compute('nu_t', grid=self.grid)['nu_t'], dtype=np.float64)
+        self.lambda_p = np.array(self.eq.compute('lambda_z', grid=self.grid)['lambda_z'] + self.iota*self.eq.compute('nu_z', grid=self.grid)['nu_z'], dtype=np.float64)
 
         if savefilename is not None:
             if savefilename[-3:] == ".h5":

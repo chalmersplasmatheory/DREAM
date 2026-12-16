@@ -266,6 +266,7 @@ namespace DREAM::FVM {
 		virtual const real_t  GetIota(const len_t) const {return 0;}
 		virtual const real_t *GetIota_f() const {return nullptr;}
 		virtual const real_t  GetIota_f(const len_t) const {return 0;}
+        virtual const int_t GetHelicity() const { return 0; }
 
         const bool HasTrapped() const {return hasTrapped;}
         // Returns the xi0 value corresponding to the positive

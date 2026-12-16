@@ -66,6 +66,7 @@ void SimulationGenerator::DefineOptions_RadialGrid(Settings *s) {
 
     // NumericStellaratorRadialGridGenerator
     s->DefineSetting(RADIALGRID "/nfp", "Number of field periods", (int_t)0);
+    s->DefineSetting(RADIALGRID "/helicity", "Helicity N of the quasi-symmetry (0 for quasi-axisymmetry)", (int_t)0);
     s->DefineSetting(RADIALGRID "/nphi", "Number of toroidal angle grid points to use for bounce averages", (int_t)64);
     s->DefineSetting(RADIALGRID "/rho", "Radial coordinate for DESC data", 0, (real_t*) nullptr);
     s->DefineSetting(RADIALGRID "/theta", "Poloidal angle coordinate for DESC data", 0, (real_t*) nullptr);
@@ -357,6 +358,8 @@ FVM::RadialGridStellarator *SimulationGenerator::ConstructStellaratorRadialGrid_
         );
     }
 
-    return new FVM::RadialGridStellarator(nsrg);
+    FVM::RadialGridStellarator *rg = new FVM::RadialGridStellarator(nsrg);
+    rg->SetHelicity(s->GetInteger(RADIALGRID "/helicity"));
+    return rg;
 }
 

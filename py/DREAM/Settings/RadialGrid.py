@@ -78,6 +78,7 @@ class RadialGrid(PrescribedScalarParameter):
         # Stellarator magnetic field parameters
         self.num_stellarator = None
         self.nfp = None
+        self.helicity = 0
         self.rho = None
         self.theta = None
         self.phi = None
@@ -376,12 +377,14 @@ class RadialGrid(PrescribedScalarParameter):
         self.a = self.num_magneticfield.a
 
 
-    def setStellarator(self, filename, format=FILE_FORMAT_DESC, nr_equil=None, ntheta_equil=None, nphi_equil=None, savefilename=None, loadfilename=None):
+    def setStellarator(self, filename, format=FILE_FORMAT_DESC, nr_equil=None, ntheta_equil=None, nphi_equil=None, savefilename=None, loadfilename=None, helicity=0):
         """
         Sets the numerical magnetic field to use for the simulation.
 
         :param str filename: Name of file containing magnetic field data.
         :param int format:   Format of the magnetic field data in the given file.
+        :param int helicity: Helicity N of the quasi-symmetry, B = B(theta - N*phi). For 
+                             QA, N=0.
         """
         self.type = TYPE_STELLARATOR
         self.num_filename = filename
@@ -407,6 +410,7 @@ class RadialGrid(PrescribedScalarParameter):
             self.b = self.a
         self.R0 = self.num_stellarator.R0
         self.nfp = self.num_stellarator.nfp
+        self.helicity = int(helicity)
         self.rho = self.num_stellarator.rho
         self.theta = self.num_stellarator.theta
         self.phi = self.num_stellarator.phi
@@ -605,6 +609,7 @@ class RadialGrid(PrescribedScalarParameter):
         elif self.type == TYPE_STELLARATOR:
             self.num_filename = data['filename']
             self.nfp = data['nfp']
+            self.helicity = int(scal(data['helicity'])) if 'helicity' in data else 0
             self.ntheta = data['ntheta']
             self.nphi = data['nphi']
             self.rho = data['rho']
@@ -687,6 +692,7 @@ class RadialGrid(PrescribedScalarParameter):
             data['R0'] = self.R0
             data['filename'] = self.num_filename
             data['nfp'] = self.nfp
+            data['helicity'] = int(self.helicity)
             data['ntheta'] = self.ntheta
             data['nphi'] = self.nphi
             data['rho'] = self.rho

@@ -52,6 +52,7 @@ namespace DREAM::FVM {
 
         
 	private:
+        int_t helicity = 0;
 
         // Flux-surface averaged quantities.
         real_t
@@ -153,6 +154,7 @@ namespace DREAM::FVM {
 		virtual const real_t  GetIota(const len_t ir) const override {return this->iota[ir];}
 		virtual const real_t *GetIota_f() const override {return this->iota_f;}
 		virtual const real_t  GetIota_f(const len_t ir) const override {return this->iota_f[ir];}
+        virtual const int_t GetHelicity() const override { return helicity; }
 
 		// Routines used for saving equilibrium to output file
 		virtual const real_t *GetPoloidalAngle() { return this->generator->GetPoloidalAngle(); }
@@ -176,6 +178,11 @@ namespace DREAM::FVM {
                 / (VpVol[ir]*VpVol[ir]*GetFSA_BdotGradphi(ir)*GetFSA_gttOverJ2(ir));
             return iotaCurrent - GetFSA_gtpOverJ2(ir)/GetFSA_gttOverJ2(ir);
         }
+
+        /**
+         * Helicity N of the quasi-symmetry, B = B(theta - N*phi)
+         */
+        void SetHelicity(const int_t N) { helicity = N; }
 
         /**
          * Returns q*R0 on the distribution grid where q = 1/iota
