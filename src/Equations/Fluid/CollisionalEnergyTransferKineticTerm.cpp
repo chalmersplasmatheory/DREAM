@@ -19,12 +19,12 @@ CollisionalEnergyTransferKineticTerm::CollisionalEnergyTransferKineticTerm(
     /**
      * Using "SUPERTHERMAL" collision setting to evaluate energy transfer, 
      * and completely screened type (so that only colliding with n_cold).
-     * Neglecting bremsstrahlung and using energy-dependent lnLambda.
+     * Exclude bremsstrahlung and use the logarithm configured for this grid.
      */
     this->collQtySetting = new CollisionQuantity::collqty_settings;
     this->collQtySetting->collfreq_mode = OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_SUPERTHERMAL;
     this->collQtySetting->collfreq_type = OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_COMPLETELY_SCREENED;
-    this->collQtySetting->lnL_type      = OptionConstants::COLLQTY_LNLAMBDA_ENERGY_DEPENDENT;    
+    this->collQtySetting->lnL_type      = cqh->GetCollisionQuantitySettings()->lnL_type;
 
     AddUnknownForJacobian(unknowns, OptionConstants::UQTY_T_COLD);
     AddUnknownForJacobian(unknowns, OptionConstants::UQTY_N_COLD);
