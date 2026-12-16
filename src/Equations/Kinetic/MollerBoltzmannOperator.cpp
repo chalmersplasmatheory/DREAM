@@ -24,22 +24,15 @@ MollerBoltzmannOperator::MollerBoltzmannOperator(
     SetName("MollerBoltzmannOperator");
 
     ValidateInputParameters();
-    ValidateGridAssumptions();
+    GridRebuilt();
 
     const len_t id_ntot = unknowns->GetUnknownID(OptionConstants::UQTY_N_TOT);
     AddUnknownForJacobian(unknowns, id_ntot);
-
-    t_source_rebuilt = -std::numeric_limits<real_t>::infinity();
-
-    AllocateSourceVector();
-    AllocateScratchBuffers();
-    if (angleKernel->UsesChiuHarvey())
-        KnockOnUtilities::BuildPrimaryPoleFractions(gridPrimary, positivePoleFraction);
 }
 
-MollerBoltzmannOperator::~MollerBoltzmannOperator() { Deallocate(); }
-
 void MollerBoltzmannOperator::ValidateInputParameters() const {
+    if (energyKernel == nullptr || angleKernel == nullptr)
+        throw DREAMException("MollerBoltzmannOperator: missing energy or angular kernel.");
     if (unknowns == nullptr) {
         throw DREAMException("MollerBoltzmannOperator: 'unknowns' must not be null.");
     }
@@ -66,48 +59,11 @@ void MollerBoltzmannOperator::ValidateGridAssumptions() const {
     }
 }
 
-void MollerBoltzmannOperator::AllocateSourceVector() {
-    sourceVector = new real_t[grid->GetNCells()];
-}
-
-void MollerBoltzmannOperator::AllocateScratchBuffers() {
-    const auto *mgK = grid->GetMomentumGrid(0);
-    const auto *mgP = gridPrimary->GetMomentumGrid(0);
-
-    const len_t Np1P = mgP->GetNp1();
-    const len_t nPrimaryColumns = angleKernel->GetPrimaryPitchColumns(0);
-    const len_t NxiK = mgK->GetNp2();
-
-    primaryWeights = new real_t[Np1P * nPrimaryColumns];
-    Cj = new real_t[NxiK];
-    pitchWeights = new real_t[angleKernel->GetPitchScratchSize()];
-}
-
-void MollerBoltzmannOperator::Deallocate() {
-    delete[] pitchWeights;
-    pitchWeights = nullptr;
-    if (sourceVector != nullptr) {
-        delete[] sourceVector;
-        sourceVector = nullptr;
-    }
-    if (primaryWeights != nullptr) {
-        delete[] primaryWeights;
-        primaryWeights = nullptr;
-    }
-    if (Cj != nullptr) {
-        delete[] Cj;
-        Cj = nullptr;
-    }
-}
-
-
-// Optimization: since the full equation term is given by
-//   S_ij = \int dp1 \int dxi01 S_i * delta_jk * Vp * f
-//        ~ sum_k sum_l dp_k dxi_l S_ik delta_jklm Vp_kl f_kl
-//        = sum_k sum_l W_kl S_ik delta_jklm
-// we here collect the purely "p1"-dependent weight
-//   W_kl = dp_k * dxi_l * Vp_kl * f_kl
-// This saves us from recomputing this product for each (i, j).
+/**
+ * Collect the stored primary inventory W_kl = dp_k dxi_l Vp_kl f_kl
+ * once per radius. In CH mode collapse each momentum slice to two signed
+ * weights. Their sum is the same primary inventory as in full Møller.
+ */
 void MollerBoltzmannOperator::BuildPrimaryWeights(
     len_t ir, const real_t *f_primary_ir, real_t *W_k_l
 ) const {
@@ -168,25 +124,16 @@ void MollerBoltzmannOperator::SetSourceVector(const real_t *f_primary) {
         const auto *mgK = grid->GetMomentumGrid(ir);
         const auto *mgP = gridPrimary->GetMomentumGrid(ir);
 
-        const len_t Np1K = mgK->GetNp1();
-        const len_t NxiK = mgK->GetNp2();
-        const len_t Np1P = mgP->GetNp1();
         const real_t *VpK = grid->GetVp(ir);
+        real_t *source = sourceVector.data() + offK;
+        BuildPrimaryWeights(ir, f_primary + offP, primaryWeights.data());
+        angleKernel->SetSource(
+            ir, primaryWeights.data(), energyKernel->DifferentialCS(), pitchWeights.data(), source
+        );
 
-        // W_{k,l} = dp1_k * dxi_l * Vp_{k,l} * f_{k,l}
-        BuildPrimaryWeights(ir, f_primary + offP, primaryWeights);
-        for (len_t i = 0; i < Np1K; ++i) {
-            for (len_t j = 0; j < NxiK; ++j) {
-                Cj[j] = 0.0;
-            }
-            angleKernel->AccumulatePitchAllPrimaries(ir,i,primaryWeights,
-                energyKernel->DifferentialCS()+i*Np1P,pitchWeights,Cj);
-            for (len_t j = 0; j < NxiK; ++j) {
-                const len_t idxK = offK + j * Np1K + i;
-                const real_t Vp = VpK[j * Np1K + i];
-                sourceVector[idxK] = (Vp != 0) ? (Cj[j] * (scaleFactor / Vp)) : 0.0;
-            }
-        }
+        for (len_t q = 0; q < mgK->GetNCells(); ++q)
+            source[q] = VpK[q] != 0 ? source[q] * (scaleFactor / VpK[q]) : 0;
+
         offK += mgK->GetNCells();
         offP += mgP->GetNCells();
     }
@@ -256,15 +203,11 @@ void MollerBoltzmannOperator::SetMatrixElements(FVM::Matrix *mat, real_t * /*rhs
 }
 
 bool MollerBoltzmannOperator::GridRebuilt() {
-    Deallocate();
     ValidateGridAssumptions();
-
-    // Reset explicit rebuild time.
     t_source_rebuilt = -std::numeric_limits<real_t>::infinity();
-
-    // Reallocate operator-owned storage sized to new grid.
-    AllocateSourceVector();
-    AllocateScratchBuffers();
+    sourceVector.resize(grid->GetNCells());
+    primaryWeights.resize(gridPrimary->GetNp1(0) * angleKernel->GetPrimaryPitchColumns(0));
+    pitchWeights.resize(angleKernel->GetPitchScratchSize());
     if (angleKernel->UsesChiuHarvey())
         KnockOnUtilities::BuildPrimaryPoleFractions(gridPrimary, positivePoleFraction);
 

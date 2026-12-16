@@ -4,6 +4,7 @@
  */
 
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/Equations/Kinetic/MollerScatteringGrid.hpp"
 #include "DREAM/Equations/Fluid/DensityFromBoundaryFluxPXI.hpp"
 #include "DREAM/Equations/Fluid/AvalancheGrowthTerm.hpp"
 #include "DREAM/Equations/Fluid/DensityFromDistributionFunction.hpp"
@@ -37,9 +38,14 @@ void SimulationGenerator::DefineOptions_n_re(
 ) {
     s->DefineSetting(MODULENAME "/avalanche", "Model to use for secondary (avalanche) generation.", (int_t) OptionConstants::EQTERM_AVALANCHE_MODE_NEGLECT);
     s->DefineSetting(MODULENAME "/pCutAvalanche", "Minimum momentum to which the avalanche source is applied", (real_t) 0.0);
-    s->DefineSetting(MODULENAME "/boltzmann/poloidal", "Gauss order per poloidal contact panel", (int_t)8);
-    s->DefineSetting(MODULENAME "/boltzmann/pitch", "Gauss order per primary-pitch contact panel", (int_t)4);
-    s->DefineSetting(MODULENAME "/boltzmann/nxi", "Number of tabulated scattering cosines", (int_t)80);
+    s->DefineSetting(MODULENAME "/boltzmann/poloidal", "Gauss order per magnetic probability panel", (int_t)8);
+    s->DefineSetting(MODULENAME "/boltzmann/pitch", "Gauss order per primary-pitch contact panel", (int_t)8);
+    s->DefineSetting(MODULENAME "/boltzmann/scattering_resolution",
+        "Minimum angular panels per radian before grading", (int_t)MollerScatteringGrid::DEFAULT_RESOLUTION);
+    s->DefineSetting(MODULENAME "/boltzmann/nxi", "Legacy contact panel budget (0 disables)", (int_t)0);
+    s->DefineSetting(MODULENAME "/boltzmann/cdf_nodes", "Number of nodes in the cumulative magnetic-field distribution", (int_t)257);
+    s->DefineSetting(MODULENAME "/boltzmann/linear_pitch",
+        "Reconstruct full Moller primary pitch linearly from cell averages", false);
     s->DefineSetting(MODULENAME "/boltzmann/model", "Model for the Boltzmann gain", (int_t)OptionConstants::BOLTZMANN_MODEL_FULL_MOLLER);
     s->DefineSetting(MODULENAME "/boltzmann/p_re", "Minimum resolved primary momentum for Boltzmann RP, in units of m_e*c", (real_t)0);
     s->DefineSetting(MODULENAME "/dreicer", "Model to use for Dreicer generation.", (int_t)OptionConstants::EQTERM_DREICER_MODE_NONE);

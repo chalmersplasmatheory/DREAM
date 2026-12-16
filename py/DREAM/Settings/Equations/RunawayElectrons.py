@@ -34,6 +34,7 @@ AVALANCHE_MODE_BOLTZMANN = 5
 BOLTZMANN_MODEL_FULL_MOLLER = 1
 BOLTZMANN_MODEL_CHIU_HARVEY = 2
 BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI = 3
+BOLTZMANN_SCATTERING_RESOLUTION = 40
 
 COMPTON_MODE_NEGLECT = 1
 COMPTON_MODE_FLUID   = 2
@@ -203,20 +204,47 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
     def _quadratureInteger(name, value, minimum):
         if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < minimum:
             raise EquationException(f"n_re: Boltzmann {name} must be an integer >= {minimum}.")
+        if name == "nxi" and value == 1:
+            raise EquationException("n_re: Boltzmann nxi must be zero or at least two.")
         return int(value)
 
 
-    def setBoltzmannQuadrature(self, poloidal=8, pitch=4, nxi=80):
-        """Set Gauss orders per contact panel and scattering-cosine table size.
-
-        ``poloidal`` and ``pitch`` must be >=1; ``nxi`` must be >=2.
-        Increasing these resolves angular quadrature/interpolation, while
-        momentum and pitch distribution resolution are controlled by the grids.
+    def setBoltzmannQuadrature(
+        self, poloidal=8, pitch=8, nxi=0, cdf_nodes=257, *,
+        scattering_resolution=BOLTZMANN_SCATTERING_RESOLUTION, linear_pitch=False
+    ):
         """
-        # Validate all arguments before changing any setting.
+        Set the quadrature for the momentum-cell integrated Boltzmann gain.
+
+        :param int scattering_resolution: Inverse maximum scattering angle
+            step in radians. Double it to refine the same construction at
+            every radius. This is independent of the kinetic pitch grid.
+            CH and RP always split at every pole contact. Their integrals
+            in a constant field are exact for any resolution.
+        :param bool linear_pitch: Experimental conservative piecewise-linear
+            primary pitch reconstruction for full Møller. Can give signed
+            sources for under-resolved distributions. CH and RP ignore it.
+        :param int poloidal: Full Møller Gauss order in field probability.
+        :param int pitch: Full Møller Gauss order in local incident pitch.
+        :param int cdf_nodes: Number of samples in the magnetic field CDF.
+        :param int nxi: Compatibility with earlier settings. A positive
+            value selects the old quadratic contact budget.
+        """
         values = {name: self._quadratureInteger(name, value, minimum)
                   for name, value, minimum in (("poloidal", poloidal, 1),
-                                               ("pitch", pitch, 1), ("nxi", nxi, 2))}
+                                               ("pitch", pitch, 1), ("cdf_nodes", cdf_nodes, 2))}
+        resolution = self._quadratureInteger("scattering_resolution", scattering_resolution, 1)
+        nxi = self._quadratureInteger("nxi", nxi, 0)
+        if nxi:
+            if resolution != BOLTZMANN_SCATTERING_RESOLUTION:
+                raise EquationException("n_re: remove legacy nxi to set scattering_resolution.")
+            values["nxi"] = nxi
+        else:
+            values["scattering_resolution"] = resolution
+        if not isinstance(linear_pitch, (bool, np.bool_)):
+            raise EquationException("n_re: linear_pitch must be a boolean.")
+        if linear_pitch:
+            values["linear_pitch"] = True
         self.boltzmann = values
 
 
@@ -413,8 +441,13 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         # Older settings files have no quadrature group. Restore defaults even
         # when loading into an object previously configured at another order.
         boltzmann = data.get('boltzmann', {})
-        self.setBoltzmannQuadrature(**{name: scal(boltzmann.get(name, default))
-            for name, default in (("poloidal", 8), ("pitch", 4), ("nxi", 80))})
+        keys = ("poloidal", "pitch", "cdf_nodes", "scattering_resolution", "nxi")
+        linear = scal(boltzmann.get('linear_pitch', False))
+        if linear not in (0, 1):
+            raise EquationException("n_re: invalid stored linear_pitch flag.")
+        self.setBoltzmannQuadrature(
+            linear_pitch=bool(linear), **{k: scal(boltzmann[k]) for k in keys if k in boltzmann}
+        )
         self.setBoltzmannModel(scal(boltzmann.get('model', BOLTZMANN_MODEL_FULL_MOLLER)))
         if 'p_re' in boltzmann:
             self.setAvalanchePrimaryThreshold(scal(boltzmann['p_re']))
@@ -532,8 +565,7 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         Verify that the settings of this unknown are correctly set.
         """
         self.setBoltzmannModel(self.boltzmann_model)
-        for name, minimum in (("poloidal", 1), ("pitch", 1), ("nxi", 2)):
-            self._quadratureInteger(name, self.boltzmann[name], minimum)
+        self.setBoltzmannQuadrature(**self.boltzmann)
         if self.avalanche_primary_threshold is not None:
             self.setAvalanchePrimaryThreshold(self.avalanche_primary_threshold)
         if self.boltzmann_model == BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI and self.avalanche_primary_threshold is None:

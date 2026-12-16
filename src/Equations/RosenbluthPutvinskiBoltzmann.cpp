@@ -1,4 +1,5 @@
 #include "DREAM/Equations/RosenbluthPutvinskiBoltzmann.hpp"
+#include "DREAM/Equations/Kinetic/MollerDeltaAngleKernel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,6 @@ using namespace DREAM;
 
 namespace {
 namespace K = KnockOnUtilities::Kinematics;
-namespace Q = KnockOnUtilities::Quadrature;
 
 constexpr real_t infiniteMomentum = std::numeric_limits<real_t>::infinity();
 
@@ -31,11 +31,12 @@ real_t IntegrateRPSpectrum(real_t lower, real_t upper) {
  */
 RosenbluthPutvinskiBoltzmann::RosenbluthPutvinskiBoltzmann(
     const FVM::Grid *hottail, const FVM::Grid *runaway, FVM::UnknownQuantityHandler *unknowns,
-    real_t pCutoff, real_t pRe, len_t poloidalOrder, bool includeResolvedPrimaries
+    real_t pCutoff, real_t pRe, len_t poloidalOrder, bool includeResolvedPrimaries,
+    len_t fieldNodes, len_t nXi, len_t scatteringResolution
 ) : hottail(hottail), runaway(runaway), unknowns(unknowns),
     idNRe(unknowns->GetUnknownID(OptionConstants::UQTY_N_RE)),
-    pCutoff(pCutoff), pRe(pRe), poloidalOrder(poloidalOrder),
-    includeResolvedPrimaries(includeResolvedPrimaries) {
+    pCutoff(pCutoff), pRe(pRe), poloidalOrder(poloidalOrder), fieldNodes(fieldNodes), nXi(nXi),
+    scatteringResolution(scatteringResolution), includeResolvedPrimaries(includeResolvedPrimaries) {
     if ((!hottail && !runaway) || poloidalOrder < 1
         || !std::isfinite(pCutoff) || pCutoff <= 5*std::numeric_limits<real_t>::epsilon())
         throw DREAMException("Boltzmann RP spectrum requires a kinetic grid, poloidal order >= 1 and a finite positive outgoing cutoff.");
@@ -96,7 +97,7 @@ void RosenbluthPutvinskiBoltzmann::BuildSource(Region region, const FVM::Grid *g
 
     const auto *mg = grid->GetMomentumGrid(0);
     const len_t np = mg->GetNp1(), nxi = mg->GetNp2();
-    std::vector<real_t> spectrum(np), cosine(np), column(nxi);
+    std::vector<real_t> spectrum(np);
     production[region] = 0;
     for (len_t i = 0; i < np; ++i) {
         const real_t upper = mg->GetP1_f(i+1);
@@ -104,29 +105,24 @@ void RosenbluthPutvinskiBoltzmann::BuildSource(Region region, const FVM::Grid *g
         const real_t integral = IntegrateRPSpectrum(lower, upper);
         production[region] += integral;
         spectrum[i] = integral / mg->GetDp1(i);
-        if (integral > 0)
-            cosine[i] = K::EvaluateXiStar(std::max(lower, mg->GetP1(i)), infiniteMomentum);
     }
 
-    const Q::GaussLegendreRule rule(poloidalOrder);
+    // Take the infinite-energy limit of the two Chiu-Harvey columns.
+    // The primary momentum sum now has a single term. Save the resulting
+    // spectra so that only the two primary densities change between steps.
+    const MollerDeltaAngleKernel angle(
+        grid, nullptr, pCutoff, nXi, poloidalOrder, 1,
+        OptionConstants::BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI, fieldNodes, scatteringResolution
+    );
+    std::vector<real_t> scratch(angle.GetPitchScratchSize());
     for (len_t ir = 0; ir < grid->GetNr(); ++ir) {
-        Q::OrbitGeometry geometry(grid->GetRadialGrid()->GetFluxSurfaceAverager(), ir);
         const real_t *volume = grid->GetVp(ir);
-        for (len_t i = 0; i < np; ++i) {
-            for (len_t pole = 0; pole < nPoles; ++pole) {
-                if (spectrum[i] > 0) {
-                    // One scattering cosine per outgoing p cell in the
-                    // infinite-energy limit. Tabulate directly on that grid.
-                    KnockOnUtilities::SetFieldAlignedDeltaColumnOnGrid(
-                        ir, cosine[i], pole == 0 ? +1 : -1, grid, column.data(), geometry, rule
-                    );
-                }
-                for (len_t j = 0; j < nxi; ++j) {
-                    const len_t cell = j*np + i;
-                    source[region][pole][ir*np*nxi + cell] = spectrum[i] > 0 && volume[cell] > 0
-                        ? spectrum[i] * column[j] * grid->GetVpVol(ir) / volume[cell] : 0;
-                }
-            }
+        for (len_t pole = 0; pole < nPoles; ++pole) {
+            const real_t weights[2] = {real_t(pole == 0), real_t(pole == 1)};
+            real_t *out = source[region][pole].data() + ir*np*nxi;
+            angle.SetSource(ir, weights, spectrum.data(), scratch.data(), out);
+            for (len_t q = 0; q < np*nxi; ++q)
+                out[q] = volume[q] > 0 ? out[q] * grid->GetVpVol(ir) / volume[q] : 0;
         }
     }
 }

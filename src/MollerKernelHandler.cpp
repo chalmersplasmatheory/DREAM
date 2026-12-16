@@ -17,9 +17,9 @@ void MollerKernelHandler::ValidateParams(
     if (!(pCutoff > 0)) {
         throw DREAMException("MollerKernelHandler: pCutoff must be > 0 (got %.16g).", pCutoff);
     }
-    if (nXiStars < 2) {
+    if (nXiStars == 1) {
         throw DREAMException(
-            "MollerKernelHandler: nXiStars must be >= 2 (got %ld).", (long)nXiStars
+            "MollerKernelHandler: nXiStars must be zero or >= 2 (got %ld).", (long)nXiStars
         );
     }
     if (pitchOrder < 1)
@@ -33,12 +33,15 @@ void MollerKernelHandler::ValidateParams(
 
 MollerKernelHandler::Bundle MollerKernelHandler::MakeBundle(
     const FVM::Grid *target, const FVM::Grid *primary, real_t pCutoff, len_t nXiStars,
-    len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model
+    len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, len_t fieldNodes,
+    len_t scatteringResolution, bool linearPitch
 ) {
     return {
         std::make_unique<MollerEnergyKernel>(target, primary, pCutoff),
         std::make_unique<MollerDeltaAngleKernel>(
-            target, primary, pCutoff, nXiStars, poloidalOrder, pitchOrder, model
+            target, primary, pCutoff, nXiStars, poloidalOrder, pitchOrder, model, fieldNodes,
+            scatteringResolution,
+            linearPitch ? MollerPitchReconstruction::LINEAR : MollerPitchReconstruction::CONSTANT
         )
     };
 }
@@ -46,15 +49,15 @@ MollerKernelHandler::Bundle MollerKernelHandler::MakeBundle(
 MollerKernelHandler::MollerKernelHandler(
     const FVM::Grid *hottailGrid, const FVM::Grid *runawayGrid,
     FVM::UnknownQuantityHandler *unknowns, real_t pCutoff, len_t nXiStars,
-    len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, real_t pRe
+    len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, real_t pRe,
+    len_t fieldNodes, len_t scatteringResolution, bool linearPitch
 )
     : pCutoff(pCutoff),
       nXiStars(nXiStars),
       poloidalOrder(poloidalOrder),
       pitchOrder(pitchOrder) {
     const bool resolvedRP = model == OptionConstants::BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI;
-    if (!resolvedRP)
-        ValidateParams(pCutoff, nXiStars, poloidalOrder, pitchOrder);
+    ValidateParams(pCutoff, nXiStars, poloidalOrder, pitchOrder);
 
     timeKeeper = std::make_unique<FVM::TimeKeeper>("MøllerKernels");
     timerTot = timeKeeper->AddTimer("total", "Total Boltzmann initialization");
@@ -63,23 +66,27 @@ MollerKernelHandler::MollerKernelHandler(
     // Every model uses this spectrum for off-grid primaries. Only RP adds
     // resolved primary moments and needs a second (negative) pole table.
     rp = std::make_unique<RosenbluthPutvinskiBoltzmann>(
-        hottailGrid, runawayGrid, unknowns, pCutoff, pRe, poloidalOrder, resolvedRP
+        hottailGrid, runawayGrid, unknowns, pCutoff, pRe, poloidalOrder, resolvedRP, fieldNodes,
+        nXiStars, scatteringResolution
     );
 
     // Build kernels for each target and primary grid pair that exists.
     if (!resolvedRP && hottailGrid != nullptr) {
         hot_hot = MakeBundle(
-            hottailGrid, hottailGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model
+            hottailGrid, hottailGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model, fieldNodes,
+            scatteringResolution, linearPitch
         );
         if (runawayGrid != nullptr) {
             hot_re = MakeBundle(
-                hottailGrid, runawayGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model
+                hottailGrid, runawayGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model,
+                fieldNodes, scatteringResolution, linearPitch
             );
         }
     }
     if (!resolvedRP && runawayGrid != nullptr) {
         re_re = MakeBundle(
-            runawayGrid, runawayGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model
+            runawayGrid, runawayGrid, pCutoff, nXiStars, poloidalOrder, pitchOrder, model, fieldNodes,
+            scatteringResolution, linearPitch
         );
     }
     timeKeeper->StopTimer(timerTot);

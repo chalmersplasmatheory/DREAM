@@ -206,25 +206,32 @@ void SimulationGenerator::ConstructEquations(
             && model != OptionConstants::BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI)
             throw SettingsException("Invalid Boltzmann model (eqsys/n_re/boltzmann/model).");
 
+        // Check the signed settings before converting them to len_t.
+        const int_t fieldNodes = s->GetInteger("eqsys/n_re/boltzmann/cdf_nodes");
+        const int_t resolution = s->GetInteger("eqsys/n_re/boltzmann/scattering_resolution");
+        if (resolution < 1)
+            throw SettingsException("Boltzmann quadrature requires scattering_resolution>=1.");
+
+        const int_t nXiStars = s->GetInteger("eqsys/n_re/boltzmann/nxi");
+        if (nXiStars > 0 && resolution != MollerScatteringGrid::DEFAULT_RESOLUTION)
+            throw SettingsException("Remove legacy boltzmann/nxi to set scattering_resolution.");
+        const int_t pitchOrder = s->GetInteger("eqsys/n_re/boltzmann/pitch");
+        if (fieldNodes < 2 || nXiStars < 0 || nXiStars == 1 || pitchOrder < 1)
+            throw SettingsException("Boltzmann quadrature requires cdf_nodes>=2, nxi=0 or nxi>=2 and pitch>=1.");
+
         real_t pRe = 0;
-        int_t nXiStars = 0, pitchOrder = 0;
         if (model == OptionConstants::BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI) {
             pRe = s->GetReal("eqsys/n_re/boltzmann/p_re");
             if (!std::isfinite(pRe) || pRe <= 0)
                 throw SettingsException(
                     "Boltzmann RP requires setAvalanchePrimaryThreshold(p_re) with finite p_re > 0."
                 );
-        } else {
-            nXiStars = s->GetInteger("eqsys/n_re/boltzmann/nxi");
-            pitchOrder = s->GetInteger("eqsys/n_re/boltzmann/pitch");
-            // Validate signed settings before conversion to the unsigned len_t.
-            if (nXiStars < 2 || pitchOrder < 1)
-                throw SettingsException("Boltzmann quadrature requires pitch>=1 and nxi>=2.");
         }
 
         eqsys->SetMollerKernelHandler(new MollerKernelHandler(
             hottailGrid, runawayGrid, unknowns, pCutoff, nXiStars, poloidalOrder, pitchOrder,
-            static_cast<OptionConstants::boltzmann_model>(model), pRe
+            static_cast<OptionConstants::boltzmann_model>(model), pRe, fieldNodes, resolution,
+            s->GetBool("eqsys/n_re/boltzmann/linear_pitch")
         ));
     }
 

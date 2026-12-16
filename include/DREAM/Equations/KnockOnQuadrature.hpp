@@ -63,6 +63,8 @@ class GaussLegendreRule {
     len_t GetOrder() const { return nodes.size(); }
     real_t GetNode(len_t i) const { return nodes.at(i); }
     real_t GetWeight(len_t i) const { return weights.at(i); }
+    real_t GetMappedNode(len_t i) const { return mappedNodes[i]; }
+    real_t GetMappedWeight(len_t i) const { return mappedWeights[i]; }
     std::vector<WeightedPoint> MappedPoints(Interval panel) const;
 };
 

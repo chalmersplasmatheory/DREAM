@@ -2,6 +2,7 @@
 #define _DREAM_ROSENBLUTH_PUTVINSKI_BOLTZMANN_HPP
 
 #include <array>
+#include "DREAM/Equations/Kinetic/MollerScatteringGrid.hpp"
 #include <vector>
 #include "FVM/Equation/EquationTerm.hpp"
 
@@ -19,7 +20,8 @@ public:
     RosenbluthPutvinskiBoltzmann(
         const FVM::Grid *hottail, const FVM::Grid *runaway,
         FVM::UnknownQuantityHandler *unknowns, real_t pCutoff, real_t pRe,
-        len_t poloidalOrder, bool includeResolvedPrimaries
+        len_t poloidalOrder, bool includeResolvedPrimaries, len_t fieldNodes = 257, len_t nXi = 0,
+        len_t scatteringResolution = MollerScatteringGrid::DEFAULT_RESOLUTION
     );
 
     void RebuildPrimaryDensities(FVM::UnknownQuantityHandler *unknowns);
@@ -47,7 +49,7 @@ private:
     FVM::UnknownQuantityHandler *unknowns;
     len_t idNRe, idFRe = 0;
     real_t pCutoff, pRe;
-    len_t poloidalOrder;
+    len_t poloidalOrder, fieldNodes, nXi, scatteringResolution;
     bool includeResolvedPrimaries;
     std::vector<PrimaryGrid> primaryGrids;
     std::array<std::vector<real_t>, 2> resolved;

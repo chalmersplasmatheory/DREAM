@@ -28,28 +28,23 @@ class MollerBoltzmannOperator : public FVM::EquationTerm {
 
     real_t scaleFactor = 1.0;
 
-    // The two “helper” kernel owners.
+    // The kernel handler owns these tables.
     const MollerEnergyKernel *energyKernel;
     const MollerDeltaAngleKernel *angleKernel;
 
     // Assembled source vector on knock-on grid.
-    real_t *sourceVector = nullptr;
+    std::vector<real_t> sourceVector;
     real_t t_source_rebuilt;
 
     // Scratch buffers reused in SetSourceVector().
-    real_t *primaryWeights = nullptr;  // [k * nPrimaryColumns + l]
-    real_t *pitchWeights = nullptr;  // [m * nPrimaryColumns + l]
-    real_t *Cj = nullptr;  // size: NxiK
+    std::vector<real_t> primaryWeights;  // [k * nPrimaryColumns + l]
+    std::vector<real_t> pitchWeights;  // Packed primary weights and two pitch vectors.
 
     // Fraction of a stored primary pitch cell assigned to the +1 pole.
     std::vector<real_t> positivePoleFraction; // [ir * NxiP + l]
 
     void ValidateInputParameters() const;
     void ValidateGridAssumptions() const;
-
-    void AllocateScratchBuffers();
-    void AllocateSourceVector();
-    void Deallocate();
 
     void BuildPrimaryWeights(len_t ir, const real_t *f_primary_ir, real_t *W_k_l) const;
     void SetSourceVector(const real_t *f_primary);
@@ -60,7 +55,6 @@ class MollerBoltzmannOperator : public FVM::EquationTerm {
         len_t id_f_primary, const MollerEnergyKernel *, const MollerDeltaAngleKernel *,
         real_t scaleFactor = 1.0
     );
-    ~MollerBoltzmannOperator();
 
     virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler *) override;
     virtual bool GridRebuilt() override;
