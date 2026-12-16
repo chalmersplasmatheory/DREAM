@@ -63,8 +63,6 @@ namespace DREAM::FVM {
             *FSA_gtpOverJ2              = nullptr, // <g_{\theta\varphi}/J^2>
             *FSA_gtpOverJ2_f            = nullptr; // <g_{\theta\varphi}/J^2>
 
-        real_t psiExtraAtWall;
-
         // Magnetic field quantities
         real_t
             *BpolIOverR0   = nullptr,
@@ -220,7 +218,6 @@ namespace DREAM::FVM {
         virtual const real_t  *GetFSA_gtpOverJ2_f() const override { return this->FSA_gtpOverJ2_f; }
         virtual const real_t   GetFSA_gtpOverJ2_f(const len_t ir) const override { return this->FSA_gtpOverJ2_f[ir]; }
         
-        virtual real_t GetPsiExtraAtWall() override {return psiExtraAtWall*R0;}
 
         virtual const bool isStellarator() const override {return true;} 
 

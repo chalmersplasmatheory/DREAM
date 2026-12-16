@@ -401,8 +401,6 @@ namespace DREAM::FVM {
 		bool HasMagneticFieldMultipleOptima() { return this->generator->HasFieldMultipleOptima(); }
         bool NeedsRebuild(const real_t t) const { return this->generator->NeedsRebuild(t); }
 
-        virtual real_t GetPsiExtraAtWall() {return 0.;}
-
         virtual const bool isStellarator() const {return false;} 
 
 	};
