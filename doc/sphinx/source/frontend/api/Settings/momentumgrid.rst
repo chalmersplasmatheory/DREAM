@@ -255,22 +255,28 @@ Upwinding can introduce numerical diffusion proportional to :math:`|E|`,
 even when the solution is symmetric under field reversal. This can mask
 the quadratic response of the even part of the distribution.
 
-For kinetic RR transport on a radially aligned grid, an additional
-experimental option reconstructs the flux where a passing interval ends.
-For example, with a constant magnetic perturbation,
+When prescribing kinetic RR transport with the Python interface,
+the grid above enables flux reconstruction at the end of each passing
+interval by default. For example, with a constant magnetic perturbation,
 
 .. code-block:: python
 
-   ds.eqsys.f_hot.transport.setMagneticPerturbation(0.004, reconstructTP=True)
+   ds.eqsys.f_hot.transport.setMagneticPerturbation(0.004)
 
 This keeps :math:`p,\xi_0` fixed during radial diffusion. The two passing
 directions exchange particles at the crossing. Transmission into a
 neighbouring trapped cell depends on the pitch scattering frequency.
 The coefficient ``Drr`` includes the transmitted flux coefficient. The
 local exchange between the two passing directions is assembled separately.
-Use ``reconstructTP=False`` (the default) for a comparison on the same
-grid. Neither option changes the radial wall condition. For the runaway
-grid, use ``ds.runawaygrid`` and ``ds.eqsys.f_re.transport``.
+Use ``reconstructTP=False`` for a comparison on the same grid.
+With reconstruction disabled, passing directions can remain disconnected
+under radial diffusion even when they meet before the next radial face.
+This can affect the current at large diffusivity.
+
+The default is resolved when writing the settings. Files with no
+``reconstructtp`` entry retain their original behaviour (off).
+Neither option changes the radial wall condition. For the runaway grid,
+use ``ds.runawaygrid`` and ``ds.eqsys.f_re.transport``.
 
 Trapped-passing boundary layers
 *******************************

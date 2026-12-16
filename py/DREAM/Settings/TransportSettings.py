@@ -97,7 +97,7 @@ class TransportSettings:
         self.s_drr_interp1d = None
 
         # Rechester-Rosenbluth (diffusive) transport
-        self.reconstructTP = False
+        self.reconstructTP = None
         self.dBB   = None
         self.dBB_t = None
         self.dBB_r = None
@@ -266,13 +266,13 @@ class TransportSettings:
             raise TransportException("Invalid dimensions of prescribed coefficient: {}. Expected {} dimensions.".format(coeff.shape, 4 if (self.kinetic or override_kinetic) else 2))
 
             
-    def setMagneticPerturbation(self, dBB, t=None, r=None, reconstructTP=False):
+    def setMagneticPerturbation(self, dBB, t=None, r=None, reconstructTP=None):
         """
         Prescribes the evolution of the magnetic perturbation level (dB/B).
 
-        :param bool reconstructTP: Reconstruct the terminal RR flux on each
-            passing pitch line. Experimental. Requires a kinetic grid with
-            ``setTrappedPassingFaces(radial=True)``.
+        :param reconstructTP: Reconstruct the terminal RR flux on each passing
+            pitch line. By default (None), enable this only on kinetic grids
+            with ``setTrappedPassingFaces(radial=True)``.
         :param dBB: Magnetic perturbation level.
         :param t:   Time grid on which the perturbation is defined.
         :param r:   Radial grid on which the perturbation is defined.
@@ -293,7 +293,7 @@ class TransportSettings:
         self.dBB_r = r
         self.dBB_t = t
         self.dBB   = dBB
-        self.reconstructTP = bool(reconstructTP)
+        self.reconstructTP = None if reconstructTP is None else bool(reconstructTP)
 
 
     def setMHDLikeRechesterRosenbluth(
@@ -397,6 +397,7 @@ class TransportSettings:
 
 
         # Rechester--Rosenbluth
+        # Earlier files omitted the flag when reconstruction was off.
         self.reconstructTP = False
         self.dBB = None
         self.dBB_r = None
@@ -495,7 +496,7 @@ class TransportSettings:
             self.frozen_current_Ip_presc_t = data['I_p_presc']['t']
 
 
-    def todict(self):
+    def todict(self, radialTP=False):
         """
         Returns these settings as a dictionary.
         """
@@ -583,8 +584,9 @@ class TransportSettings:
 
         
         if self.type == TRANSPORT_RECHESTER_ROSENBLUTH and self.dBB is not None:
-            if self.reconstructTP:
-                data['reconstructtp'] = True
+            # Resolve the default after both grid and transport have been set.
+            if self.kinetic and (radialTP or self.reconstructTP):
+                data['reconstructtp'] = radialTP if self.reconstructTP is None else self.reconstructTP
             data['dBB'] = {
                 'x': self.dBB,
                 'r': self.dBB_r,

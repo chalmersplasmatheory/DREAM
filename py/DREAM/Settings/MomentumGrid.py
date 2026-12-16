@@ -155,6 +155,8 @@ class MomentumGrid:
 
         :param bool insert: Enable exact faces instead of boundary layers.
         :param bool radial: Also align with the radial flux grid, including the wall.
+            This enables terminal flux reconstruction by default when prescribing
+            kinetic Rechester-Rosenbluth transport.
         """
         self.xigrid.setTrappedPassingFaces(insert=insert, radial=radial)
 

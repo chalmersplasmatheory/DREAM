@@ -420,7 +420,7 @@ class DistributionFunction(UnknownQuantity):
             data['ripplemode'] = self.ripplemode
             data['synchrotronmode'] = self.synchrotronmode
             data['timevaryingbmode'] = self.timevaryingbmode
-            data['transport'] = self.transport.todict()
+            data['transport'] = self.transport.todict(radialTP=self.grid.xigrid.tpfaces == 2)
             data['fullIonJacobian'] = self.fullIonJacobian
 
             if self.mode == DISTRIBUTION_MODE_PRESCRIBED:
