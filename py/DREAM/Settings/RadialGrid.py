@@ -469,7 +469,7 @@ class RadialGrid(PrescribedScalarParameter):
         elif self.type==TYPE_NUMERICAL:
             return self.num_magneticfield.Rp
         elif self.type==TYPE_STELLARATOR:
-            return self.num_stellarator.R0
+            return self.R0
         else: 
             raise Exception('Unrecognized radial grid type')
         
@@ -608,6 +608,7 @@ class RadialGrid(PrescribedScalarParameter):
                         self.num_magneticfield = None
         elif self.type == TYPE_STELLARATOR:
             self.num_filename = data['filename']
+            self.R0 = data['R0']
             self.nfp = data['nfp']
             self.helicity = int(scal(data['helicity'])) if 'helicity' in data else 0
             self.ntheta = data['ntheta']
@@ -806,10 +807,11 @@ class RadialGrid(PrescribedScalarParameter):
             if (self.num_fileformat is not None) and (self.num_fileformat not in formats):
                 raise DREAMException("RadialGrid: Unrecognized file format specified for numerical magnetic field: {}.".format(self.num_fileformat))
 
-            if self.a > self.num_stellarator.a:
+            a_equil = np.max(self.rho)
+            if self.a > a_equil:
                 raise EquationException(
                     "RadialGrid: Last grid point can't be larger than minor radius from desc file.")
-            elif self.a < self.num_stellarator.a:
+            elif self.a < a_equil:
                 print("*WARNING* RadialGrid: Using a smaller minor radius than in the equilibrium file.")
             
             self.verifySettingsStellaratorParameter('rho')
