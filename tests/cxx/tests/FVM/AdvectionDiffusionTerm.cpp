@@ -148,7 +148,7 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
     );
     auto *mg = new PX::PXiMomentumGrid(generator, 0, radial.get());
     FV::Grid grid(radial.get(), mg);
-    grid.SetTrappedPassingFaces(true);
+    grid.SetTrappedPassingFaces(true,true);
     grid.Rebuild(0);
     const len_t n = mg->GetNp2();
     const real_t *x = mg->GetP2_f(), *dx = mg->GetDp2(), *V = grid.GetVp(0);
@@ -192,7 +192,8 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
     f[p] = 1.3; f[m-1] = 0.2; f[p-1] = 0.8;
     da[p] = 0.7; da[m] = 0.3; dd[p] = dd[m] = 0.12;
     const real_t *dA = da.data(), *dD = dd.data();
-    for (auto method : {Interp::AD_INTERP_CENTRED,Interp::AD_INTERP_UPWIND,Interp::AD_INTERP_TCDF}) {
+    for (auto method : {Interp::AD_INTERP_CENTRED,Interp::AD_INTERP_UPWIND,
+                        Interp::AD_INTERP_TCDF,Interp::AD_INTERP_OSPRE}) {
         op.GetInterpolationCoeff2()->SetInterpolationMethod(method);
         auto evaluate = [&](real_t h) {
             ad->F2(0,0,p) = 1.2+h*da[p];
@@ -228,7 +229,7 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
         }
     }
 
-    // After the first (upwind) rebuild TCDF must still use upwind if
+    // After the first (upwind) rebuild, still use upwind if
     // the second upstream cell lies across the junction. Reverse the flow
     // on the same grid so both limiting stencils are exercised.
     FV::UnknownQuantityHandler u;
@@ -238,18 +239,27 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
     for (len_t j=0; j<n; j++)
         f[j] = 2+mg->GetP2(j);
     u.SetInitialValue(id,f.data());
-    Interp interp(&grid,FV::FLUXGRIDTYPE_P2);
-    interp.SetUnknownId(id);
-    interp.SetInterpolationMethod(Interp::AD_INTERP_TCDF);
-    interp.SetCoefficient(&A,nullptr,&u);
-    for (int sign : {1,-1}) {
-        std::fill(drift.begin(),drift.end(),sign);
+    for (auto method : {Interp::AD_INTERP_TCDF,Interp::AD_INTERP_OSPRE}) {
+        Interp interp(&grid,FV::FLUXGRIDTYPE_P2);
+        interp.SetUnknownId(id);
+        interp.SetInterpolationMethod(method);
         interp.SetCoefficient(&A,nullptr,&u);
-        for (len_t face : {p,m}) {
-            const real_t *w = interp.GetCoefficient(0,0,sign>0 ? face+1 : face-1);
-            for (len_t k=0; k<4; k++)
-                if (std::abs(w[k]-(k==(sign>0 ? 1u : 2u)))>1e-14)
-                    return false;
+        for (int sign : {1,-1}) {
+            std::fill(drift.begin(),drift.end(),sign);
+            interp.SetCoefficient(&A,nullptr,&u);
+            // Both upstream cells are on the same branch at xi0=0.
+            // The limiter must retain a nonzero second upstream weight.
+            const real_t *mid = interp.GetCoefficient(0,0,(p+m)/2);
+            if (!(std::abs(mid[sign>0 ? 0 : 3])>1e-14))
+                return false;
+            for (len_t face : {p,m}) {
+                for (auto mode : {Interp::AD_INTERP_MODE_FULL,Interp::AD_INTERP_MODE_JACOBIAN}) {
+                    const real_t *w = interp.GetCoefficient(0,0,sign>0 ? face+1 : face-1,mode);
+                    for (len_t k=0; k<4; k++)
+                        if (std::abs(w[k]-(k==(sign>0 ? 1u : 2u)))>1e-14)
+                            return false;
+                }
+            }
         }
     }
     return true;

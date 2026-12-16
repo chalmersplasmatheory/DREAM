@@ -288,6 +288,79 @@ bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
 }
 
 /**
+ * Isolate a trapped radial face with a passing inner centre. Each sign
+ * must see half the folded measure and its own coefficient and value.
+ * Check both the interior deposit and the wall sink on the same grid.
+ */
+bool BoundaryFlux::CheckTrappedRadialFlux(DREAM::FVM::Grid& grid, bool advection) {
+    namespace FV = DREAM::FVM;
+    const auto *mg = grid.GetMomentumGrid(0);
+    const auto *rg = grid.GetRadialGrid();
+    const len_t np = mg->GetNp1(), nx = mg->GetNp2(), n = grid.GetNCells();
+    FV::Operator op(&grid);
+    if (advection) {
+        auto *a = new FVM::GeneralAdvectionTerm(&grid,1);
+        op.AddTerm(a);
+        op.AddBoundaryCondition(new DREAM::TransportAdvectiveBC(&grid,a));
+    } else {
+        auto *d = new FVM::GeneralDiffusionTerm(&grid,1);
+        op.AddTerm(d);
+        op.AddBoundaryCondition(new DREAM::TransportDiffusiveBC(&grid,d));
+    }
+    op.AddBoundaryCondition(new FV::BC::PXiInternalTrapping(&grid,&op));
+    op.RebuildTerms(0,0,nullptr);
+    auto *ad = op.GetAdvectionDiffusion();
+
+    vector<real_t> x(n), expected(n), residual(n);
+    for (len_t face=1; face<=grid.GetNr(); face++) {
+        const len_t ir = face-1, j = grid.GetPassingFacePlus(ir);
+        const len_t m = grid.GetMirroredPitchIndex(ir,j);
+        const bool wall = face==grid.GetNr();
+        if (!grid.IsTrapped_fr(face,0,j) || grid.IsTrapped(ir,0,m) ||
+            grid.GetVp_fr(face,0,m)!=0 || !(grid.GetVp_fr(face,0,j)>0))
+            return false;
+
+        for (len_t k=0; k<nx; k++)
+            for (len_t i=0; i<np; i++) {
+                const real_t coeff = k==j ? 1 : (k==m ? 1.5 : 0);
+                if (advection)
+                    ad->Fr(face,i,k) = coeff;
+                else
+                    ad->Drr(face,i,k) = coeff;
+            }
+
+        // Two unequal passing values, zero in the receiving trapped cell.
+        // On this uniform two-ring grid the interior drift is centred.
+        const real_t rate = advection ? (wall ? 1 : 0.5) : 1/rg->GetDr_f(0);
+        for (len_t i=0; i<np; i++) {
+            for (len_t k : {j,m}) {
+                const len_t idx = ir*nx*np+k*np+i;
+                x[idx] = k==j ? 1 : 2;
+                const real_t flux = grid.GetVp_fr(face,i,j)*rate*(k==j ? 1 : 3)/2;
+                expected[idx] += flux/(grid.GetVp(ir,i,k)*rg->GetDr(ir));
+                if (!wall)
+                    expected[face*nx*np+j*np+i] -= flux/(grid.GetVp(face,i,j)*rg->GetDr(face));
+            }
+        }
+    }
+
+    op.SetVectorElements(residual.data(),x.data());
+    FV::Matrix mat(n,n,op.GetNumberOfNonZerosPerRow());
+    op.SetMatrixElements(&mat,nullptr);
+    mat.Assemble();
+    unique_ptr<real_t[]> y(mat.Multiply(n,x.data()));
+    for (len_t k=0; k<n; k++) {
+        const real_t tol = 1e-11*(1+abs(expected[k]));
+        if (!(abs(residual[k]-expected[k])<tol && abs(y[k]-expected[k])<tol)) {
+            PrintError("Trapped radial %s at row %zu: expected %g, vector %g, matrix %g.",
+                advection ? "advection" : "diffusion", (size_t)k, expected[k], residual[k], y[k]);
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Resolve several pitch cells between two consecutive TP targets. Isolate
  * one radial face and check the odd and even parts as well as the plasma derivatives.
  */
@@ -308,8 +381,11 @@ bool BoundaryFlux::CheckRRTransmission() {
         new PX::XiInsertBoundaryLayersGenerator(new PX::XiUniformGridGenerator(64), 0, true, true)
     ), 0, radial.get());
     FV::Grid grid(radial.get(), mg);
-    grid.SetTrappedPassingFaces(true);
+    grid.SetTrappedPassingFaces(true,true);
     grid.Rebuild(0);
+    if (!CheckTrappedRadialFlux(grid,true) || !CheckTrappedRadialFlux(grid,false))
+        return false;
+    PrintOK("Both signs share the trapped radial flux in the interior and at the wall.");
     const len_t n = grid.GetNCells(), nx = mg->GetNp2(), stride = nx*np;
 
     unique_ptr<FV::Grid> fluid(InitializeFluidGrid(nr));

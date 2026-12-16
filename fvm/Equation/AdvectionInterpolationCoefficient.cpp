@@ -162,10 +162,11 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                 else if(isFirstRebuild && IsFluxLimiterMethod(adv_i))
                     method = AD_INTERP_UPWIND;
 
-                // A TCDF slope may only use cells on the same orbit branch.
-                // The junction itself is assembled by PXiInternalTrapping.
-                if (method == AD_INTERP_TCDF && fgType == FLUXGRIDTYPE_P2 &&
-                    grid->HasTrappedPassingFaces() && (
+                // Never evaluate an upstream slope across the junction.
+                // PXiInternalTrapping assembles the junction itself.
+                if (fgType == FLUXGRIDTYPE_P2 && grid->HasTrappedPassingFaces() &&
+                    (IsFluxLimiterMethod(method) || method == AD_INTERP_QUICK ||
+                     method == AD_INTERP_UPWIND_2ND_ORDER) && (
                         grid->IsTrappedPassingFace(ir,j) ||
                         (sgn > 0 && j > 0 && grid->IsTrappedPassingFace(ir,j-1)) ||
                         (sgn < 0 && grid->IsTrappedPassingFace(ir,j+1))

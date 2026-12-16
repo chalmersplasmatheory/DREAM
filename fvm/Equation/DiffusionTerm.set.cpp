@@ -22,8 +22,6 @@
 
         const real_t
             *Vp     = grid->GetVp(ir),
-            *Vp_fr  = grid->GetVp_fr(ir),
-            *Vp_fr1 = grid->GetVp_fr(ir+1),
             *Vp_f1  = grid->GetVp_f1(ir),
             *dp1    = mg->GetDp1(),
             *dp2    = mg->GetDp2(),
@@ -35,7 +33,8 @@
             // and its inventory change when f(-xi0) is constrained to f(xi0).
             // A flux spanning dp2[j] feeds a cell of width dp2[jr].
             const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
-            if (mirrored && grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
+            if (mirrored && !grid->HasRadialTrappedPassingFaces() &&
+                grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
                 continue;
             const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
             const real_t widthRatio = mirrored ? dp2[jr]/dp2[j] : 1;
@@ -62,7 +61,7 @@
                     if (drr_i && ir > 0) {
                         // XXX: Here, we explicitly assume that the momentum grids are
                         // the same at all radii, so that p at (ir, i, j) = p at (ir+1, i, j)
-                        S = drr_i*Vp_fr[ij] / (dr[ir]*dr_f[ir-1]*vp_ij);
+                        S = drr_i*grid->RadialFluxWeight(ir,i,j) / (dr[ir]*dr_f[ir-1]*vp_ij);
                         if(set==JACOBIAN_SET_LOWER)
                             S *= 1 - deltaRadialFlux[ir];
                         else if(set==JACOBIAN_SET_CENTER)
@@ -79,7 +78,7 @@
                     if (drr_o && ir < nr-1) {
                         // XXX: Here, we explicitly assume that the momentum grids are
                         // the same at all radii, so that p at (ir, i, j) = p at (ir+1, i, j)
-                        S = drr_o * Vp_fr1[ij] / (dr[ir]*dr_f[ir]*vp_ij);
+                        S = drr_o * grid->RadialFluxWeight(ir+1,i,j) / (dr[ir]*dr_f[ir]*vp_ij);
 
                         if(set==JACOBIAN_SET_LOWER)
                             S = 0;

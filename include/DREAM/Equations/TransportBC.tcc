@@ -171,7 +171,6 @@ void DREAM::TransportBC<T>::__SetElements(
         offset = grid->GetNCells() - np1*np2;
         
     const real_t
-        *Vp_fr = this->grid->GetVp_fr(ir+1),
         *Vp    = this->grid->GetVp(ir),
         dr     = this->grid->GetRadialGrid()->GetDr(ir),
         *deltaRadialFlux = this->transportOperator->GetRadialJacobianInterpolationCoeffs();
@@ -189,14 +188,14 @@ void DREAM::TransportBC<T>::__SetElements(
 		// A mirrored cell may still have a passing midpoint at the wall.
 		// Use its signed flux and deposit it in the same row as in the interior.
 		const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
-		if (mirrored && grid->IsTrapped_fr(nr,0,j))
+		if (mirrored && !grid->HasRadialTrappedPassingFaces() && grid->IsTrapped_fr(nr,0,j))
 			continue;
 		const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
 		const real_t widthRatio = mirrored ? mg->GetDp2(jr)/mg->GetDp2(j) : 1;
 
 		for (len_t i = 0; i < np1; i++) {
 			const len_t idx = j*np1+i, row = jr*np1+i;
-			real_t S_wo_coeff = Vp_fr[idx] / (Vp[row] * widthRatio * dr);
+			real_t S_wo_coeff = grid->RadialFluxWeight(nr,i,j) / (Vp[row] * widthRatio * dr);
 
 			real_t v = __GetSingleElement(coeff[idx], S_wo_coeff, dr_f);
 

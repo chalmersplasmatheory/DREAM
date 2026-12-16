@@ -134,7 +134,8 @@ FVM::Grid *SimulationGenerator::ConstructHotTailGrid(
     }
 
     auto *grid = new FVM::Grid(rgrid, mg);
-    grid->SetTrappedPassingFaces(s->GetInteger(HOTTAILGRID "/tpfaces") != 0);
+    const int_t faces = s->GetInteger(HOTTAILGRID "/tpfaces");
+    grid->SetTrappedPassingFaces(faces != 0, faces == 2);
     return grid;
 }
 
@@ -182,7 +183,8 @@ FVM::Grid *SimulationGenerator::ConstructRunawayGrid(
     }
 
     auto *grid = new FVM::Grid(rgrid, mg);
-    grid->SetTrappedPassingFaces(s->GetInteger(RUNAWAYGRID "/tpfaces") != 0);
+    const int_t faces = s->GetInteger(RUNAWAYGRID "/tpfaces");
+    grid->SetTrappedPassingFaces(faces != 0, faces == 2);
     return grid;
 }
 
@@ -357,7 +359,7 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
     Settings *s, FVM::Grid *hottailGrid, FVM::Grid *runawayGrid
 ) {
     // The warning is printed only once per run, so it names all grids
-    string noLayers;
+    string noLayers, singlePitch;
     auto add = [](string& names, const string& name) {
         names += (names.empty() ? "" : " and ") + name;
     };
@@ -376,6 +378,9 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
         if (mg->GetNp2() < 2)
             continue;
 
+        if (grid->HasTrappedPassingFaces() && s->GetInteger(mod + "/nxi") == 1)
+            add(singlePitch, mod);
+
         const FVM::RadialGrid *rg = grid->GetRadialGrid();
         const real_t *xi0T = rg->GetXi0TrappedBoundary();
         if (*std::max_element(xi0T, xi0T+rg->GetNr()) <= 0)
@@ -388,6 +393,14 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
             !FVM::PXiGrid::XiBoundaryLayers::HasBoundaryLayers(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
             add(noLayers, mod);
     }
+
+    if (!singlePitch.empty())
+        DREAM::IO::PrintWarning(
+            DREAM::IO::WARNING_SINGLE_PITCH_CELL_TP,
+            "%s: Inserting trapped-passing faces into a single pitch cell "
+            "enables the pitch-resolved equation. Disable face insertion "
+            "to use the isotropic equation.", singlePitch.c_str()
+        );
 
     if (!noLayers.empty())
         DREAM::IO::PrintWarning(

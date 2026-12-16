@@ -20,7 +20,8 @@ namespace DREAM::FVM {
             len_t minus=0, plus=0;
             real_t xi=0, xi2OverB=0, xi2B2=0;
         };
-        bool exactTP = false;
+        bool exactTP = false, radialTP = false;
+        std::vector<len_t> positivePitch;
         std::vector<TrappedPassingBoundary> tp;
         void RebuildTrappedPassingFaces();
         void RebuildMomentumJacobians();
@@ -100,13 +101,26 @@ namespace DREAM::FVM {
         bool Rebuild(const real_t);
         void RebuildJacobians();
 
-        void SetTrappedPassingFaces(bool enabled) { exactTP = enabled; }
+        void SetTrappedPassingFaces(bool enabled, bool radial=false) {
+            exactTP = enabled;
+            radialTP = enabled && radial;
+        }
+        bool HasRadialTrappedPassingFaces() const { return radialTP; }
         bool HasTrappedPassingFaces() const { return exactTP; }
         // Zero denotes a radius without trapping. Interior indices start at 1.
         len_t GetPassingFaceMinus(len_t ir) const { return tp[ir].minus; }
         len_t GetPassingFacePlus(len_t ir) const { return tp[ir].plus; }
         bool IsTrappedPassingFace(len_t ir, len_t j) const {
             return exactTP && tp[ir].plus && (j == tp[ir].minus || j == tp[ir].plus);
+        }
+
+        // A trapped orbit has one inventory, but a radial stencil can
+        // sample two distinct passing populations. Use half its measure
+        // on each signed stencil, without changing the bounce integrals.
+        real_t RadialFluxWeight(len_t ir, len_t i, len_t j) const {
+            if (radialTP && IsTrapped_fr(ir,i,j))
+                return GetVp_fr(ir,i,positivePitch[j])/2;
+            return GetVp_fr(ir,i,j);
         }
 
         // Exact-face grids store integrated F2 and D22 on the whole pitch

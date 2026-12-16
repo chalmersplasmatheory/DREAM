@@ -288,7 +288,7 @@ void PXiInternalTrapping::AddJunction(
     const len_t j[] = {jp,jm-1,jp-1};  // passing +, passing -, folded trapped
     const real_t *dx = mg->GetDp2(), *V = grid->GetVp(ir);
     const real_t g[] = {2/dx[j[0]],2/dx[j[1]],4/dx[j[2]]};
-    // TCDF uses a one-sided upwind flux at this branch point.
+    // Flux limiters use a one-sided upwind flux at this branch point.
     const bool upwind = oprtr->GetInterpolationCoeff2()->GetInterpolationMethod()
         != AdvectionInterpolationCoefficient::AD_INTERP_CENTRED;
     const real_t *A = oprtr->GetAdvectionCoeff2(ir);

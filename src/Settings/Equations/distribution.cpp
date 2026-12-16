@@ -103,8 +103,9 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         const int_t method = s->GetInteger(mod + "/adv_interp/p2");
         if (method != FVM::AdvectionInterpolationCoefficient::AD_INTERP_CENTRED &&
             method != FVM::AdvectionInterpolationCoefficient::AD_INTERP_UPWIND &&
-            method != FVM::AdvectionInterpolationCoefficient::AD_INTERP_TCDF)
-            throw SettingsException("%s: Exact trapped-passing faces require centred, upwind or TCDF pitch advection.", mod.c_str());
+            method != FVM::AdvectionInterpolationCoefficient::AD_INTERP_TCDF &&
+            method != FVM::AdvectionInterpolationCoefficient::AD_INTERP_OSPRE)
+            throw SettingsException("%s: Exact trapped-passing faces require centred, upwind, TCDF or OSPRE pitch advection.", mod.c_str());
         if (s->GetInteger(mod + "/ripplemode") != OptionConstants::EQTERM_RIPPLE_MODE_NEGLECT ||
             s->GetInteger(mod + "/timevaryingbmode") != OptionConstants::EQTERM_TIMEVARYINGB_MODE_NEGLECT)
             throw SettingsException("%s: Ripple scattering and time-varying B are unsupported with exact trapped-passing faces.", mod.c_str());

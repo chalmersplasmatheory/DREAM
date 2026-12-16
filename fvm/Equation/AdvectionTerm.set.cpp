@@ -21,8 +21,6 @@
 
         const real_t
             *Vp     = grid->GetVp(ir),
-            *Vp_fr  = grid->GetVp_fr(ir),
-            *Vp_fr1 = grid->GetVp_fr(ir+1),
             *Vp_f1  = grid->GetVp_f1(ir),
             *dp1    = mg->GetDp1(),
             *dp2    = mg->GetDp2();
@@ -32,7 +30,8 @@
             // and its inventory change when f(-xi0) is constrained to f(xi0).
             // A flux spanning dp2[j] feeds a cell of width dp2[jr].
             const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
-            if (mirrored && grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
+            if (mirrored && !grid->HasRadialTrappedPassingFaces() &&
+                grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
                 continue;
             const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
             const real_t widthRatio = mirrored ? dp2[jr]/dp2[j] : 1;
@@ -65,8 +64,8 @@
                 const real_t fr_i = Fr(ir, i, j, fr);
                 const real_t fr_o = Fr(ir+1, i, j, fr);
                 if (fr_i || fr_o) {
-                    S_i = fr_i *  Vp_fr[ij] / (vp_ij * dr[ir]);
-                    S_o = fr_o * Vp_fr1[ij] / (vp_ij * dr[ir]);
+                    S_i = fr_i * grid->RadialFluxWeight(ir,i,j) / (vp_ij * dr[ir]);
+                    S_o = fr_o * grid->RadialFluxWeight(ir+1,i,j) / (vp_ij * dr[ir]);
 
                     if(set==JACOBIAN_SET_LOWER){
                         S_i *= 1 - deltaRadialFlux[ir];

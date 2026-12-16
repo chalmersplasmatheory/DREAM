@@ -145,13 +145,17 @@ class MomentumGrid:
         """
         Insert pitch faces at both trapped-passing boundaries and use
         a conservative three-way pitch flux there. Experimental. Requires
-        centred, upwind or TCDF pitch advection. TCDF uses upwind at
-        the junction and where its stencil would cross it. Ripple scattering
-        and time-varying magnetic field advection are unsupported.
+        centred, upwind, TCDF or OSPRE pitch advection. Both limiters use
+        upwind at the junction and where their upstream stencil would
+        cross it. Ripple scattering and time-varying magnetic field
+        advection are unsupported.
 
         The pitch grid is shared by all radii. Faces near the inserted
         boundaries may move, and the trapped region is symmetrized.
         The final pitch resolution is available in the output.
+        For prescribed kinetic radial transport use radial=True so
+        both pitch signs contribute at trapped radial faces. Supply
+        a folded orbit coefficient with the same value at both signs.
 
         :param bool insert: Enable exact faces instead of boundary layers.
         :param bool radial: Also align with the radial flux grid, including the wall.

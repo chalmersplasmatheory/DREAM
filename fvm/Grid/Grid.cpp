@@ -278,6 +278,27 @@ void Grid::RebuildMomentumJacobians() {
  * indices at this radius are special on the common pitch grid.
  */
 void Grid::RebuildTrappedPassingFaces() {
+    // The aligned grid is shared by all radii. Only the part which
+    // can be trapped needs mirrored intervals, even on a custom grid.
+    if (radialTP) {
+        const auto *mg = momentumGrids[0];
+        const real_t *T = rgrid->GetXi0TrappedBoundary_fr();
+        const real_t maxT = *max_element(T,T+GetNr()+1);
+        positivePitch.resize(mg->GetNp2());
+        for (len_t j=0; j<mg->GetNp2(); j++) {
+            positivePitch[j] = j;
+            const real_t xi = mg->GetP2(j);
+            if (std::abs(xi) >= maxT)
+                continue;
+            const len_t m = GetMirroredPitchIndex(0,j);
+            if (std::abs(xi+mg->GetP2(m)) > 1e-12 ||
+                std::abs(mg->GetDp2(j)-mg->GetDp2(m)) > 1e-12 || m==j)
+                throw FVMException("Radial trapped-passing faces require mirrored pitch intervals near xi0=%g.",xi);
+            if (xi < 0)
+                positivePitch[j] = m;
+        }
+    }
+
     tp.assign(GetNr(), {});
     for (len_t ir=0; ir<GetNr(); ir++) {
         const real_t T = rgrid->GetXi0TrappedBoundary(ir);

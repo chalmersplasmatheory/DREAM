@@ -240,12 +240,15 @@ the radial flux grid, including at the plasma edge. This resolves the
 passing part of the Rechester--Rosenbluth (RR) diffusion weight on each
 radial face. The grid generator mirrors the pitch faces in the trapped
 region, inserts zero when trapping is present and may move nearby faces.
-Check the final pitch grid in the output. The arrays ``tpface_minus`` and
+Check the final pitch grid in the output. If inserting faces turns a
+single pitch cell into a resolved grid, DREAM warns and solves the
+pitch-resolved equation. The arrays ``tpface_minus`` and
 ``tpface_plus`` give the local face indices, both zero for an untrapped
 surface. The singular point metric ``Vprime_f2`` is set to zero there.
 
-Centred, upwind and TCDF pitch advection are supported. TCDF uses upwind
-at the junction and when its upstream stencil would cross it. Ripple
+Centred, upwind, TCDF and OSPRE pitch advection are supported. Both
+limiters use upwind at the junction and when the second upstream cell
+would lie across it. Other directions retain their own settings. Ripple
 scattering and time-dependent magnetic pitch advection are unsupported.
 For initial data specified as a distribution, give each trapped orbit
 the same initial value at both pitch signs.
@@ -254,6 +257,16 @@ For weak-field response studies, compare with centred pitch interpolation.
 Upwinding can introduce numerical diffusion proportional to :math:`|E|`,
 even when the solution is symmetric under field reversal. This can mask
 the quadratic response of the even part of the distribution.
+
+For prescribed kinetic radial advection or diffusion, use ``radial=True``.
+At a trapped radial face, including the wall, each pitch sign then
+carries half the folded orbit weight. DREAM evaluates each radial
+stencil with the coefficient at that sign and adds the two fluxes in
+the trapped equation. If the coefficient describes a whole trapped
+orbit, give it the same value at both signs. With centre alignment
+alone, a trapped face can sample only one of two passing populations.
+Prescribed coefficients use the ordinary radial stencil without the RR
+reconstruction described below.
 
 When prescribing kinetic RR transport with the Python interface,
 the grid above enables flux reconstruction at the end of each passing

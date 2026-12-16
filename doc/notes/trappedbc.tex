@@ -356,13 +356,33 @@ locally and add $-\Gamma_s/({\cal V}'_s\Delta\xi_s)$ to each
 receiving residual. For upwinding the Jacobian also differentiates
 the trace weights evaluated with the total coefficients.
 
-For TCDF advection we use the upwind junction. On the adjacent
+For TCDF and OSPRE advection we use the upwind junction. On the adjacent
 ordinary faces we also use upwinding if the second upstream cell
 would lie across the junction. The usual limiter applies elsewhere.
 
+\subsubsection*{Radial fluxes on a mirrored pitch grid}
+
 The common pitch grid can additionally include the two boundaries at
 each radial face, including the wall. Only the local pair at $r_k$
-uses the junction rule. For Rechester--Rosenbluth transport at fixed
+uses the pitch junction rule. Consider a radial face where two mirrored
+pitch intervals are trapped, with independent passing values at the
+inner centre. The stored bounce measure $\mathcal{V}'_{f,+}$ includes both
+legs and $\mathcal{V}'_{f,-}=0$. Using these weights directly in the radial
+stencil would transport only the positive passing population.
+
+On the radially aligned grid the two intervals have equal width.
+For each trapped radial face, let $J_\pm$ denote the radial flux density
+computed separately at each sign, including its prescribed coefficients.
+Per unit momentum and pitch, use
+\begin{equation}
+ F_\pm=\tfrac12\mathcal{V}'_{f,+}J_\pm .
+\end{equation}
+Each passing cell sees its own flux. A folded trapped cell receives
+the sum, with the opposite sign across an interior face. The same
+weights enter wall losses. For $J_+=J_-$ the sum recovers the original
+folded flux. This split leaves the stored orbit measures unchanged.
+
+For Rechester--Rosenbluth transport at fixed
 $\xi_0$ the integrated radial diffusion coefficient is proportional
 to $|\xi_0|$ on each passing interval and vanishes elsewhere.
 On the aligned grid midpoint quadrature of this weight is exact.
