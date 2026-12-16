@@ -193,6 +193,7 @@ namespace DREAM {
 
         static void ConstructEquation_n_re(EquationSystem*, Settings*, struct OtherQuantityHandler::eqn_terms*, FVM::Operator*);
         static void ConstructEquation_n_re_neg(EquationSystem*, Settings*);
+        static void SetAdvectionInterpolation_n_re(FVM::Operator*, Settings*, len_t);
 
         static void ConstructEquation_n_tot(EquationSystem*, Settings*);
 

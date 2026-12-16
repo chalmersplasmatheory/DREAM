@@ -445,8 +445,10 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(
         eqsys,s, false, false,
         &oqty_terms->n_re_advective_bc, &oqty_terms->n_re_diffusive_bc
     );
-    if(hasNreTransport)
+    if (hasNreTransport) {
+        SetAdvectionInterpolation_n_re(Op_Nre, s, id_nre);
         desc += " - re transport";
+    }
 
     eqsys->SetOperator(id_Sp, id_nre, Op_Nre);
     eqsys->SetOperator(id_Sp, id_ntot, Op_Ntot);
