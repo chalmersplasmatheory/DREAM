@@ -289,9 +289,8 @@ vector<real_t> XiBoundaryLayers::Insert(
 
 /**
  * Check whether each trapped-passing boundary +/-xi0Trapped[ir] lies in a
- * boundary layer cell, i.e. inside a cell that is at most half as wide as
- * each of its neighbours (or at xi0 = +/-1). A boundary on a face does not
- * count.
+ * cell of width at most 1e-3 or at most half as wide as each of its
+ * neighbours. A boundary on a face does not count.
  *
  * xi_f:       Faces of the pitch grid (nxi+1 values, increasing).
  * nxi:        Number of pitch cells.
@@ -313,6 +312,10 @@ bool XiBoundaryLayers::HasBoundaryLayers(
                 return false;
 
             const real_t dx = xi_f[i+1] - xi_f[i];
+            // Manually refined layers may have several narrow cells in a row.
+            if (dx <= 1e-3 + TOL)
+                continue;
+
             if (i > 0 && 2*dx > xi_f[i] - xi_f[i-1])
                 return false;
             if (i+1 < nxi && 2*dx > xi_f[i+2] - xi_f[i+1])
