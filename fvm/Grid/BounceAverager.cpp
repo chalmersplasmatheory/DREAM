@@ -18,6 +18,8 @@
  */
 
 #include "FVM/Grid/BounceAverager.hpp"
+#include "FVM/FVMException.hpp"
+#include <algorithm>
 #include <gsl/gsl_roots.h>
 #include <gsl/gsl_errno.h>
 
@@ -224,6 +226,12 @@ void BounceAverager::SetVp(real_t**&Vp, fluxGridType fluxGridType){
     for(len_t ir = 0; ir<nr; ir++){
         Vp[ir] = new real_t[n1*n2];
         for(len_t j = 0; j<n2; j++){
+            // Mask the undefined point metric. The junction uses finite
+            // passing integrals directly. No bounce average is formed here.
+            if (fluxGridType==FLUXGRIDTYPE_P2 && grid->IsTrappedPassingFace(ir,j)) {
+                std::fill_n(Vp[ir]+j*n1,n1,0);
+                continue;
+            }
             if(isPXiGrid){ // assume Vp scales as ~p^2
                 real_t Vp0 = EvaluateBounceIntegralOverP2(
                     ir,0,j,fluxGridType,RadialGrid::BA_FUNC_UNITY, nullptr, RadialGrid::BA_PARAM_UNITY
@@ -510,7 +518,17 @@ bool BounceAverager::SetIsTrapped(bool **&isTrapped, real_t **&theta_b1, real_t 
             for(len_t i = 0; i<n1; i++){
                 len_t pind = j*n1+i;
                 real_t xi0 = GetXi0(ir,i,j,fluxGridType);
-                if(FluxSurfaceAverager::IsTrapped(xi0, Bmax/Bmin)){
+                if (fluxGridType==FLUXGRIDTYPE_RADIAL && grid->HasTrappedPassingFaces() &&
+                    std::abs(xi0)==grid->GetRadialGrid()->GetXi0TrappedBoundary_fr(ir))
+                    throw FVMException("A radial pitch midpoint coincides with the trapped-passing boundary. "
+                        "Use setTrappedPassingFaces(radial=True).");
+                // Assign the endpoint to the passing side. This also keeps
+                // the cell ending at -T out of the negative-trapped rows.
+                if (fluxGridType==FLUXGRIDTYPE_P2 && grid->IsTrappedPassingFace(ir,j)) {
+                    isTrapped[ir][pind] = false;
+                    theta_b1[ir][pind] = theta_Bmax - 2*M_PI;
+                    theta_b2[ir][pind] = theta_Bmax;
+                } else if(FluxSurfaceAverager::IsTrapped(xi0, Bmax/Bmin)){
                     isTrapped[ir][pind] = true;
                     hasTrapped = true;
                     if(std::abs(xi0)<100*realeps){ // xi0=0 case: infinitely deeply trapped

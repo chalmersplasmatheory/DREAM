@@ -25,7 +25,6 @@
             *Vp_fr  = grid->GetVp_fr(ir),
             *Vp_fr1 = grid->GetVp_fr(ir+1),
             *Vp_f1  = grid->GetVp_f1(ir),
-            *Vp_f2  = grid->GetVp_f2(ir),
             *dp1    = mg->GetDp1(),
             *dp2    = mg->GetDp2(),
             *dp1_f  = mg->GetDp1_f(),
@@ -120,14 +119,14 @@
                 /////////////////////////
                 // Phi^(2)_{i-1/2,j}
                 if (j > 0) {
-                    S = D22(ir, i, j, d22)*Vp_f2[ij] / (dp2[j]*dp2_f[j-1]*vp_ij);
+                    S = D22(ir, i, j, d22)*grid->PitchFluxWeight(ir,i,j) / (dp2[j]*dp2_f[j-1]*vp_ij);
                     X(i, j,   +S);
                     X(i, j-1, -S);
                 }
 
                 // Phi^(2)_{i+1/2,j}
                 if (j < np2-1) {
-                    S = D22(ir, i, j+1, d22)*Vp_f2[ij + np1 ] / (dp2[j]*dp2_f[j]*vp_ij);
+                    S = D22(ir, i, j+1, d22)*grid->PitchFluxWeight(ir,i,j+1) / (dp2[j]*dp2_f[j]*vp_ij);
                     X(i, j+1, -S);
                     X(i, j,   +S);
                 }
@@ -161,7 +160,7 @@
                 const real_t d21_i = D21(ir, i, j, d21);
                 // Phi^(2)_{i,j-1/2}
                 if (d21_i && j > 0 && (i > 0 && i < np1-1)) {
-                    S = d21_i * Vp_f2[ij] / (dp2[j]*(dp1_f[i]+dp1_f[i-1])*vp_ij);
+                    S = d21_i * grid->PitchFluxWeight(ir,i,j) / (dp2[j]*(dp1_f[i]+dp1_f[i-1])*vp_ij);
                     X(i+1, j-1, +S);
                     X(i+1, j,   +S);
                     X(i-1, j-1, -S);
@@ -171,7 +170,7 @@
                 const real_t d21_o = D21(ir, i, j+1, d21);
                 // Phi^(2)_{i,j+1/2}
                 if (d21_o && j < np2-1 && (i > 0 && i < np1-1)) {
-                    S = d21_o * Vp_f2[ij + np1] / (dp2[j]*(dp1_f[i]+dp1_f[i-1])*vp_ij);
+                    S = d21_o * grid->PitchFluxWeight(ir,i,j+1) / (dp2[j]*(dp1_f[i]+dp1_f[i-1])*vp_ij);
                     X(i+1, j+1, -S);
                     X(i+1, j,   -S);
                     X(i-1, j+1, +S);

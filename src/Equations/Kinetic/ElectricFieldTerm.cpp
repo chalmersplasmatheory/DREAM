@@ -40,7 +40,7 @@ void ElectricFieldTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantity
     real_t E_xi_bounceAvg_f1, E_xi_bounceAvg_f2;
     real_t sqrtB2OverB;
     real_t *E_term = x->GetUnknownData(id_Eterm);
-    const real_t *xiAvgTerm_f1, *xiAvgTerm_f2;
+    const real_t *xiAvgTerm_f1;
     real_t E;
     for (len_t ir = 0; ir < nr; ir++) {
         auto *mg = grid->GetMomentumGrid(ir);
@@ -63,10 +63,9 @@ void ElectricFieldTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantity
         }
 
         if (gridtypePXI) {        
-            xiAvgTerm_f2 = grid->GetBA_xi_f2(ir);
             for (len_t j = 0; j < np2+1; j++)
                 for (len_t i = 0; i < np1; i++) {
-                    E_xi_bounceAvg_f2 = E * xiAvgTerm_f2[j*np1+i] * sqrtB2OverB;
+                    E_xi_bounceAvg_f2 = E * grid->PitchFluxMoment(ir,i,j,FVM::Grid::PITCH_XI) * sqrtB2OverB;
                     xi0 = mg->GetP2_f(j);
                     p   = mg->GetP1(i);
                     F2(ir, i, j) += E_xi_bounceAvg_f2 * (1-xi0*xi0)/p ;
@@ -84,7 +83,7 @@ void ElectricFieldTerm::SetPartialAdvectionTerm(len_t /*derivId*/, len_t /*nMult
     real_t E_xi_bounceAvg_f1, E_xi_bounceAvg_f2;
     real_t sqrtB2OverB;
     real_t E_term = 1; // replacing x->GetUnknownData(id_Eterm) in Rebuild() 
-    const real_t *xiAvgTerm_f1, *xiAvgTerm_f2;
+    const real_t *xiAvgTerm_f1;
     real_t E;
     for (len_t ir = 0; ir < nr; ir++) {
         auto *mg = grid->GetMomentumGrid(ir);
@@ -110,10 +109,9 @@ void ElectricFieldTerm::SetPartialAdvectionTerm(len_t /*derivId*/, len_t /*nMult
         }
 
         if (gridtypePXI) {        
-            xiAvgTerm_f2 = grid->GetBA_xi_f2(ir);
             for (len_t j = 0; j < np2+1; j++) {
                 for (len_t i = 0; i < np1; i++) {
-                    E_xi_bounceAvg_f2 = E * xiAvgTerm_f2[j*np1+i] * sqrtB2OverB;
+                    E_xi_bounceAvg_f2 = E * grid->PitchFluxMoment(ir,i,j,FVM::Grid::PITCH_XI) * sqrtB2OverB;
                     xi0 = mg->GetP2_f(j);
                     p   = mg->GetP1(i);
                     dF2(ir, i, j,0) = E_xi_bounceAvg_f2 * (1-xi0*xi0)/p ;

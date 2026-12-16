@@ -6,6 +6,7 @@
 #include <functional>
 #include <vector>
 #include "FVM/Grid/Grid.hpp"
+#include "FVM/FVMException.hpp"
 
 
 using namespace std;
@@ -232,6 +233,10 @@ bool Grid::Rebuild(const real_t t) {
         rgridUpdated = this->rgrid->Rebuild(t);
 
     updated = rgridUpdated;
+    // The aligned pitch generator needs the extrema before building
+    // the momentum grid, also when constructing a stand-alone FVM grid.
+    if (rgridUpdated && exactTP)
+        this->rgrid->RebuildJacobians();
 
     // Re-build momentum grids
     const len_t Nr = GetNr();
@@ -241,8 +246,12 @@ bool Grid::Rebuild(const real_t t) {
     }
 
     // Re-build jacobians
-    if (updated)
-        this->RebuildJacobians();
+    if (updated) {
+        if (rgridUpdated && exactTP)
+            RebuildMomentumJacobians();
+        else
+            RebuildJacobians();
+    }
 
     return updated;
 }
@@ -252,9 +261,67 @@ bool Grid::Rebuild(const real_t t) {
  * flux surface and bounce average calculations.
  */
 void Grid::RebuildJacobians(){ 
-    this->rgrid->RebuildJacobians(); 
+    this->rgrid->RebuildJacobians();
+    RebuildMomentumJacobians();
+}
+
+void Grid::RebuildMomentumJacobians() {
+    if (exactTP)
+        RebuildTrappedPassingFaces();
     this->bounceAverager->Rebuild();
     RebuildBounceAveragedQuantities();
+}
+
+/**
+ * At |xi0|=T the bounce time diverges. Cancel the factor u=|xi/xi0|
+ * against the metric b/u before quadrature, where b=B/Bmin. Only the
+ * indices at this radius are special on the common pitch grid.
+ */
+void Grid::RebuildTrappedPassingFaces() {
+    tp.assign(GetNr(), {});
+    for (len_t ir=0; ir<GetNr(); ir++) {
+        const real_t T = rgrid->GetXi0TrappedBoundary(ir);
+        if (!T)
+            continue;
+
+        auto &face = tp[ir];
+        const real_t *x = momentumGrids[ir]->GetP2_f();
+        const len_t n = GetNp2(ir);
+        face.minus = lower_bound(x,x+n,-T)-x;
+        face.plus = lower_bound(x,x+n,T)-x;
+        if (!face.minus || face.plus>=n || x[face.minus]!=-T || x[face.plus]!=T)
+            throw FVMException("Grid: Missing trapped-passing face at |xi0|=%.16e.",T);
+
+        struct Params { real_t T, ratio; bool synch; };
+        Params params = {T, rgrid->GetBmin(ir)/rgrid->GetBmax(ir), false};
+        auto integrand = [](real_t b, real_t, real_t, void *par) {
+            const auto *p = static_cast<Params*>(par);
+            const real_t u = sqrt(max(real_t(0),1-b*p->ratio))/p->T;
+            return p->synch ? b*b*b*u : u;
+        };
+        const real_t K = 2*M_PI*GetVpVol(ir);
+        face.xi = K*rgrid->GetFSA_B(ir);
+        face.xi2OverB = K*rgrid->CalculateFluxSurfaceAverage(ir, FLUXGRIDTYPE_DISTRIBUTION, integrand, &params);
+        params.synch = true;
+        face.xi2B2 = K*rgrid->CalculateFluxSurfaceAverage(ir, FLUXGRIDTYPE_DISTRIBUTION, integrand, &params);
+    }
+}
+
+/**
+ * The kinetic terms and their coefficient derivatives use the same moment.
+ * On regular faces the product with V' is well defined.
+ */
+real_t Grid::PitchFluxMoment(len_t ir, len_t i, len_t j, pitch_moment moment) const {
+    if (IsTrappedPassingFace(ir,j)) {
+        const auto &face = tp[ir];
+        const real_t p = momentumGrids[ir]->GetP1(i);
+        return p*p*(moment==PITCH_XI ? face.xi :
+            (moment==PITCH_XI2_OVER_B ? face.xi2OverB : face.xi2B2));
+    }
+    const len_t k = j*GetNp1(ir)+i;
+    const real_t avg = moment==PITCH_XI ? BA_xi_f2[ir][k] :
+        (moment==PITCH_XI2_OVER_B ? BA_xi2OverB_f2[ir][k] : BA_xi2B2_f2[ir][k]);
+    return exactTP ? Vp_f2[ir][k]*avg : avg;
 }
 
 /**

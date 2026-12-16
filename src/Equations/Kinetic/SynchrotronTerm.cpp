@@ -65,7 +65,7 @@ void SynchrotronTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityHa
 
             for (len_t j = 0; j < np2+1; j++)
                 for (len_t i = 0; i < np1; i++) {
-                    F2(ir, i, j)  += getf2_PXI(i, j, mg, BA2_f2, Bmin);
+                    F2(ir, i, j)  += getf2_PXI(i, j, mg, grid->PitchFluxMoment(ir,i,j,FVM::Grid::PITCH_XI2_B2), Bmin);
                 }
         } else if (gridtypePPARPPERP) {
             for (len_t j = 0; j < np2; j++)
@@ -103,12 +103,12 @@ real_t SynchrotronTerm::getf1_PXI(len_t i, len_t j, FVM::MomentumGrid *mg, const
     return -preFactor * p*sqrt(1+p*p)*(1-xi0*xi0) * BA1_f1[j*(mg->GetNp1()+1)+i];
 }
 
-real_t SynchrotronTerm::getf2_PXI(len_t i, len_t j, FVM::MomentumGrid *mg, const real_t *BA2_f2, real_t Bmin){
+real_t SynchrotronTerm::getf2_PXI(len_t i, len_t j, FVM::MomentumGrid *mg, real_t xi2B2, real_t Bmin){
     real_t preFactor = Bmin*Bmin*this->constPrefactor;
     
     real_t xi0 = mg->GetP2_f(j);
     real_t p = mg->GetP1(i);
     real_t gamma = sqrt(1+p*p);
 
-    return +preFactor * (1-xi0*xi0)*xi0/gamma * BA2_f2[j*mg->GetNp1()+i];
+    return +preFactor * (1-xi0*xi0)*xi0/gamma * xi2B2;
 }

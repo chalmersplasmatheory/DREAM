@@ -256,6 +256,16 @@ void OutputGeneratorSFile::SaveMomentumGrid(
     const real_t *const* Vp_f2 = g->GetVp_f2();
     WriteCopyMultiArray(sf, gridname + "Vprime", Vp, 3, dims);
     WriteCopyMultiArray(sf, gridname + "Vprime_f2", Vp_f2, 3, dims_f2);
+    // Vprime_f2 is masked (zero) at the two singular pitch faces.
+    if (g->HasTrappedPassingFaces()) {
+        vector<int32_t> minus(nr), plus(nr);
+        for (len_t ir=0; ir<nr; ir++) {
+            minus[ir] = g->GetPassingFaceMinus(ir);
+            plus[ir] = g->GetPassingFacePlus(ir);
+        }
+        sf->WriteInt32List(gridname + "tpface_minus", minus.data(), nr);
+        sf->WriteInt32List(gridname + "tpface_plus", plus.data(), nr);
+    }
 }
 
 /**

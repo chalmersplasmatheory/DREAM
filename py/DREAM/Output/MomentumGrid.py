@@ -25,6 +25,11 @@ class MomentumGrid:
         self.Vprime = data['Vprime']
         if 'Vprime_f2' in data:
             self.Vprime_f2 = data['Vprime_f2']
+        # Exact separatrix faces have no pointwise Vprime_f2. Both
+        # indices are zero at radii without a trapped region.
+        if 'tpface_minus' in data:
+            self.tpface_minus = data['tpface_minus']
+            self.tpface_plus = data['tpface_plus']
         self.p1   = data['p1']
         self.p2   = data['p2']
         self.p1_f = data['p1_f']

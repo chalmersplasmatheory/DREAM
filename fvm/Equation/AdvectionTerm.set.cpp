@@ -24,7 +24,6 @@
             *Vp_fr  = grid->GetVp_fr(ir),
             *Vp_fr1 = grid->GetVp_fr(ir+1),
             *Vp_f1  = grid->GetVp_f1(ir),
-            *Vp_f2  = grid->GetVp_f2(ir),
             *dp1    = mg->GetDp1(),
             *dp2    = mg->GetDp2();
 
@@ -143,8 +142,8 @@
                 const real_t f2_o = F2(ir, i, j + 1, f2);
                 if(f2_i || f2_o){
                     real_t VpDp2 = vp_ij*dp2[j];
-                    S_i = f2_i * Vp_f2[ij] / VpDp2;
-                    S_o = f2_o * Vp_f2[ij + np1] / VpDp2;
+                    S_i = f2_i * grid->PitchFluxWeight(ir,i,j) / VpDp2;
+                    S_o = f2_o * grid->PitchFluxWeight(ir,i,j+1) / VpDp2;
 
                     delta = delta2->GetCoefficient(ir,i,j,interp_mode);
                     len_t n;

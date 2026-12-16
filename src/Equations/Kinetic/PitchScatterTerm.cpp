@@ -36,7 +36,7 @@ void PitchScatterTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityH
     bool gridtypePXI, gridtypePPARPPERP;
 
     real_t xi0, ppar0, pperp0;
-    const real_t *xiBAvg_f1, *xiBAvg_f2;
+    const real_t *xiBAvg_f1;
     real_t *const* nu_D_f1 = nuD->GetValue_f1();
     real_t *const* nu_D_f2 = nuD->GetValue_f2();
     for (len_t ir = 0; ir < nr; ir++) {
@@ -51,11 +51,10 @@ void PitchScatterTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityH
         if ( gridtypePXI && (np2 == 1) )
             continue;
         
-        // Retrieves the average {(Bmin/B)(xi^2/xi0^2)} on p2 flux grid. 
-        xiBAvg_f2 = grid->GetBA_xi2OverB_f2(ir);
+        // The pitch moment includes the metric on exact-face grids.
         for (len_t j = 0; j < np2+1; j++) 
             for (len_t i = 0; i < np1; i++) {
-                commonFactor_f2 = 0.5 * xiBAvg_f2[j*np1+i]*nu_D_f2[ir][j*np1+i];
+                commonFactor_f2 = 0.5 * grid->PitchFluxMoment(ir,i,j,FVM::Grid::PITCH_XI2_OVER_B)*nu_D_f2[ir][j*np1+i];
                 if (gridtypePXI) {
                     xi0 = mg->GetP2_f(j);
                     D22(ir,i,j) +=  commonFactor_f2 * (1 - xi0*xi0) ;
@@ -70,7 +69,7 @@ void PitchScatterTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityH
             }
         
         if (gridtypePPARPPERP) {
-            // Retrieves the average {(Bmin/B)(xi^2/xi0^2)} on p2 flux grid. 
+            // The pitch moment includes the metric on exact-face grids.
             xiBAvg_f1 = grid->GetBA_xi2OverB_f1(ir);
             for (len_t j = 0; j < np2; j++)
                 for (len_t i = 0; i < np1+1; i++) {
@@ -103,7 +102,7 @@ void PitchScatterTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiples){
     bool gridtypePPARPPERP  = (gridtype == OptionConstants::MOMENTUMGRID_TYPE_PPARPPERP);
 
     real_t xi0, ppar0, pperp0;
-    const real_t *xiBAvg_f1, *xiBAvg_f2;
+    const real_t *xiBAvg_f1;
 
     len_t offset1 = 0;
     len_t offset2 = 0;
@@ -119,13 +118,10 @@ void PitchScatterTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiples){
                 continue;
             }
             
-            // Retrieves the average {(Bmin/B)(xi^2/xi0^2)} on p2 flux grid. 
-            xiBAvg_f2 = grid->GetBA_xi2OverB_f2(ir);
-            
             for (len_t j = 0; j < np2+1; j++) {
                 for (len_t i = 0; i < np1; i++) {
                     
-                    commonFactor_f2 = 0.5 * xiBAvg_f2[j*np1+i]* dNuD_f2[offset2 + j*np1 + i];
+                    commonFactor_f2 = 0.5 * grid->PitchFluxMoment(ir,i,j,FVM::Grid::PITCH_XI2_OVER_B)* dNuD_f2[offset2 + j*np1 + i];
                     if (gridtypePXI) {
                         xi0 = mg->GetP2_f(j);
                         dD22(ir,i,j,n) =  commonFactor_f2 * (1 - xi0*xi0) ;
@@ -145,7 +141,7 @@ void PitchScatterTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiples){
             if (gridtypePPARPPERP) {
                 // Evaluates {xi^2(1-xi^2)Bmin^2/B^2} on flux grid 1
                 //xiBAvg_f1 = this->grid->GetRadialGrid()->GetBA_xi21MinusXi2OverB2_f1(ir);
-                // Retrieves the average {(Bmin/B)(xi^2/xi0^2)} on p2 flux grid. 
+                // The pitch moment includes the metric on exact-face grids.
                 xiBAvg_f1 = grid->GetBA_xi2OverB_f1(ir);
                 for (len_t j = 0; j < np2; j++) {
                     for (len_t i = 0; i < np1+1; i++) {
