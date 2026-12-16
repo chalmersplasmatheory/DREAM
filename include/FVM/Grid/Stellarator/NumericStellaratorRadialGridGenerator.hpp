@@ -35,12 +35,12 @@ namespace DREAM::FVM {
         len_t nrho, ntheta, nphi;
 
         // Interpolation objects for interpolating in input data
-        gsl_spline *spline_G, *spline_I, *spline_iota,  *spline_psi;
+        gsl_spline *spline_G=nullptr, *spline_I=nullptr, *spline_iota=nullptr, *spline_psi=nullptr;
         
-        FVM::Interpolator3DSpatial *interp_B, *interp_Jacobian,
-                            *interp_BdotGradphi, *interp_gtt, *interp_gtp,
-                            *interp_lambdat, *interp_lambdap, 
-                            *interp_R, *interp_Z; 
+        FVM::Interpolator3DSpatial *interp_B=nullptr, *interp_Jacobian=nullptr,
+                            *interp_BdotGradphi=nullptr, *interp_gtt=nullptr, *interp_gtp=nullptr,
+                            *interp_lambdat=nullptr, *interp_lambdap=nullptr, 
+                            *interp_R=nullptr, *interp_Z=nullptr; 
 
         gsl_interp_accel *acc_r;
 
