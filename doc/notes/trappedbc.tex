@@ -303,6 +303,67 @@ whose midpoint is trapped. A model with finite radial transport of
 trapped particles also requires a choice of how a trapped flux feeds
 the two passing populations.
 
+\subsubsection*{An exact pitch face at the trapped--passing boundary}
+
+An alternative to the narrow cells discussed below is to place pitch
+faces at $\pm T$, where $T=\xi_T(r_k)>0$. The cell ending at $-T$ is
+entirely passing. The one starting there is mirrored. There are three
+independent neighbours of the boundary, denoted by $+$ and $-$ for
+the two passing populations and $t$ for the folded trapped population.
+Their common trace $f_*$ has no inventory.
+
+With $b=B/B_{\min}$ and $u=|\xi/\xi_0|$ the passing bounce integral
+of $X$ is $K\langle bX/u\rangle$, with $K=2\pi p^2 V'_{\rm vol}$ in
+the grid normalisation. At the boundary, $u=\sqrt{1-B/B_{\max}}/T$.
+The point metric diverges, while the products entering the pitch flux
+have the following finite passing limits.
+\begin{align}
+  {\cal V}'\{u\}       &= K\langle b\rangle, &
+  {\cal V}'\{u^2/b\}   &= K\langle u\rangle, &
+  {\cal V}'\{u^2 b^2\} &= K\langle b^3u\rangle .
+\end{align}
+Here the braces denote bounce averages. The cancellation is performed
+before angular quadrature. Cell inventories still integrate the metric
+over a finite pitch interval. In the output, \texttt{tpface\_minus}
+and \texttt{tpface\_plus} give the two face indices, or both zero in
+the absence of trapping. At these interior faces the undefined point
+metric \texttt{Vprime\_f2} is masked by zero.
+
+Orient all three fluxes away from the boundary. For electric drift $U$,
+synchrotron drift $S$ and pitch scattering $D$, including their metric
+factors, the one-sided limits are
+\begin{align}
+  (a_+,a_-,a_t)&=(U+S,-U+S,-2S), &
+  (D_+,D_-,D_t)&=(D,D,2D).
+\end{align}
+The trapped orbit includes both directions of motion. The electric
+terms cancel there and the even terms add. If $h_s$ is the distance
+to the centre of cell $s$, write $g_s=D_s/h_s$. With centred
+advection $\Gamma_s=a_s f_*+g_s(f_*-f_s)$. Since $\sum_s a_s=0$,
+the balance $\sum_s\Gamma_s=0$ gives
+\begin{equation}
+ f_*=\frac{f_+/h_+ + f_-/h_- + 2f_t/h_t}{1/h_+ + 1/h_- + 2/h_t}.
+\end{equation}
+At $D=0$ this prescription uses the limit from positive $D$.
+With first-order upwinding take
+\begin{align}
+ c_s &= g_s+\max(a_s,0), & d_s &= g_s+\max(-a_s,0),\\
+ \Gamma_s &= c_s f_*-d_s f_s, &
+ f_* &= \frac{\sum_s d_s f_s}{\sum_s c_s}.
+\end{align}
+If all coefficients vanish the fluxes vanish. Eliminate $f_*$
+locally and add $-\Gamma_s/({\cal V}'_s\Delta\xi_s)$ to each
+receiving residual. For upwinding the Jacobian also differentiates
+the trace weights evaluated with the total coefficients.
+
+The common pitch grid can additionally include the two boundaries at
+each radial face, including the wall. Only the local pair at $r_k$
+uses the junction rule. For Rechester--Rosenbluth transport at fixed
+$\xi_0$ the integrated radial diffusion coefficient is proportional
+to $|\xi_0|$ on each passing interval and vanishes elsewhere.
+On the aligned grid midpoint quadrature of this weight is exact.
+The radial gradient of $f$ remains a separate discretisation.
+
 \subsection*{Grid refinement}
 The first mirrored cell $i_m$ can extend into the passing region.
 Narrowing it reduces the range of passing pitches for which we

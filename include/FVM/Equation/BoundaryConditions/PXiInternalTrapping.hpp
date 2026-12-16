@@ -21,9 +21,13 @@ namespace DREAM::FVM::BC {
         len_t nRowsToReset;
         // Indices of all rows that should be reset in Matrix and Jacobian
         PetscInt *rowsToReset = nullptr;
+        void AddJunction(
+            const std::function<void(len_t,len_t,real_t)>&, len_t, len_t,
+            const real_t*, const real_t*, bool
+        ) const;
         void _addElements(
             std::function<void(const len_t, const len_t, const real_t)>,
-            const real_t *const*, const real_t *const*, const real_t *const*
+            const real_t *const*, const real_t *const*, const real_t *const*, bool partial=false
         );
         len_t _setElements(
             const len_t, const len_t, std::function<void(const len_t, const len_t, const real_t)>
@@ -38,6 +42,11 @@ namespace DREAM::FVM::BC {
             DREAM::FVM::Grid*, DREAM::FVM::Operator*
         );
         virtual ~PXiInternalTrapping();
+
+        // Each junction row can couple to two other branches.
+        virtual len_t GetNumberOfNonZerosPerRow() const override {
+            return grid->HasTrappedPassingFaces() ? 2 : 0;
+        }
 
         virtual bool GridRebuilt() override;
         virtual bool Rebuild(const real_t, UnknownQuantityHandler*) override;

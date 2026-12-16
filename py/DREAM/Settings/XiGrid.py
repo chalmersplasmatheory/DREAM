@@ -184,6 +184,7 @@ class XiGrid:
         # Insert cells around the trapped-passing boundaries (any type
         # except TYPE_TRAPPED)
         self.insertBoundaryLayers = False
+        self.tpfaces = 0
         self.insert_blWidth = 1e-4
         self.xi_f = None
 
@@ -261,6 +262,13 @@ class XiGrid:
         self.nxi = np.size(self.xi_f) - 1
 
 
+    def setTrappedPassingFaces(self, insert=True, radial=False):
+        """
+        See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingFaces`.
+        """
+        self.tpfaces = (2 if radial else 1) if insert else 0
+
+
     def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
         """
         See :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`.
@@ -273,6 +281,7 @@ class XiGrid:
         self.setType(TYPE_TRAPPED)
         # This grid already has boundary layers
         self.insertBoundaryLayers = False
+        self.tpfaces = 0
 
         self.trapped_dxiMax = float(dxiMax)
         self.trapped_NxiPass = int(NxiPass)
@@ -297,6 +306,7 @@ class XiGrid:
         self.type = data['xigrid']
         self.nxi  = data['nxi']
         self.insertBoundaryLayers = False
+        self.tpfaces = 0
         self.insert_blWidth = 1e-4
         if self.type == TYPE_BIUNIFORM:
             self.xisep  = data['xisep']
@@ -319,6 +329,8 @@ class XiGrid:
             self.trapped_NxiTrap = int(scal(data['nxitrap']))
             self.trapped_blWidth = float(scal(data['boundarylayerwidth']))
 
+        if 'tpfaces' in data:
+            self.tpfaces = int(scal(data['tpfaces']))
         if self.type != TYPE_TRAPPED and 'insertboundarylayers' in data:
             self.insertBoundaryLayers = bool(scal(data['insertboundarylayers']))
             if 'boundarylayerwidth' in data:
@@ -366,6 +378,9 @@ class XiGrid:
             data['nxitrap'] = self.trapped_NxiTrap
             data['boundarylayerwidth'] = self.trapped_blWidth
 
+        if self.tpfaces:
+            data['tpfaces'] = self.tpfaces
+
         # The kernel inserts the boundary layers into the grid
         if self.insertBoundaryLayers:
             data['insertboundarylayers'] = True
@@ -390,6 +405,10 @@ class XiGrid:
         else:
             raise DREAMException("XiGrid {}: Unrecognized grid type specified: {}.".format(self.name, self.type))
 
+        if self.tpfaces not in (0, 1, 2):
+            raise DREAMException("Invalid trapped-passing face setting.")
+        if self.tpfaces and (self.insertBoundaryLayers or self.type == TYPE_TRAPPED):
+            raise DREAMException("Choose either trapped-passing faces or trapped-passing layers.")
         if self.insertBoundaryLayers and self.type == TYPE_TRAPPED:
             raise DREAMException(
                 "XiGrid {}: The trapped-passing boundary layer grid already has boundary layers. "

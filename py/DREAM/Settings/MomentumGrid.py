@@ -141,6 +141,23 @@ class MomentumGrid:
             self.xigrid.setCustomGridPoints(xi_f=xi_f)
 
 
+    def setTrappedPassingFaces(self, insert=True, radial=False):
+        """
+        Insert pitch faces at both trapped-passing boundaries and use
+        a conservative three-way pitch flux there. Experimental. Requires
+        centred or first-order upwind pitch advection. Ripple scattering
+        and time-varying magnetic field advection are unsupported.
+
+        The pitch grid is shared by all radii. Faces near the inserted
+        boundaries may move, and the trapped region is symmetrized.
+        The final pitch resolution is available in the output.
+
+        :param bool insert: Enable exact faces instead of boundary layers.
+        :param bool radial: Also align with the radial flux grid, including the wall.
+        """
+        self.xigrid.setTrappedPassingFaces(insert=insert, radial=radial)
+
+
     def setTrappedPassingBoundaryLayers(self, insert=True, boundaryLayerWidth=1e-4):
         """
         Insert a narrow cell around each trapped-passing boundary into the

@@ -216,13 +216,38 @@ particle instantaneously has :math:`\xi = \xi_0`.
 To accurately resolve a distribution function in a toroidal magnetic field, the
 set of points :math:`\xi_{0,{\rm T}}` referred to as the trapped-passing
 boundary---which separates the particles which are trapped from those that are
-passing in momentum space---must be resolved very accurately (i.e. we must place
-grid points very close to these points). Each radial grid point has its own
-trapped-passing boundary. Since the pitch grid is the same at all radial grid
-points, it contains a boundary layer for each of them, so the number of pitch
-cells grows with the number of radial grid points. DREAM calculates the
-trapped-passing boundaries during initialization, and warns if a pitch grid
-with more than one cell has no boundary layers in toroidal geometry.
+passing in momentum space. Each radial point has its own boundary. DREAM
+calculates these boundaries during initialization. The pitch grid is shared
+by all radii, so its final size depends on the radial grid.
+
+Exact trapped-passing faces
+***************************
+
+On a pitch-resolved grid, one can place a pitch face on each boundary and
+balance the two passing fluxes and the trapped flux through a common
+distribution value there. This value is eliminated locally. The option
+is experimental and mutually exclusive with both boundary layer methods
+below. Select a base grid first.
+
+.. code-block:: python
+
+   ds.hottailgrid.setNxi(32)
+   ds.hottailgrid.setTrappedPassingFaces(radial=True)
+
+With the default ``radial=False``, only the radial cell centres determine
+the targets. With ``radial=True``, DREAM also inserts the boundaries on
+the radial flux grid, including at the plasma edge. This resolves the
+passing part of the Rechester--Rosenbluth (RR) diffusion weight on each
+radial face. The grid generator mirrors the pitch faces in the trapped
+region, inserts zero when trapping is present and may move nearby faces.
+Check the final pitch grid in the output. The arrays ``tpface_minus`` and
+``tpface_plus`` give the local face indices, both zero for an untrapped
+surface. The singular point metric ``Vprime_f2`` is set to zero there.
+
+Centred and upwind pitch advection are supported. Ripple
+scattering and time-dependent magnetic pitch advection are unsupported.
+For initial data specified as a distribution, give each trapped orbit
+the same initial value at both pitch signs.
 
 Trapped-passing boundary layers
 *******************************

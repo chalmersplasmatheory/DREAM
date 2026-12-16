@@ -10,6 +10,7 @@
  */
 
 #include <functional>
+#include "FVM/FVMException.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiInternalTrapping.hpp"
 
 
@@ -64,7 +65,7 @@ void PXiInternalTrapping::DeallocateTrappedIndices() {
  */
 bool PXiInternalTrapping::GridRebuilt() {
     this->LocateTrappedRegion();
-    return true;
+    return PXiAdvectionDiffusionBoundaryCondition::GridRebuilt();
 }
 
 /**
@@ -187,7 +188,7 @@ void PXiInternalTrapping::AddToVectorElements_c(
     this->interp_mode = AdvectionInterpolationCoefficient::AD_INTERP_MODE_FULL;
     this->_addElements([&vec,&f](const len_t I, const len_t J, const real_t V) {
         vec[I] += V*f[J];
-    }, df2, dd21, dd22);
+    }, df2, dd21, dd22, set_mode != NO_JACOBIAN);
 }
 
 /**
@@ -198,7 +199,7 @@ void PXiInternalTrapping::AddToVectorElements_c(
  */
 void PXiInternalTrapping::_addElements(
     function<void(const len_t, const len_t, const real_t)> f,
-    const real_t *const* cAx, const real_t *const* cDxp, const real_t *const* cDxx
+    const real_t *const* cAx, const real_t *const* cDxp, const real_t *const* cDxx, bool partial
 ) {
     const len_t nr = this->grid->GetNr();
 
@@ -219,7 +220,13 @@ void PXiInternalTrapping::_addElements(
         const real_t *Dxx = (cDxx!=nullptr ? cDxx[ir] : nullptr);
         const real_t *Dxp = (cDxp!=nullptr ? cDxp[ir] : nullptr);
 
-        if (this->nTrappedNegXi_indices[ir]) {
+        if (grid->HasTrappedPassingFaces() && grid->GetPassingFacePlus(ir)) {
+            if (Dxp)
+                for (len_t i=0; i<np; i++)
+                    if (Dxp[grid->GetPassingFaceMinus(ir)*np+i] || Dxp[grid->GetPassingFacePlus(ir)*np+i])
+                        throw FVMException("Mixed pitch-momentum diffusion at an exact trapped-passing face is unsupported.");
+            AddJunction(f,ir,offset,Ax,Dxx,partial);
+        } else if (this->nTrappedNegXi_indices[ir]) {
             // indices indicating in which cells to mirror pitch fluxes
             len_t jm = trappedNegXi_indices[ir][0];
             len_t jp = trappedPosXi_indices[ir][0];
@@ -260,6 +267,67 @@ void PXiInternalTrapping::_addElements(
         }
 
         offset += np*nxi;
+    }
+}
+
+/**
+ * Eliminate a common trace f* at the three-way junction. Orient each
+ * integrated flux away from it: Gamma_s = c_s f* - d_s f_s. The residual
+ * of the receiving cell gets -Gamma_s divided by its own inventory.
+ *
+ * In a partial Jacobian call Ax and Dxx are coefficient derivatives.
+ * Differentiate the trace using the TOTAL coefficients on the operator.
+ */
+void PXiInternalTrapping::AddJunction(
+    const function<void(len_t,len_t,real_t)>& add, len_t ir, len_t offset,
+    const real_t *Ax, const real_t *Dxx, bool partial
+) const {
+    const auto *mg = grid->GetMomentumGrid(ir);
+    const len_t np = mg->GetNp1();
+    const len_t jm = grid->GetPassingFaceMinus(ir), jp = grid->GetPassingFacePlus(ir);
+    const len_t j[] = {jp,jm-1,jp-1};  // passing +, passing -, folded trapped
+    const real_t *dx = mg->GetDp2(), *V = grid->GetVp(ir);
+    const real_t g[] = {2/dx[j[0]],2/dx[j[1]],4/dx[j[2]]};
+    const bool upwind = oprtr->GetInterpolationCoeff2()->GetInterpolationMethod()
+        == AdvectionInterpolationCoefficient::AD_INTERP_UPWIND;
+    const real_t *A = oprtr->GetAdvectionCoeff2(ir);
+    const real_t *D = oprtr->GetDiffusionCoeff22(ir);
+
+    for (len_t i=0; i<np; i++) {
+        const len_t m = jm*np+i, p = jp*np+i;
+        // The odd electric contribution cancels on the trapped orbit.
+        // The even radiation and diffusion contributions count both legs.
+        const real_t a[] = {A[p],-A[m],A[m]-A[p]};
+        const real_t ap = Ax ? Ax[p] : 0, am = Ax ? Ax[m] : 0;
+        const real_t da[] = {ap,-am,am-ap};
+        const real_t diffusion = Dxx ? Dxx[p] : 0;
+
+        real_t c[3], d[3], dc[3], dd[3], w[3];
+        real_t sum = 0, dsum = 0;
+        for (len_t s=0; s<3; s++) {
+            const bool incoming = upwind && a[s]<0;
+            c[s] = g[s]*D[p] + (incoming ? 0 : a[s]);
+            d[s] = g[s]*D[p] - (incoming ? a[s] : 0);
+            dc[s] = g[s]*diffusion + (incoming ? 0 : da[s]);
+            dd[s] = g[s]*diffusion - (incoming ? da[s] : 0);
+            sum += d[s];
+            dsum += dd[s];
+        }
+        // sum(c)=sum(d). For centred advection cancel D analytically,
+        // retaining the continuous limit as D goes to zero.
+        if (upwind && !sum)
+            continue;
+        for (len_t s=0; s<3; s++)
+            w[s] = upwind ? d[s]/sum : g[s]/(g[0]+g[1]+g[2]);
+
+        for (len_t s=0; s<3; s++) {
+            const len_t row = j[s]*np+i;
+            for (len_t k=0; k<3; k++) {
+                const real_t dw = partial && upwind ? (dd[k]-w[k]*dsum)/sum : 0;
+                const real_t value = (s==k ? dd[s] : 0) - dc[s]*w[k] - c[s]*dw;
+                add(offset+row, offset+j[k]*np+i, value/(V[row]*dx[j[s]]));
+            }
+        }
     }
 }
 
