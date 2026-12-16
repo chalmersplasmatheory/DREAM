@@ -32,21 +32,53 @@ class Equilibrium:
         """
         Set equilibrium data based on output from DREAM.
         """
+
         self.R0 = eq['R0']
         self.Z0 = eq['Z0']
-        self.RMinusR0 = eq['RMinusR0']
-        self.RMinusR0_f = eq['RMinusR0_f']
-        self.ZMinusZ0 = eq['ZMinusZ0']
-        self.ZMinusZ0_f = eq['ZMinusZ0_f']
+        self.RMinusR0_phi = eq['RMinusR0']
+        self.RMinusR0_f_phi = eq['RMinusR0_f']
+        self.ZMinusZ0_phi = eq['ZMinusZ0']
+        self.ZMinusZ0_f_phi = eq['ZMinusZ0_f']
         self.theta = eq['theta']
+        self.phi = eq['phi'] if 'phi' in eq else None
+
+        self.setToroidalSlice(0)
 
 
-    def visualize(self, shifted=False, maxis=True, ax=None, show=None, **kwargs):
+    def setToroidalSlice(self, iphi):
+        """
+        Select the toroidal angle phi[iphi] for the 2D flux surface
+        coordinates 'RMinusR0', 'RMinusR0_f', 'ZMinusZ0' and 'ZMinusZ0_f'.
+        """
+        if self.phi is None:
+            self.RMinusR0 = self.RMinusR0_phi
+            self.RMinusR0_f = self.RMinusR0_f_phi
+            self.ZMinusZ0 = self.ZMinusZ0_phi
+            self.ZMinusZ0_f = self.ZMinusZ0_f_phi
+            self.iphi = 0
+        else:
+            self.RMinusR0 = self.RMinusR0_phi[iphi]
+            self.RMinusR0_f = self.RMinusR0_f_phi[iphi]
+            self.ZMinusZ0 = self.ZMinusZ0_phi[iphi]
+            self.ZMinusZ0_f = self.ZMinusZ0_f_phi[iphi]
+            self.iphi = iphi
+
+
+    def visualize(self, shifted=False, maxis=True, ax=None, show=None, iphi=None, **kwargs):
         """
         Visualize this equilibrium.
 
         :param shifted: If ``True``, shifts the surfaces so that (0, 0) is on the magnetic axis.
+        :param iphi:    Index of the toroidal angle ``phi`` to plot (default: the slice selected with ``setToroidalSlice()``).
         """
+        iphi_original = self.iphi
+        if self.phi is not None and iphi is not None and iphi != self.iphi:
+            try:
+                self.setToroidalSlice(iphi)
+            except IndexError:
+                self.setToroidalSlice(iphi_original)
+                print(f'Warning: Plotting for iphi={iphi_original}, because iphi={iphi} is invalid for this equilibrium.')
+
         red  = (249/255, 65/255, 68/255)
         black = (87/255, 117/255, 144/255)
         gray = (190/255, 190/255, 190/255)
@@ -84,6 +116,8 @@ class Equilibrium:
 
         if show:
             plt.show()
+
+        self.setToroidalSlice(iphi_original)
 
         return ax
         
