@@ -114,6 +114,9 @@ FVM::Grid *SimulationGenerator::ConstructHotTailGrid(
     if (!enabled)
         return nullptr;
 
+    if (rgrid->isStellarator())
+        throw SettingsException("The hot-tail grid is not supported for stellarator radial grids.");
+
     *type = (enum OptionConstants::momentumgrid_type)s->GetInteger(HOTTAILGRID "/type");
 
     FVM::MomentumGrid *mg;
@@ -155,6 +158,9 @@ FVM::Grid *SimulationGenerator::ConstructRunawayGrid(
 
     if (!enabled)
         return nullptr;
+
+    if (rgrid->isStellarator())
+        throw SettingsException("The runaway grid is not supported for stellarator radial grids.");
 
     *type = (enum OptionConstants::momentumgrid_type)s->GetInteger(RUNAWAYGRID "/type");
 

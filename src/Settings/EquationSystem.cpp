@@ -134,6 +134,8 @@ void SimulationGenerator::ConstructEquations(
     enum OptionConstants::eqterm_spi_ablation_mode spi_ablation_mode = (enum OptionConstants::eqterm_spi_ablation_mode)s->GetInteger("eqsys/spi/ablation");
     SPIHandler* SPI;
     if(spi_ablation_mode!=OptionConstants::EQTERM_SPI_ABLATION_MODE_NEGLECT){
+        if (fluidGrid->GetRadialGrid()->isStellarator())
+            throw SettingsException("SPI is not supported for stellarator radial grids.");
         SPI = ConstructSPIHandler(fluidGrid, unknowns, s);
         eqsys->SetSPIHandler(SPI);
     }
