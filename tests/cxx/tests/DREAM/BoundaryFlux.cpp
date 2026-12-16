@@ -8,6 +8,7 @@
 #include <iostream>
 #include <vector>
 #include <memory>
+#include "DREAM/Constants.hpp"
 #include "DREAM/Equations/CollisionQuantityHandler.hpp"
 #include "DREAM/Equations/Kinetic/RechesterRosenbluthTransmission.hpp"
 #include "FVM/Grid/AnalyticBRadialGridGenerator.hpp"
@@ -329,8 +330,8 @@ bool BoundaryFlux::CheckRRTransmission() {
     cqh.Rebuild();
 
     FV::Operator op(&grid);
-    const real_t times[] = {0,1}, b[] = {0,0.004,0, 0,0,0};
-    auto *db = new FV::Interpolator1D(2,nr+1,times,b,FV::Interpolator1D::INTERP_LINEAR,false);
+    const real_t times[] = {0,1}, dBB[] = {0,0.004,0, 0,0,0};
+    auto *db = new FV::Interpolator1D(2,nr+1,times,dBB,FV::Interpolator1D::INTERP_LINEAR,false);
     auto *bc = new DREAM::RechesterRosenbluthTransmission(&grid,cqh.GetNuD(),&u,true);
     op.AddTerm(new DREAM::RechesterRosenbluthTransport(&grid,Opt::MOMENTUMGRID_TYPE_PXI,db,bc));
     op.AddBoundaryCondition(bc);
@@ -343,7 +344,11 @@ bool BoundaryFlux::CheckRRTransmission() {
     op.SetVectorElements(v.data(),x.data());
     len_t open = 0, closed = 0;
     for (len_t j=grid.GetPassingFacePlus(0); j<grid.GetPassingFacePlus(1); j++) {
-        const bool passes = mg->GetP2(j)>radial->GetXi0TrappedBoundary_fr(1);
+        // For circles r_*(xi) is known exactly. With f_+ = 1 and f_- = 0
+        // the odd flux difference is C/d on either side of the radial face.
+        const real_t xi = mg->GetP2(j);
+        const real_t d = radial->GetR0()*xi*xi/(2-xi*xi) - radial->GetR(0);
+        const bool passes = xi>radial->GetXi0TrappedBoundary_fr(1);
         passes ? open++ : closed++;
         for (len_t i=0; i<np; i++) {
             const len_t p = j*np+i, m = (nx-1-j)*np+i;
@@ -351,6 +356,15 @@ bool BoundaryFlux::CheckRRTransmission() {
             const real_t c = grid.GetVp(1)[p]*v[stride+p];
             if (!(a>0 && b<0 && (passes ? c<0 : c==0) && abs(a+b+c)<1e-11*a))
                 return false;
+
+            const real_t momentum = mg->GetP1(i);
+            const real_t vpar = DREAM::Constants::c*momentum*xi/sqrt(1+momentum*momentum);
+            const real_t D = M_PI*radial->GetR0()*dBB[1]*dBB[1]*vpar;
+            const real_t C = 2*M_PI*momentum*momentum*radial->GetVpVol_f(1)*radial->GetFSA_B_f(1)*D;
+            if (!(abs((a-b)*radial->GetDr(0)*d-C)<1e-10*C)) {
+                PrintError("Incorrect signed RR flux at xi0=%g, p=%g.",xi,momentum);
+                return false;
+            }
         }
     }
     if (open<2 || closed<2)
@@ -408,7 +422,7 @@ bool BoundaryFlux::Run(bool) {
         this->PrintOK("p/xi -> fluid: Flux is evaluated consistently");
 
     if (CheckRRTransmission())
-        PrintOK("RR termination conserves both signs together and has the expected plasma derivatives.");
+        PrintOK("RR termination conserves particles and gives the expected odd flux and plasma derivatives.");
     else {
         PrintError("RR transmission test failed.");
         success = false;

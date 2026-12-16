@@ -250,6 +250,11 @@ scattering and time-dependent magnetic pitch advection are unsupported.
 For initial data specified as a distribution, give each trapped orbit
 the same initial value at both pitch signs.
 
+For weak-field response studies, compare with centred pitch interpolation.
+Upwinding can introduce numerical diffusion proportional to :math:`|E|`,
+even when the solution is symmetric under field reversal. This can mask
+the quadratic response of the even part of the distribution.
+
 For kinetic RR transport on a radially aligned grid, an additional
 experimental option reconstructs the flux where a passing interval ends.
 For example, with a constant magnetic perturbation,
