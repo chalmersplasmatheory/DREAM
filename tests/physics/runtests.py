@@ -26,6 +26,7 @@ from code_conductivity import code_conductivity
 from code_runaway import code_runaway
 from code_synchrotron import code_synchrotron
 from numericmag import numericmag
+from particle_balance import particle_balance
 from trapping_conductivity import trapping_conductivity
 from ts_adaptive import ts_adaptive
 from runiface_parallel import runiface_parallel
@@ -37,6 +38,7 @@ TESTS = [
     'code_runaway',
     'code_synchrotron',
     'numericmag',
+    'particle_balance',
     'trapping_conductivity',
     'ts_adaptive',
     'runiface_parallel'
