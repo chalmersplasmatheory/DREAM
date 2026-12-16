@@ -103,6 +103,17 @@ IonHandler::IonHandler(
 	}
 
     Initialize();
+
+    //Determines the 'main ion species' assuming it is the one with minimum charge.
+    this->mainIndex = -1;
+    len_t minZ = std::numeric_limits<len_t>::max();
+    for (int_t i = 0; i < (int_t)this->GetNZ(); i++) {
+        len_t currentZ = this->GetZ(i); 
+        if (currentZ < minZ) {        
+            minZ = currentZ;          
+            this->mainIndex = i;             
+        }
+    }
 }
 
 /**
@@ -195,7 +206,7 @@ void IonHandler::Rebuild(){
                 nZ0Z0[ir]  += Z0*Z0*ni;
                 nZZ[ir]    += Zs[iz]*Zs[iz]*ni;
                 nZ0Z[ir]   += Z0*Zs[iz]*ni;
-                nZ0_Z[ir]  += (Z0/Zs[iz])*ni;
+                nZ0_Z[ir]  += ((real_t)Z0/Zs[iz])*ni;
             }
         nbound[ir] = ntot[ir] - nfree[ir];
         if(nfree[ir])
@@ -289,22 +300,6 @@ const real_t IonHandler::GetTritiumDensity(len_t ir) const {
                   n_i[nr*(1+ZOffsets[this->tritiumIndices[it]]) + ir];  // Z0 = 1
 
     return nT; 
-}
-
-/**
- * Determines the 'main ion species' assuming it is the one with minimum charge.
- */
-const int_t IonHandler::GetMainSpeciesIndex() const {
-	int_t minIndex = -1;
-	len_t minZ = std::numeric_limits<len_t>::max();
-    for (int_t i = 0; i < (int_t)this->GetNZ(); i++) {
-        len_t currentZ = this->GetZ(i); 
-        if (currentZ < minZ) {        
-            minZ = currentZ;          
-            minIndex = i;             
-        }
-    }
-	return minIndex;
 }
 
 /**
