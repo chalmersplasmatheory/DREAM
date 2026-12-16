@@ -36,13 +36,13 @@ def setStellaratorRadialGrid(ds, file, nr=NR, fb=1.1, load=False, visualize=Fals
     https://sb0095.mycpanel.princeton.edu/QA/notes.html
     """
     ds.radialgrid.setType(RadialGrid.TYPE_STELLARATOR)
+    ds.radialgrid.setNr(nr)
 
     if load: 
-        ds.radialgrid.setStellarator(file, nr_equil=nr+1, ntheta_equil=65, nphi_equil=65, loadfilename=f'{file[:-3]}_settingsData')
+        ds.radialgrid.setStellarator(file, nr_equil=2*nr+1, ntheta_equil=65, nphi_equil=65, loadfilename=f'{file[:-3]}_settingsData')
     else: 
-        ds.radialgrid.setStellarator(file, nr_equil=nr+1, ntheta_equil=65, nphi_equil=65, savefilename=f'{file[:-3]}_settingsData')
+        ds.radialgrid.setStellarator(file, nr_equil=2*nr+1, ntheta_equil=65, nphi_equil=65, savefilename=f'{file[:-3]}_settingsData')
 
-    ds.radialgrid.setNr(nr)
     ds.radialgrid.setMinorRadius(ds.radialgrid.num_stellarator.getMinorRadius())
     ds.radialgrid.setWallRadius(ds.radialgrid.num_stellarator.getMinorRadius()*fb)
     ds.radialgrid.setMajorRadius(ds.radialgrid.num_stellarator.getMajorRadius())

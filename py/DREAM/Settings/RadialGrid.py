@@ -393,7 +393,7 @@ class RadialGrid(PrescribedScalarParameter):
             self.num_fileformat = format
 
             if nr_equil is None:
-                nr_equil = self.nr
+                nr_equil = 2*self.nr+1
             if ntheta_equil is None:
                 ntheta_equil = self.ntheta
             if nphi_equil is None:
