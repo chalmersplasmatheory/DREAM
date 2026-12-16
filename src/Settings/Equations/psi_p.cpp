@@ -92,7 +92,7 @@ namespace DREAM {
 
         virtual void SetVectorElements(real_t* vec, const real_t*) override {
             for (len_t ir = 0; ir < nr; ir++)
-                vec[ir] += term[ir];
+                vec[ir] -= term[ir];
         }
 
     };
