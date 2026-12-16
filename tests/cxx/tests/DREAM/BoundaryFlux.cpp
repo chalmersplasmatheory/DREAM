@@ -7,6 +7,15 @@
 #include <cmath>
 #include <iostream>
 #include <vector>
+#include <memory>
+#include "DREAM/Equations/CollisionQuantityHandler.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransmission.hpp"
+#include "FVM/Grid/AnalyticBRadialGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/PUniformGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
+#include "FVM/Grid/PXiGrid/PXiMomentumGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiUniformGridGenerator.hpp"
+#include "FVM/Grid/PXiGrid/XiInsertBoundaryLayersGenerator.hpp"
 #include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
 #include "DREAM/Equations/TransportBC.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiInternalTrapping.hpp"
@@ -278,6 +287,115 @@ bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
 }
 
 /**
+ * Resolve several pitch cells between two consecutive TP targets. Isolate
+ * one radial face and check the odd and even parts as well as the plasma derivatives.
+ */
+bool BoundaryFlux::CheckRRTransmission() {
+    namespace FV = DREAM::FVM;
+    namespace PX = DREAM::FVM::PXiGrid;
+    using Opt = DREAM::OptionConstants;
+    const len_t nr = 2, np = 2;
+    static const real_t r[] = {0,1}, one[] = {1,1}, zero[] = {0,0};
+    auto *profiles = new FV::AnalyticBRadialGridGenerator::shape_profiles{
+        2, 2, 2, 2, 2, one, r, zero, r, one, r, zero, r, zero, r
+    };
+    auto radial = make_unique<FV::RadialGrid>(
+        new FV::AnalyticBRadialGridGenerator(nr, 0, 0.4, 1, 128, profiles)
+    );
+    auto *mg = new PX::PXiMomentumGrid(new PX::MomentumGridGenerator(
+        new PX::PUniformGridGenerator(np, 0, 2),
+        new PX::XiInsertBoundaryLayersGenerator(new PX::XiUniformGridGenerator(64), 0, true, true)
+    ), 0, radial.get());
+    FV::Grid grid(radial.get(), mg);
+    grid.SetTrappedPassingFaces(true);
+    grid.Rebuild(0);
+    const len_t n = grid.GetNCells(), nx = mg->GetNp2(), stride = nx*np;
+
+    unique_ptr<FV::Grid> fluid(InitializeFluidGrid(nr));
+    FV::UnknownQuantityHandler u;
+    const len_t nc = u.InsertUnknown(Opt::UQTY_N_COLD, "", fluid.get());
+    const len_t tc = u.InsertUnknown(Opt::UQTY_T_COLD, "", fluid.get());
+    const len_t ni = u.InsertUnknown(Opt::UQTY_ION_SPECIES, "", fluid.get(), 2);
+    const len_t fh = u.InsertUnknown(Opt::UQTY_F_HOT, "", &grid);
+    const real_t density[] = {0,0,1e21,1e21}, temperature[] = {10,10};
+    u.SetInitialValue(ni,density);
+    u.SetInitialValue(nc,density+nr);
+    u.SetInitialValue(tc,temperature);
+    vector<string> names{"D"}, empty;
+    DREAM::IonHandler ions(radial.get(), &u, new len_t[1]{1}, 1, names, empty, empty);
+    ions.Rebuild();
+    DREAM::CollisionQuantityHandler cqh(&grid,&u,&ions,Opt::MOMENTUMGRID_TYPE_PXI,
+        new DREAM::CollisionQuantity::collqty_settings);
+    cqh.Rebuild();
+
+    FV::Operator op(&grid);
+    const real_t times[] = {0,1}, b[] = {0,0.004,0, 0,0,0};
+    auto *db = new FV::Interpolator1D(2,nr+1,times,b,FV::Interpolator1D::INTERP_LINEAR,false);
+    auto *bc = new DREAM::RechesterRosenbluthTransmission(&grid,cqh.GetNuD(),&u,true);
+    op.AddTerm(new DREAM::RechesterRosenbluthTransport(&grid,Opt::MOMENTUMGRID_TYPE_PXI,db,bc));
+    op.AddBoundaryCondition(bc);
+    op.AddBoundaryCondition(new FV::BC::PXiInternalTrapping(&grid,&op));
+    op.RebuildTerms(0,0,&u);
+    vector<real_t> x(n), v(n);
+    for (len_t j=grid.GetPassingFacePlus(0); j<grid.GetPassingFacePlus(1); j++)
+        for (len_t i=0; i<np; i++)
+            x[j*np+i] = 1;
+    op.SetVectorElements(v.data(),x.data());
+    len_t open = 0, closed = 0;
+    for (len_t j=grid.GetPassingFacePlus(0); j<grid.GetPassingFacePlus(1); j++) {
+        const bool passes = mg->GetP2(j)>radial->GetXi0TrappedBoundary_fr(1);
+        passes ? open++ : closed++;
+        for (len_t i=0; i<np; i++) {
+            const len_t p = j*np+i, m = (nx-1-j)*np+i;
+            const real_t a = grid.GetVp(0)[p]*v[p], b = grid.GetVp(0)[m]*v[m];
+            const real_t c = grid.GetVp(1)[p]*v[stride+p];
+            if (!(a>0 && b<0 && (passes ? c<0 : c==0) && abs(a+b+c)<1e-11*a))
+                return false;
+        }
+    }
+    if (open<2 || closed<2)
+        return false;
+
+    // Perturb the plasma at the passing centre, including the second
+    // charge-state block of the ion density. Rebuild the collision data.
+    for (len_t id : {nc,tc,ni}) {
+        FV::Matrix jac(n,n,2*nr+1);
+        op.SetJacobianBlock(fh,id,&jac,x.data());
+        jac.Assemble();
+        const len_t col = id==ni ? nr : 0;
+        const real_t *base = id==ni ? density : (id==nc ? density+nr : temperature);
+        auto evaluate = [&](real_t delta) {
+            vector<real_t> perturbed(base,base+nr+col);
+            perturbed[col] += delta;
+            u.Store(id,perturbed.data(),0,false);
+            ions.Rebuild();
+            cqh.Rebuild();
+            op.RebuildTerms(0,0,&u);
+            vector<real_t> y(n);
+            op.SetVectorElements(y.data(),x.data());
+            return y;
+        };
+        const real_t h = 1e-5*base[col];
+        auto lo = evaluate(-h), hi = evaluate(h);
+        evaluate(0);
+        real_t err = 0, norm = 0;
+        for (len_t k=0; k<n; k++) {
+            const real_t df = 2*h*jac.GetElement(k,col);
+            err = max(err,abs(hi[k]-lo[k]-df));
+            norm = max(norm,abs(df));
+        }
+        if (!(norm>0 && err<1e-6*norm)) {
+            PrintError("RR transmission derivative %zu: error %g, scale %g.",(size_t)id,err,norm);
+            return false;
+        }
+    }
+    op.RebuildTerms(1,0,&u);
+    fill(v.begin(),v.end(),0);
+    op.SetVectorElements(v.data(),x.data());
+    return all_of(v.begin(),v.end(),[](real_t z){return z==0;});
+}
+
+/**
  * Run this test.
  */
 bool BoundaryFlux::Run(bool) {
@@ -288,6 +406,13 @@ bool BoundaryFlux::Run(bool) {
         success = false;
     } else
         this->PrintOK("p/xi -> fluid: Flux is evaluated consistently");
+
+    if (CheckRRTransmission())
+        PrintOK("RR termination conserves both signs together and has the expected plasma derivatives.");
+    else {
+        PrintError("RR transmission test failed.");
+        success = false;
+    }
 
     auto *grid = InitializeGridGeneralRPXi(8, 3, 16);
     bool closed = CheckRadialRR(grid, false);

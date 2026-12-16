@@ -8,13 +8,17 @@
 #include "FVM/UnknownQuantityHandler.hpp"
 
 namespace DREAM {
+    class RechesterRosenbluthTransmission;
+
     class RechesterRosenbluthTransport : public FVM::DiffusionTerm {
     private:
         enum OptionConstants::momentumgrid_type mgtype;
         FVM::Interpolator1D *deltaBOverB;
+        RechesterRosenbluthTransmission *transmission; // owned by the operator
 
     public:
-        RechesterRosenbluthTransport(FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Interpolator1D*);
+        RechesterRosenbluthTransport(FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Interpolator1D*,
+            RechesterRosenbluthTransmission* = nullptr);
         ~RechesterRosenbluthTransport();
 
         virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override;

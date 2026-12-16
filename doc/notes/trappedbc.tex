@@ -368,6 +368,78 @@ to $|\xi_0|$ on each passing interval and vanishes elsewhere.
 On the aligned grid midpoint quadrature of this weight is exact.
 The radial gradient of $f$ remains a separate discretisation.
 
+\subsubsection*{Reconstructing the last passing interval}
+
+Consider one pitch line $w=|\xi_0|$ separating a passing centre from
+a trapped centre. There can be many such lines in a single radial
+interval. At fixed $p,w$, let $r_*$ solve $T(r_*)=w$, let $d$ be the
+distance to $r_*$ from the passing centre and let $h$ be the centre
+spacing. The two passing traces coincide at $r_*$ even if the radial
+face lies on the trapped side. This motivates an optional local
+reconstruction for Rechester--Rosenbluth (RR) transport at fixed $\xi_0$.
+
+Write $\bar f=(f_++f_-)/2$. Freeze the diffusion weights near a smooth
+crossing and suppose the three branches share a differentiable trace
+along it. Divide out the common factor $K\langle b\rangle$ and use the
+limiting passing coefficients
+\begin{equation}
+ A=\pi qR_0(\delta B/B)^2 v w,\qquad
+ P=\tfrac12(1-w^2)\nu_D\beta,\qquad
+ \beta=\langle u\rangle_T/\langle b\rangle .
+\end{equation}
+DREAM currently uses $q=1$ here. On the trapped side the two signs are
+folded, the radial coefficient vanishes and the pitch coefficient is
+$2P$. The electric drifts of the passing signs cancel in their sum.
+Continuous even pitch drifts give the same total on both sides.
+Balancing the diffusive flux normal to $w=T(r)$ and differentiating
+the common trace tangentially give, respectively,
+\begin{align}
+ P(\partial_w\bar f-\partial_w f_t)&=T'A\,\partial_r\bar f,\\
+ \partial_r\bar f+T'\partial_w\bar f&=\partial_r f_t+T'\partial_w f_t.
+\end{align}
+Thus $\partial_r f_t=(1+\chi)\partial_r\bar f$ with
+$\chi=(T')^2 A/P$. Continuing these one-sided slopes linearly to the
+centres gives the effective distance $d+(1+\chi)(h-d)$ for the mean.
+The odd part vanishes at the crossing, a distance $d$ away.
+
+Let $C=K_f\langle b\rangle_f A\Delta w$ use the radial face metric,
+per unit momentum interval, continued from the passing side. Denote
+by $F_\pm$ the fluxes out of the passing cells towards the crossing.
+We use
+\begin{align}
+ g&=\begin{cases}
+ C/[h+\chi(h-d)] & \text{if the radial face is passing},\\
+ 0 & \text{if the radial face is trapped},
+ \end{cases}\\
+ F_\pm&=g(f_\pm-f_t)+\tfrac12(C/d-g)(f_\pm-f_\mp).
+\end{align}
+The trapped cell receives $F_++F_-=2g(\bar f-f_t)$. The difference
+$F_+-F_-=(C/d)(f_+-f_-)$ is independent of $g$. Equivalently, on an
+open link eliminate a common value connected to each passing cell by
+$C/d$ and to the trapped cell by $2C/[(1+\chi)(h-d)]$. A closed face
+retains only the exchange between passing signs. This also applies
+if the crossing lies between the last centre and the outer boundary.
+There is no extra wall loss. Since $0\leq g\leq C/h\leq C/d$ on an
+open link, all pairwise diffusion weights are nonnegative. They enter
+the two inventories with opposite signs.
+
+We interpolate $T^2/(2-T^2)$ linearly on each half cell to find
+$r_*$ and $T'$. This equals $r/R_0$ for concentric circles. On an open
+link we interpolate $\beta$ between centres (using the trapped centre
+if $T=0$ at the passing centre) and use $\nu_D$ at the passing centre.
+For $\omega=2(T')^2 A(1-d/h)/[(1-w^2)\beta]$ we compute
+$g=(C/h)\nu_D/(\nu_D+\omega)$ and differentiate this expression in
+the background Jacobian. All RR contributions vanish for zero
+perturbation. The radial diffusion array carries $g$ on a crossing
+link. The sign exchange is assembled separately.
+
+This is a local closure. It assumes regular one-sided gradients and
+a single crossing on a half cell. It does not resolve a corner layer,
+move trapped particles radially, or change the outer boundary condition.
+Links passing at both centres and at the face retain their usual RR
+flux. With the reconstruction disabled only the aligned pitch and
+radial quadratures are used.
+
 \subsection*{Grid refinement}
 The first mirrored cell $i_m$ can extend into the passing region.
 Narrowing it reduces the range of passing pitches for which we

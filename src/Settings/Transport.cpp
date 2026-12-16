@@ -9,6 +9,8 @@
 #include "DREAM/Equations/Fluid/RunawayTransportRechesterRosenbluth.hpp"
 #include "DREAM/Equations/Fluid/RunawayTransportRRAdaptiveMHDLike.hpp"
 #include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransmission.hpp"
+#include "DREAM/Equations/CollisionQuantityHandler.hpp"
 #include "DREAM/Equations/TransportPrescribed.hpp"
 #include "DREAM/Equations/Fluid/SvenssonTransport.hpp"
 #include "DREAM/Equations/TransportBC.hpp"
@@ -63,6 +65,9 @@ void SimulationGenerator::DefineOptions_Transport(
 
     // Rechester-Rosenbluth diffusion
     DefineDataRT(mod + "/" + subname, s, "dBB");
+    if (kinetic)
+        s->DefineSetting(mod + "/" + subname + "/reconstructtp",
+            "Reconstruct RR fluxes at the ends of passing intervals.", false);
 
 	// Adaptive MHD-like transport options
 	s->DefineSetting(
@@ -386,6 +391,20 @@ bool SimulationGenerator::ConstructTransportTerm(
 
         hasNonTrivialTransport = true;
 
+        RechesterRosenbluthTransmission *transmission = nullptr;
+        if (kinetic && s->GetBool(path + "/reconstructtp")) {
+            const bool hot = (grid == eqsys->GetHotTailGrid());
+            if (momtype != OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+                s->GetInteger(hot ? "hottailgrid/tpfaces" : "runawaygrid/tpfaces") != 2)
+                throw SettingsException("%s: RR transmission requires setTrappedPassingFaces(radial=True).",path.c_str());
+
+            auto *cqh = hot ? eqsys->GetHotTailCollisionHandler() : eqsys->GetRunawayCollisionHandler();
+            transmission = new RechesterRosenbluthTransmission(
+                grid, cqh->GetNuD(), eqsys->GetUnknownHandler(), s->GetBool(mod + "/fullIonJacobian")
+            );
+            oprtr->AddBoundaryCondition(transmission);
+        }
+
         FVM::Interpolator1D *dBB = LoadDataRT_intp(
             mod + "/" + subname, grid->GetRadialGrid(),
             s, "dBB", true      // true: dBB is defined on r flux grid
@@ -394,7 +413,7 @@ bool SimulationGenerator::ConstructTransportTerm(
         FVM::DiffusionTerm *dt;
         if (kinetic) { // Particle transport
             RechesterRosenbluthTransport *rrt = new RechesterRosenbluthTransport(
-                grid, momtype, dBB
+                grid, momtype, dBB, transmission
             );
             oprtr->AddTerm(rrt);
 
