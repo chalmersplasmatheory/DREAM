@@ -145,7 +145,8 @@ class MomentumGrid:
         """
         Insert pitch faces at both trapped-passing boundaries and use
         a conservative three-way pitch flux there. Experimental. Requires
-        centred or first-order upwind pitch advection. Ripple scattering
+        centred, upwind or TCDF pitch advection. TCDF uses upwind at
+        the junction and where its stencil would cross it. Ripple scattering
         and time-varying magnetic field advection are unsupported.
 
         The pitch grid is shared by all radii. Faces near the inserted

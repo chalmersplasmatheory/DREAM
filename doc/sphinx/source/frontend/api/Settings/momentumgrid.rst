@@ -244,7 +244,8 @@ Check the final pitch grid in the output. The arrays ``tpface_minus`` and
 ``tpface_plus`` give the local face indices, both zero for an untrapped
 surface. The singular point metric ``Vprime_f2`` is set to zero there.
 
-Centred and upwind pitch advection are supported. Ripple
+Centred, upwind and TCDF pitch advection are supported. TCDF uses upwind
+at the junction and when its upstream stencil would cross it. Ripple
 scattering and time-dependent magnetic pitch advection are unsupported.
 For initial data specified as a distribution, give each trapped orbit
 the same initial value at both pitch signs.

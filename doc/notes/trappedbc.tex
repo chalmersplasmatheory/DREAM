@@ -356,6 +356,10 @@ locally and add $-\Gamma_s/({\cal V}'_s\Delta\xi_s)$ to each
 receiving residual. For upwinding the Jacobian also differentiates
 the trace weights evaluated with the total coefficients.
 
+For TCDF advection we use the upwind junction. On the adjacent
+ordinary faces we also use upwinding if the second upstream cell
+would lie across the junction. The usual limiter applies elsewhere.
+
 The common pitch grid can additionally include the two boundaries at
 each radial face, including the wall. Only the local pair at $r_k$
 uses the junction rule. For Rechester--Rosenbluth transport at fixed

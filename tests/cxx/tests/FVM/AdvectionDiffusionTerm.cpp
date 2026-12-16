@@ -192,7 +192,7 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
     f[p] = 1.3; f[m-1] = 0.2; f[p-1] = 0.8;
     da[p] = 0.7; da[m] = 0.3; dd[p] = dd[m] = 0.12;
     const real_t *dA = da.data(), *dD = dd.data();
-    for (auto method : {Interp::AD_INTERP_CENTRED,Interp::AD_INTERP_UPWIND}) {
+    for (auto method : {Interp::AD_INTERP_CENTRED,Interp::AD_INTERP_UPWIND,Interp::AD_INTERP_TCDF}) {
         op.GetInterpolationCoeff2()->SetInterpolationMethod(method);
         auto evaluate = [&](real_t h) {
             ad->F2(0,0,p) = 1.2+h*da[p];
@@ -212,7 +212,7 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
         mat.Assemble();
         const real_t G[] = {0.08/dx[p],0.08/dx[m-1],0.16/dx[p-1]};
         const real_t a[] = {1.2,-0.8,-0.4};
-        const bool up = method==Interp::AD_INTERP_UPWIND;
+        const bool up = method!=Interp::AD_INTERP_CENTRED;
         const real_t trace = (G[0]*f[p]+G[1]*f[m-1]+G[2]*f[p-1]+
             (up ? 0.8*f[m-1]+0.4*f[p-1] : 0))/(G[0]+G[1]+G[2]+(up ? 1.2 : 0));
         for (len_t s=0; s<3; s++) {
@@ -225,6 +225,31 @@ bool AdvectionDiffusionTerm::CheckTrappedPassingFaces() {
                   std::abs(row-v[j])<1e-11 &&
                   std::abs(dv[j]-(right[j]-left[j])/(2*h))<1e-8))
                 return false;
+        }
+    }
+
+    // After the first (upwind) rebuild TCDF must still use upwind if
+    // the second upstream cell lies across the junction. Reverse the flow
+    // on the same grid so both limiting stencils are exercised.
+    FV::UnknownQuantityHandler u;
+    const len_t id = u.InsertUnknown("f","",&grid);
+    std::vector<real_t> drift(n+1,1);
+    real_t *A = drift.data();
+    for (len_t j=0; j<n; j++)
+        f[j] = 2+mg->GetP2(j);
+    u.SetInitialValue(id,f.data());
+    Interp interp(&grid,FV::FLUXGRIDTYPE_P2);
+    interp.SetUnknownId(id);
+    interp.SetInterpolationMethod(Interp::AD_INTERP_TCDF);
+    interp.SetCoefficient(&A,nullptr,&u);
+    for (int sign : {1,-1}) {
+        std::fill(drift.begin(),drift.end(),sign);
+        interp.SetCoefficient(&A,nullptr,&u);
+        for (len_t face : {p,m}) {
+            const real_t *w = interp.GetCoefficient(0,0,sign>0 ? face+1 : face-1);
+            for (len_t k=0; k<4; k++)
+                if (std::abs(w[k]-(k==(sign>0 ? 1u : 2u)))>1e-14)
+                    return false;
         }
     }
     return true;
