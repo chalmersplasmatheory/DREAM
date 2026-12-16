@@ -38,7 +38,10 @@ namespace DREAM::FVM {
             real_t xi0 = *(real_t*)xiPtr;
             if(BOverBmin < 1 + 100*realeps)
                 return xi0;
-            real_t xi = sqrt(1 - (1-xi0*xi0)*BOverBmin);
+            real_t xi2 = 1 - (1-xi0*xi0)*BOverBmin;
+            if(xi2 <= 0)    // B = Bmax at xi0 = xiT, up to round-off
+                return 0;
+            real_t xi = sqrt(xi2);
             if(xi0>=0)
                 return xi;
             else
