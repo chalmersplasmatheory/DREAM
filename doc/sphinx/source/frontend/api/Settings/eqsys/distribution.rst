@@ -829,20 +829,23 @@ unstable simulations, one may want to adjust the maximum diffusion coefficient:
 
 Boundary conditions
 -------------------
-The general transport term requires a boundary condition to specified at the
-plasma boundary :math:`r=a`. DREAM currently supports two different boundary
-conditions at this boundary:
+The radial transport boundary condition is applied at the plasma edge
+:math:`r=a`. The default conservative condition prevents particles from
+leaving the plasma. When transport removes electrons, DREAM adds cold
+electrons to maintain quasi-neutrality.
 
-(1) Assume that no particles can cross the plasma boundary (default).
-(2) Assume that :math:`f(r>a)=0` and that fluxes are set accordingly.
+For ``BC_F_0``, the diffusive flux uses :math:`f(a)=0`. If the last cell
+centre is :math:`r_N`, the outward diffusive flux density is
 
-Condition (1) is a reflective boundary condition which naturally conserves the
-total number of particles in :math:`f`. It prevents particles from leaving the
-plasma.
+.. math::
 
-Condition (2) generally results in a net outflux of particles, and allows
-particles to be lost from the system. However, to conserve quasi-neutrality,
-DREAM compensates for the lost electrons by adding additional cold electrons.
+   \Gamma_{\rm diff}(a) = D_{rr}(a)\frac{f_N}{a-r_N}.
+
+On a uniform grid this distance is half a cell width. Earlier versions
+used the distance between the last two centres, giving half as much
+diffusive loss for the same final cell value. Outward advection still
+uses the upwind value :math:`f_N`, and there is no advective inflow.
+The same radial boundary condition applies to fluid transport.
 
 List of options
 ^^^^^^^^^^^^^^^
@@ -853,7 +856,7 @@ The following boundary conditions can be applied:
 +=====================+==============================================================================+
 | ``BC_CONSERVATIVE`` | Assume that no particles can leave the plasma through :math:`r=a`. (default) |
 +---------------------+------------------------------------------------------------------------------+
-| ``BC_F_0``          | Assume that :math:`f(r>a) = 0`.                                              |
+| ``BC_F_0``          | Zero value at the plasma edge for diffusion, no advective inflow.            |
 +---------------------+------------------------------------------------------------------------------+
 | ``BC_DF_CONST``     | Assume that :math:`\partial f/\partial r = \mathrm{const.}` on plasma edge.  |
 +---------------------+------------------------------------------------------------------------------+
