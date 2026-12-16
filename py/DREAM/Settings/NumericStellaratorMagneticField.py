@@ -7,6 +7,7 @@ try:
     from desc.grid import LinearGrid
     import desc.vmec
     import desc.io
+    from desc.equilibrium import EquilibriaFamily
     descImportFailed = False
 except:
     descImportFailed = True
@@ -49,8 +50,11 @@ class NumericStellaratorMagneticField(NumericalMagneticField):
         if self.filename[-3:] == ".nc":
             self.eq = desc.vmec.VMECIO.load(self.filename)
         else:
-            
             self.eq = desc.io.load(self.filename)
+            # A DESC continuation run is saved as a family of equilibria;
+            # the final member is the converged equilibrium.
+            if isinstance(self.eq, EquilibriaFamily):
+                self.eq = self.eq[-1]
 
         if loadfilename is None:
             self.grid = LinearGrid(L=int(self.nr-1), M=int((self.ntheta - 1) / 2), N=int((self.nphi - 1) / 2), endpoint=True, NFP=self.eq.NFP)
