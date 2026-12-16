@@ -800,8 +800,6 @@ class RadialGrid(PrescribedScalarParameter):
         elif self.type == TYPE_STELLARATOR:
             if type(self.num_filename) != str:
                 raise DREAMException("RadialGrid: No numerical magnetic field file specified.")
-            elif not pathlib.Path(self.num_filename).is_file():
-                raise DREAMException("RadialGrid: The specified numerical magnetic field file does not exist.")
 
             formats = [FILE_FORMAT_DESC]
             if (self.num_fileformat is not None) and (self.num_fileformat not in formats):
