@@ -16,9 +16,11 @@ namespace DREAM::FVM::PXiGrid {
         XiGridGenerator *generator;
         real_t boundaryLayerWidth;
         len_t nxi;
+        bool exact, radial;
 
     public:
-        XiInsertBoundaryLayersGenerator(XiGridGenerator*, const real_t boundaryLayerWidth);
+        XiInsertBoundaryLayersGenerator(XiGridGenerator*, const real_t boundaryLayerWidth,
+            bool exact=false, bool radial=false);
         virtual ~XiInsertBoundaryLayersGenerator();
 
         // The number of cells is known only after the grid has been built

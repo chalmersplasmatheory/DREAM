@@ -48,6 +48,15 @@ namespace {
     const real_t TOL = 1e-12;
 
     struct Interval { real_t lo, hi; };
+    vector<real_t> InsertIntervals(const vector<real_t>&, real_t, const vector<Interval>&);
+
+    void CheckFaces(const vector<real_t>& xi_f) {
+        if (xi_f.size()<2 || xi_f.front()!=-1 || xi_f.back()!=1)
+            throw FVMException("XiBoundaryLayers: The pitch grid must span [-1, 1].");
+        for (len_t j=1; j<xi_f.size(); j++)
+            if (!(xi_f[j]>xi_f[j-1]))
+                throw FVMException("XiBoundaryLayers: The pitch grid faces must be increasing.");
+    }
 
     /**
      * Step 1: replace the faces in (-xiT, 0) by the mirror images of those
@@ -199,11 +208,7 @@ vector<real_t> XiBoundaryLayers::Insert(
     const vector<real_t>& xi_f, const real_t *xi0Trapped,
     const len_t nr, const real_t w
 ) {
-    if (xi_f.size() < 2 || xi_f.front() != -1 || xi_f.back() != 1)
-        throw FVMException("XiBoundaryLayers: The pitch grid must span [-1, 1].");
-    for (len_t i = 1; i < xi_f.size(); i++)
-        if (!(xi_f[i] > xi_f[i-1]))
-            throw FVMException("XiBoundaryLayers: The pitch grid faces must be increasing.");
+    CheckFaces(xi_f);
     if (!(w > 0 && w < 1))
         throw FVMException("XiBoundaryLayers: The boundary layer width must be in (0, 1). Given: %e.", w);
 
@@ -220,6 +225,57 @@ vector<real_t> XiBoundaryLayers::Insert(
     const vector<real_t> base = SymmetrizeTrapped(xi_f, xiT);
     const vector<Interval> cell = LayerCells(pos, w);
 
+    return InsertIntervals(base, xiT, cell);
+}
+
+/**
+ * Use the same gap remeshing with a single fixed face at each boundary.
+ * Include r-flux positions if supplied. Keep even very close physical
+ * boundaries distinct, and fail if they cannot be resolved.
+ */
+vector<real_t> XiBoundaryLayers::InsertFaces(
+    const vector<real_t>& xi_f, const real_t *centres, len_t nr, const real_t *radial
+) {
+    CheckFaces(xi_f);
+
+    vector<real_t> pos(centres, centres+nr);
+    if (radial)
+        pos.insert(pos.end(), radial, radial+nr+1);
+    for (real_t T : pos)
+        if (!(T>=0 && T<1))
+            throw FVMException("XiBoundaryLayers: Invalid trapped-passing face %.16e.",T);
+    pos.push_back(0);
+    std::sort(pos.begin(), pos.end());
+    pos.erase(std::unique(pos.begin(), pos.end()), pos.end());
+    if (pos.size()==1)
+        return xi_f;
+
+    vector<Interval> faces;
+    for (len_t j=1; j<pos.size(); j++) {
+        const real_t x = pos[j];
+        if (x-pos[j-1] < TOL || 1-x < TOL)
+            throw FVMException("XiBoundaryLayers: Cannot resolve distinct trapped-passing faces near %.16e.",x);
+    }
+    for (len_t j=pos.size()-1; j>0; j--)
+        faces.push_back({-pos[j],-pos[j]});
+    for (real_t x : pos)
+        faces.push_back({x,x});
+
+    const real_t xiT = pos.back();
+    const auto base = SymmetrizeTrapped(xi_f, xiT);
+    // Keep an already aligned custom grid, including a grid exported
+    // from a finer radial mesh. No new gaps have to be remeshed.
+    if (std::all_of(faces.begin(), faces.end(), [&](const Interval& f) {
+            return std::binary_search(base.begin(), base.end(), f.lo);
+        }))
+        return base;
+    return InsertIntervals(base,xiT,faces);
+}
+
+namespace {
+vector<real_t> InsertIntervals(
+    const vector<real_t>& base, const real_t xiT, const vector<Interval>& cell
+) {
     // All faces: those of the boundary layer cells, and those of the grid
     // outside them, which are fixed (xi0 = -1, 0, 1) or movable
     enum kind { LAYER, FIXED, MOVABLE };
@@ -228,7 +284,8 @@ vector<real_t> XiBoundaryLayers::Insert(
     for (len_t j = 0; j < cell.size(); j++) {
         if (j == 0 || cell[j].lo != cell[j-1].hi)   // unless the cells meet
             f.push_back({cell[j].lo, LAYER});
-        f.push_back({cell[j].hi, LAYER});
+        if (cell[j].lo != cell[j].hi)
+            f.push_back({cell[j].hi, LAYER});
     }
     auto insideLayer = [&cell](const real_t x) {
         for (const Interval& c : cell)
@@ -285,6 +342,7 @@ vector<real_t> XiBoundaryLayers::Insert(
             );
 
     return out;
+}
 }
 
 /**

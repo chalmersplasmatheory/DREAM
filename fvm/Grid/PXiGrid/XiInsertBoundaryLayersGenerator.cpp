@@ -21,11 +21,13 @@ using namespace DREAM::FVM::PXiGrid;
  * generator:          Generator of the grid into which the boundary layers
  *                     are inserted (deleted with this object).
  * boundaryLayerWidth: Nominal width of the boundary layer cells.
+ * exact:              Insert faces instead of layers (width ignored).
+ * radial:             Also align with the radial flux grid in exact mode.
  */
 XiInsertBoundaryLayersGenerator::XiInsertBoundaryLayersGenerator(
-    XiGridGenerator *generator, const real_t boundaryLayerWidth
+    XiGridGenerator *generator, const real_t boundaryLayerWidth, bool exact, bool radial
 ) : generator(generator), boundaryLayerWidth(boundaryLayerWidth),
-    nxi(generator->GetNxi()) {}
+    nxi(generator->GetNxi()), exact(exact), radial(radial) {}
 
 /**
  * Destructor.
@@ -52,9 +54,10 @@ bool XiInsertBoundaryLayersGenerator::Rebuild(
     given.front() = -1;
     given.back() = 1;
 
-    const std::vector<real_t> faces = XiBoundaryLayers::Insert(
-        given, rg->GetXi0TrappedBoundary(), rg->GetNr(), this->boundaryLayerWidth
-    );
+    const std::vector<real_t> faces = exact ?
+        XiBoundaryLayers::InsertFaces(given, rg->GetXi0TrappedBoundary(), rg->GetNr(),
+            radial ? rg->GetXi0TrappedBoundary_fr() : nullptr) :
+        XiBoundaryLayers::Insert(given, rg->GetXi0TrappedBoundary(), rg->GetNr(), boundaryLayerWidth);
     this->nxi = faces.size()-1;
 
     real_t
