@@ -3,6 +3,7 @@
  * in the prescribed transport model of DREAM.
  */
 
+#include <type_traits>
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/Equations/TransportBC.hpp"
 
@@ -174,7 +175,6 @@ void DREAM::TransportBC<T>::__SetElements(
         *Vp_fr = this->grid->GetVp_fr(ir+1),
         *Vp    = this->grid->GetVp(ir),
         dr     = this->grid->GetRadialGrid()->GetDr(ir),
-        dr1    = this->grid->GetRadialGrid()->GetDr(ir-1),  // out-of-bounds checked for in constructor
         *deltaRadialFlux = this->transportOperator->GetRadialJacobianInterpolationCoeffs();
 
     real_t dr_f;
@@ -184,7 +184,7 @@ void DREAM::TransportBC<T>::__SetElements(
         dr_f = this->grid->GetRadialGrid()->GetDr_f(ir-1);
 
     // Iterate over every momentum cell...
-    const real_t Nm = np1*np2;
+    const len_t Nm = np1*np2;
     //for (len_t idx = 0; idx < Nm; idx++) {
 	for (len_t j = 0, idx = 0; j < np2; j++) {
 		// If this cell lies in the negative trapped region, it should
@@ -206,9 +206,9 @@ void DREAM::TransportBC<T>::__SetElements(
 			if (set_mode == JACOBIAN_SET_LOWER)
 				v = 0;
 			else if (set_mode == JACOBIAN_SET_CENTER)
-				v *= 1 - deltaRadialFlux[ir];
+				v *= 1 - deltaRadialFlux[ir+1];
 			else if (set_mode == JACOBIAN_SET_UPPER)
-				v *= deltaRadialFlux[ir];
+				v *= deltaRadialFlux[ir+1];
 
 			// Select appropriate form for the boundary condition
 			switch (this->type) {
@@ -217,13 +217,14 @@ void DREAM::TransportBC<T>::__SetElements(
 					break;
 
 				case TRANSPORT_BC_DF_CONST: {
-					f(offset+idx, offset+idx, v);
-
-					// Set T_{N+1} = T_N + dr_N * (T_N - T_{N-1}) / dr_{N-1}
-					//               = (1+delta)*T_N - delta*T_{N-1}
-					real_t delta = dr / dr1;
-					f(offset+idx, offset+idx, -v*(1+delta));
-					f(offset+idx, offset-Nm+idx, v*delta);
+					// Continue the last interior gradient at the outer face.
+					// The diffusion coefficient v already contains 1/dr_f.
+					if constexpr (std::is_same_v<T, FVM::AdvectionTerm>) {
+						// Preserve the extrapolated ghost value used for advection.
+						v *= dr / this->grid->GetRadialGrid()->GetDr(ir-1);
+					}
+					f(offset+idx, offset+idx, -v);
+					f(offset+idx, offset-Nm+idx, v);
 				} break;
 
 				default:
