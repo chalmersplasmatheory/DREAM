@@ -76,6 +76,20 @@ void SimulationGenerator::DefineOptions_n_re(
 }
 
 /**
+ * The n_re equation and the explicit particle source must use the same
+ * radial particle flux, including any flux limiter applied to n_re.
+ */
+void SimulationGenerator::SetAdvectionInterpolation_n_re(
+    FVM::Operator *op, Settings *s, len_t id_n_re
+) {
+    op->SetAdvectionInterpolationMethod(
+        static_cast<FVM::AdvectionInterpolationCoefficient::adv_interpolation>(s->GetInteger(MODULENAME "/adv_interp/r")),
+        static_cast<OptionConstants::adv_jacobian_mode>(s->GetInteger(MODULENAME "/adv_interp/r_jac")),
+        FVM::FLUXGRIDTYPE_RADIAL, id_n_re, s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping")
+    );
+}
+
+/**
  * Construct the equation for the runaway electron density, 'n_re'.
  * It is given by the particle flux escaping the hot-tail grid, 
  * plus any other runaway sources that are enabled.
@@ -194,17 +208,7 @@ void SimulationGenerator::ConstructEquation_n_re(
         
         desc_sources += " + transport";
 
-        // Also enable flux limiters
-        enum FVM::AdvectionInterpolationCoefficient::adv_interpolation adv_interp_r =
-            (enum FVM::AdvectionInterpolationCoefficient::adv_interpolation)s->GetInteger(MODULENAME "/adv_interp/r");
-        enum OptionConstants::adv_jacobian_mode adv_jac_mode_r =
-            (enum OptionConstants::adv_jacobian_mode)s->GetInteger(MODULENAME "/adv_interp/r_jac");
-        real_t fluxLimiterDamping = s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping");
-
-        Op_nRE->SetAdvectionInterpolationMethod(
-            adv_interp_r, adv_jac_mode_r, FVM::FLUXGRIDTYPE_RADIAL,
-            id_n_re, fluxLimiterDamping
-        );
+        SetAdvectionInterpolation_n_re(Op_nRE, s, id_n_re);
     // Account for transport of f_re...
     } else if (transport_fre != nullptr) {
         len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
