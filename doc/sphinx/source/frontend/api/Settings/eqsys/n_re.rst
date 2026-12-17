@@ -934,6 +934,28 @@ of the time and radius coordinates, or as functions of both coordinates.
    A list of available boundary conditions can be found on the page
    :ref:`ds-eqsys-distfunc`.
 
+Rechester-Rosenbluth diffusion
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The runaway density can be given a Rechester-Rosenbluth diffusion coefficient
+for electrons moving at the speed of light,
+
+.. math::
+
+   D_{rr} = \pi qR_0 c\left(\frac{\delta B}{B}\right)^2,
+
+where the magnetic perturbation level :math:`\delta B/B` is prescribed,
+:math:`q` is the safety factor and :math:`R_0` the major radius. DREAM does not
+calculate :math:`q` from the current profile. The product :math:`qR_0` can be
+given (in metres, constant) with the ``qR0`` argument of
+``setMagneticPerturbation()``. Otherwise DREAM uses :math:`q=1` and the major
+radius of the radial grid, or :math:`qR_0=1\,\mathrm{m}` in cylindrical
+geometry, where the grid has no major radius.
+
+.. code-block:: python
+
+   ds.eqsys.n_re.transport.setMagneticPerturbation(dBB=1e-3, qR0=6)
+   ds.eqsys.n_re.transport.setBoundaryCondition(Transport.BC_F_0)
+
 Momentum-dependent advection/diffusion (Svensson transport)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 A model accounting for the momentum-dependence of the runaway transport
