@@ -110,6 +110,12 @@ void KineticEquationTermIntegratedOverMomentum::deallocateKineticStorage(){
     delete [] kineticVector;
     delete [] fluidVector;
     delete [] idxFluid;
+
+    kineticMatrix = nullptr;
+    integrationMatrix = nullptr;
+    kineticVector = nullptr;
+    fluidVector = nullptr;
+    idxFluid = nullptr;
 }
 
 
@@ -118,11 +124,17 @@ void KineticEquationTermIntegratedOverMomentum::deallocateKineticStorage(){
  */
 bool KineticEquationTermIntegratedOverMomentum::GridRebuilt(){
     FVM::EquationTerm::GridRebuilt();
+    NCells = kineticGrid->GetNCells();
 
-    deallocateKineticStorage();
     // The products were formed from the old 'kineticMatrix'
     DestroyProducts();
-    allocateKineticStorage();
+
+    // The storage is allocated in the first call to 'Rebuild()'. If that
+    // has not happened yet, it will be allocated for the new grid then.
+    if (this->CsetJacobian != nullptr) {
+        deallocateKineticStorage();
+        allocateKineticStorage();
+    }
 
     return true;
 }
