@@ -119,6 +119,23 @@ class TransportSettings:
 
 
     def isKinetic(self): return self.kinetic
+
+
+    def hasTransport(self):
+        """
+        Returns ``True`` if the kernel will apply radial transport, i.e. if
+        transport coefficients are set.
+        """
+        if self.type == TRANSPORT_PRESCRIBED:
+            return self.ar is not None or self.drr is not None
+        elif self.type == TRANSPORT_SVENSSON:
+            return self.s_ar is not None or self.s_drr is not None
+        elif self.type == TRANSPORT_RECHESTER_ROSENBLUTH:
+            return self.dBB is not None
+        elif self.type in [TRANSPORT_MHD_LIKE, TRANSPORT_MHD_LIKE_LOCAL]:
+            return True
+        else:
+            return False
     
 
     def prescribeAdvection(self, ar, t=None, r=None, p=None, xi=None, ppar=None, pperp=None):
