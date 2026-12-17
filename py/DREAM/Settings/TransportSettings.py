@@ -720,8 +720,8 @@ class TransportSettings:
         Verify the safety factor times major radius of the Rechester-Rosenbluth
         transport, if given.
         """
-        if self.qR0 is not None and not self.qR0 > 0:
-            raise TransportException("Rechester-Rosenbluth: qR0 must be positive: {}".format(self.qR0))
+        if self.qR0 is not None and not (np.isfinite(self.qR0) and self.qR0 > 0):
+            raise TransportException("Rechester-Rosenbluth: qR0 must be finite and positive (or 0 for the default): {}".format(self.qR0))
 
 
     def verifyFrozenCurrent(self):

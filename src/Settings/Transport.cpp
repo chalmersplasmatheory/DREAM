@@ -397,6 +397,11 @@ bool SimulationGenerator::ConstructTransportTerm(
             s, "dBB", true      // true: dBB is defined on r flux grid
         );
         real_t qR0 = s->GetReal(mod + "/" + subname + "/qR0");
+        if (qR0 < 0 || !std::isfinite(qR0))
+            throw SettingsException(
+                "%s: Rechester-Rosenbluth: qR0 must be finite and non-negative "
+                "(0: the default). qR0 = %e.", path.c_str(), qR0
+            );
 
         FVM::DiffusionTerm *dt;
         if (kinetic) { // Particle transport
