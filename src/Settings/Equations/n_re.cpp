@@ -222,6 +222,26 @@ void SimulationGenerator::ConstructEquation_n_re(
 
         desc_sources += " - f_re transport";
         eqsys->SetOperator(id_n_re, id_f_re, Op_fRE);
+
+        // The explicit S_particle (constructed together with f_hot, before
+        // f_re) must also account for the runaways transported with f_re
+        if (HasExplicitParticleSource(eqsys, s)) {
+            const len_t id_Sp = eqsys->GetUnknownID(OptionConstants::UQTY_S_PARTICLE);
+            FVM::Operator *Op_Sp_fRE = new FVM::Operator(fluidGrid);
+            Op_Sp_fRE->AddTerm(
+                new KineticEquationTermIntegratedOverMomentum(
+                    fluidGrid, runawayGrid,
+                    ConstructTransportOperator_f(
+                        s, "eqsys/f_re", eqsys, id_f_re, runawayGrid,
+                        eqsys->GetRunawayGridType()
+                    ),
+                    id_f_re, eqsys->GetUnknownHandler()
+                )
+            );
+
+            const std::string desc_Sp = eqsys->GetEquation(id_Sp)->GetDescription() + " - f_re transport";
+            eqsys->SetOperator(id_Sp, id_f_re, Op_Sp_fRE, desc_Sp);
+        }
     }
 
     if (!desc_sources.compare(""))
