@@ -1,11 +1,18 @@
-
 #!/usr/bin/env python3
 
 import datetime
 import pathlib
 import numpy as np
 import sys
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "py"))
+import types
+
+# Load the reaction data without running DREAM/__init__.py, which would make
+# the C++ build depend on matplotlib, h5py, scipy etc.
+SETTINGS_DIR = pathlib.Path(__file__).resolve().parents[2] / "py" / "DREAM" / "Settings"
+for name, path in (("DREAM", SETTINGS_DIR.parent), ("DREAM.Settings", SETTINGS_DIR)):
+    package = types.ModuleType(name)
+    package.__path__ = [str(path)]
+    sys.modules[name] = package
 from DREAM.Settings import MolecularReactionData as data
 
 
@@ -127,7 +134,7 @@ def build_rate_table(reaction, n_grid, T_grid):
                     log_rate_cm3_s = np.polyval(raw, np.log(Tfit))
                     v = np.exp(log_rate_cm3_s) * 1e-6  # m³/s
 
-                elif dtype in ("AMJUEL_POLYNOMIAL"):
+                elif dtype == "AMJUEL_POLYNOMIAL":
                     coeff = getattr(data, raw["coefficients"])
                     v = amjuel_eval(
                         coeff,
