@@ -124,9 +124,11 @@ class TransportSettings:
     def hasTransport(self):
         """
         Returns ``True`` if the kernel will apply radial transport, i.e. if
-        transport coefficients are set.
+        transport coefficients are set or the frozen current mode is enabled.
         """
-        if self.type == TRANSPORT_PRESCRIBED:
+        if self.frozen_current_mode != FROZEN_CURRENT_MODE_DISABLED:
+            return True
+        elif self.type == TRANSPORT_PRESCRIBED:
             return self.ar is not None or self.drr is not None
         elif self.type == TRANSPORT_SVENSSON:
             return self.s_ar is not None or self.s_drr is not None
