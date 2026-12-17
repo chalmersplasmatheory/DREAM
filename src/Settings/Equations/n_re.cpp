@@ -10,6 +10,7 @@
 #include "DREAM/Equations/Fluid/DreicerRateTerm.hpp"
 #include "DREAM/Equations/Fluid/ComptonRateTerm.hpp"
 #include "DREAM/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.hpp"
+#include "DREAM/Equations/Fluid/MollerProductionRateTerm.hpp"
 #include "DREAM/Equations/Fluid/LCFSLossRateTerm.hpp"
 #include "DREAM/Equations/Kinetic/AvalancheSourceRP.hpp"
 #include "DREAM/Equations/Kinetic/ComptonSource.hpp"
@@ -36,6 +37,9 @@ void SimulationGenerator::DefineOptions_n_re(
 ) {
     s->DefineSetting(MODULENAME "/avalanche", "Model to use for secondary (avalanche) generation.", (int_t) OptionConstants::EQTERM_AVALANCHE_MODE_NEGLECT);
     s->DefineSetting(MODULENAME "/pCutAvalanche", "Minimum momentum to which the avalanche source is applied", (real_t) 0.0);
+    s->DefineSetting(MODULENAME "/boltzmann/poloidal", "Gauss order per poloidal contact panel", (int_t)8);
+    s->DefineSetting(MODULENAME "/boltzmann/pitch", "Gauss order per primary-pitch contact panel", (int_t)4);
+    s->DefineSetting(MODULENAME "/boltzmann/nxi", "Number of tabulated scattering cosines", (int_t)80);
     s->DefineSetting(MODULENAME "/dreicer", "Model to use for Dreicer generation.", (int_t)OptionConstants::EQTERM_DREICER_MODE_NONE);
     s->DefineSetting(MODULENAME "/Eceff", "Model to use for calculation of the effective critical field.", (int_t)OptionConstants::COLLQTY_ECEFF_MODE_FULL);
     s->DefineSetting(MODULENAME "/negative_re", "When in kinetic mode, properly account for runaways in both positive and negative pitch directions.", (bool)false);
@@ -69,6 +73,20 @@ void SimulationGenerator::DefineOptions_n_re(
     s->DefineSetting(MODULENAME "/lcfs_user_input_psi", "Whether or not to use user prescribed psi_p at edge t = 0 for LCFS loss term (0 or 1).", (int_t) 0);
     s->DefineSetting(MODULENAME "/lcfs_psi_edge_t0", "Psi_p at plasma edge at t = 0, used for LCFS loss term.", (real_t) 0.0);
 
+}
+
+/**
+ * The n_re equation and the explicit particle source must use the same
+ * radial particle flux, including any flux limiter applied to n_re.
+ */
+void SimulationGenerator::SetAdvectionInterpolation_n_re(
+    FVM::Operator *op, Settings *s, len_t id_n_re
+) {
+    op->SetAdvectionInterpolationMethod(
+        static_cast<FVM::AdvectionInterpolationCoefficient::adv_interpolation>(s->GetInteger(MODULENAME "/adv_interp/r")),
+        static_cast<OptionConstants::adv_jacobian_mode>(s->GetInteger(MODULENAME "/adv_interp/r_jac")),
+        FVM::FLUXGRIDTYPE_RADIAL, id_n_re, s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping")
+    );
 }
 
 /**
@@ -156,6 +174,19 @@ void SimulationGenerator::ConstructEquation_n_re(
     rsth->AddToOperators(Op_nRE, Op_n_tot, Op_n_i);
     desc_sources += rsth->GetDescription();
 
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    if (kh && kh->HasReRe()) {
+        // add the electrons created due to runaway-runaway knock-ons
+        const real_t sourceSign = -1.0;
+        const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+        Op_n_tot->AddTerm(new MollerProductionRateTerm(
+            fluidGrid, runawayGrid, runawayGrid,
+            eqsys->GetUnknownHandler(), id_f_re,
+            kh->EnergyReRe(), sourceSign
+        ));
+        desc_sources += " + internal avalanche";
+    }
+
     // Add transport terms, if enabled
     bool hasTransport = ConstructTransportTerm(
         Op_nRE, MODULENAME, fluidGrid,
@@ -177,17 +208,7 @@ void SimulationGenerator::ConstructEquation_n_re(
         
         desc_sources += " + transport";
 
-        // Also enable flux limiters
-        enum FVM::AdvectionInterpolationCoefficient::adv_interpolation adv_interp_r =
-            (enum FVM::AdvectionInterpolationCoefficient::adv_interpolation)s->GetInteger(MODULENAME "/adv_interp/r");
-        enum OptionConstants::adv_jacobian_mode adv_jac_mode_r =
-            (enum OptionConstants::adv_jacobian_mode)s->GetInteger(MODULENAME "/adv_interp/r_jac");
-        real_t fluxLimiterDamping = s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping");
-
-        Op_nRE->SetAdvectionInterpolationMethod(
-            adv_interp_r, adv_jac_mode_r, FVM::FLUXGRIDTYPE_RADIAL,
-            id_n_re, fluxLimiterDamping
-        );
+        SetAdvectionInterpolation_n_re(Op_nRE, s, id_n_re);
     // Account for transport of f_re...
     } else if (transport_fre != nullptr) {
         len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);

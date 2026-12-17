@@ -190,6 +190,7 @@ class IonSpecies:
         self.T = self.setTemperature(T)
         self.Tn = self.setTemperature(Tn)
 
+        self.setTemperature(T)
 
         # Initialize diffusion
         self.setChargedDiffusion(
@@ -260,7 +261,7 @@ class IonSpecies:
         elif T.shape[1] != np.size(self.r):
              raise EquationException("ion_species: '{}': Invalid dimensions of initial ion temperature T: {}x{}. Expected {}x{}."
                 .format(self.name, T.shape[0], T.shape[1], 1, np.size(self.r)))
-        return T
+        self.T = T
 
 
 

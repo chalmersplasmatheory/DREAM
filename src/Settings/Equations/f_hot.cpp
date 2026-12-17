@@ -19,6 +19,8 @@
 #include "DREAM/Equations/Fluid/DensityFromDistributionFunction.hpp"
 #include "DREAM/Equations/Fluid/FreeElectronDensityTransientTerm.hpp"
 #include "DREAM/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.hpp"
+#include "DREAM/Equations/Fluid/MollerProductionRateTerm.hpp"
+#include "DREAM/Equations/Kinetic/AvalancheSourceRP.hpp"
 #include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticAvalancheRP.hpp"
 #include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticCompton.hpp"
 #include "DREAM/Equations/Fluid/TotalElectronDensityFromKinetic/TotalElectronDensityFromKineticTritium.hpp"
@@ -27,10 +29,12 @@
 #include "DREAM/Equations/Kinetic/ElectricFieldTerm.hpp"
 #include "DREAM/Equations/Kinetic/ElectricFieldDiffusionTerm.hpp"
 #include "DREAM/Equations/Kinetic/EnergyDiffusionTerm.hpp"
+#include "DREAM/Equations/Kinetic/MollerBoltzmannOperator.hpp"
 #include "DREAM/Equations/Kinetic/PitchScatterTerm.hpp"
 #include "DREAM/Equations/Kinetic/SlowingDownTerm.hpp"
 #include "DREAM/Equations/Kinetic/ParticleSourceTerm.hpp"
 #include "DREAM/Equations/Kinetic/TritiumSource.hpp"
+
 #include "DREAM/IO.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalKineticKinetic.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
@@ -99,10 +103,18 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     bool addExternalBC = not eqsys->HasRunawayGrid();
     bool addInternalBC = true;
     bool rescaleMaxwellian = true;
+    const bool collfreqModeFull =
+        s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
+    const auto particleSource = static_cast<OptionConstants::eqterm_particle_source_mode>(
+        s->GetInteger(MODULENAME "/particleSource")
+    );
+    const bool explicitParticleSource =
+        collfreqModeFull && particleSource == OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT;
+    FVM::Operator *transport_fhot = nullptr;
     FVM::Operator *eqn = ConstructEquation_f_general(
         s, MODULENAME, eqsys, id_f_hot, hottailGrid, eqsys->GetHotTailGridType(),
         eqsys->GetHotTailCollisionHandler(), addExternalBC, addInternalBC,
-        nullptr,    // transport operator (only used for f_re)
+        explicitParticleSource ? &transport_fhot : nullptr,
         &oqty_terms->f_hot_advective_bc, &oqty_terms->f_hot_diffusive_bc,
         &oqty_terms->f_hot_ripple_Dxx, &oqty_terms->f_hot_synchrotron,
 		&oqty_terms->f_hot_timevaryingb, rescaleMaxwellian
@@ -117,34 +129,68 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
 		));
     }
 
-    // Add avalanche source
-    OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
-    if(ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_KINETIC) {
-        if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
-            throw NotImplementedException("f_hot: Kinetic avalanche source only implemented for p-xi grid.");
+    const real_t sourceSign = -1.0;  // convention: sources moved to LHS with negative sign
 
-        real_t pCutoff = s->GetReal("eqsys/n_re/pCutAvalanche");
-        FVM::Operator *Op_ava = new FVM::Operator(hottailGrid);
-        Op_ava->AddTerm(new AvalancheSourceRP(hottailGrid, eqsys->GetUnknownHandler(), pCutoff, -1.0 ));
+    // several equation terms (Compton, Boltzmann) exist in the (f_hot, n_tot) block
+    // and need to share operator
+    len_t id_n_tot = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_TOT);
+    FVM::Operator *Op_ntot = new FVM::Operator(hottailGrid);
+
+    // Kinetic avalanche source for f_hot.
+    // - Boltzmann knock-on operator contributes in the (f_hot, n_tot) block (explicit in f_primary).
+    // - If no runaway grid exists, approximate external runaway primaries via RP and couple through (f_hot, n_re).
+    OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    const bool include_RP_source = ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI
+        || (kh && !eqsys->HasRunawayGrid());
+    if(include_RP_source){
+        if (eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
+            throw NotImplementedException(
+                "f_hot: Kinetic avalanche sources only implemented for p-xi grid."
+            );
         len_t id_n_re = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_RE);
+        real_t pCutoff = s->GetReal("eqsys/n_re/pCutAvalanche");
+
+        FVM::Operator *Op_ava = new FVM::Operator(hottailGrid);
+        oqty_terms->f_hot_knock_on_RP =
+            new AvalancheSourceRP(hottailGrid, eqsys->GetUnknownHandler(), pCutoff, sourceSign);
+        Op_ava->AddTerm(oqty_terms->f_hot_knock_on_RP);
         eqsys->SetOperator(id_f_hot, id_n_re, Op_ava);
     }
-    
+    if (kh && kh->HasHotHot()) {
+        // Boltzmann knock-ons on the hottail grid from resolved primaries.
+        oqty_terms->knock_on_general_hot_hot = new MollerBoltzmannOperator(
+            hottailGrid, hottailGrid, eqsys->GetUnknownHandler(), id_f_hot, kh->EnergyHotHot(),
+            kh->AngleHotHot(), sourceSign
+        );
+        Op_ntot->AddTerm(oqty_terms->knock_on_general_hot_hot);
+
+        if (kh->HasHotRe()) {
+            const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+            oqty_terms->knock_on_general_hot_re = new MollerBoltzmannOperator(
+                hottailGrid, eqsys->GetRunawayGrid(), eqsys->GetUnknownHandler(), id_f_re,
+                kh->EnergyHotRe(), kh->AngleHotRe(), sourceSign
+            );
+            Op_ntot->AddTerm(oqty_terms->knock_on_general_hot_re);
+        }
+    }
+
     // Add Compton source
     OptionConstants::eqterm_compton_mode compton_mode = (enum OptionConstants::eqterm_compton_mode)s->GetInteger("eqsys/n_re/compton/mode");
     if(compton_mode == OptionConstants::EQTERM_COMPTON_MODE_KINETIC) {
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic Compton source only implemented for p-xi grid.");
 
-        FVM::Operator *Op_compton = new FVM::Operator(hottailGrid);
         oqty_terms->comptonSource_hottail = new ComptonSource(hottailGrid, eqsys->GetUnknownHandler(), LoadDataT("eqsys/n_re/compton", s, "flux"), 
             s->GetReal("eqsys/n_re/compton/gammaInt"), s->GetReal("eqsys/n_re/compton/C1"), s->GetReal("eqsys/n_re/compton/C2"), s->GetReal("eqsys/n_re/compton/C3"), 
-            hottailGrid->GetMomentumGrid(0)->GetP1_f(hottailGrid->GetNp1(0)), -1.0);
-        Op_compton->AddTerm(oqty_terms->comptonSource_hottail);
-        len_t id_n_tot = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_N_TOT);
-        eqsys->SetOperator(id_f_hot, id_n_tot, Op_compton);
+            hottailGrid->GetMomentumGrid(0)->GetP1_f(hottailGrid->GetNp1(0)), sourceSign);
+        Op_ntot->AddTerm(oqty_terms->comptonSource_hottail);
     }
-    
+    if (!Op_ntot->IsEmpty()) {
+        eqsys->SetOperator(id_f_hot, id_n_tot, Op_ntot);
+    } else {
+        delete Op_ntot;
+    }
     // Add tritium source
     OptionConstants::eqterm_tritium_mode tritium_mode = (enum OptionConstants::eqterm_tritium_mode)s->GetInteger("eqsys/n_re/tritium");
     if(tritium_mode == OptionConstants::EQTERM_TRITIUM_MODE_KINETIC) {
@@ -154,7 +200,7 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
         FVM::Operator *Op_tritium = new FVM::Operator(hottailGrid);    
         const len_t *ti = eqsys->GetIonHandler()->GetTritiumIndices();
         for(len_t iT=0; iT<eqsys->GetIonHandler()->GetNTritiumIndices(); iT++){
-            oqty_terms->tritiumSource_hottail.push_back(new TritiumSource(hottailGrid, eqsys->GetUnknownHandler(), eqsys->GetIonHandler(), ti[iT], 0., -1.0));
+            oqty_terms->tritiumSource_hottail.push_back(new TritiumSource(hottailGrid, eqsys->GetUnknownHandler(), eqsys->GetIonHandler(), ti[iT], 0., sourceSign));
             Op_tritium->AddTerm(oqty_terms->tritiumSource_hottail[iT]);
         }
         len_t id_n_i = eqsys->GetUnknownHandler()->GetUnknownID(OptionConstants::UQTY_ION_SPECIES);
@@ -164,8 +210,6 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     // PARTICLE SOURCE TERMS
     const len_t id_Sp = eqsys->GetUnknownID(OptionConstants::UQTY_S_PARTICLE);
 
-    bool collfreqModeFull = ((enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL);
-    OptionConstants::eqterm_particle_source_mode particleSource = (OptionConstants::eqterm_particle_source_mode)s->GetInteger(MODULENAME "/particleSource"); 
     OptionConstants::eqterm_particle_source_shape pSourceShape  = (OptionConstants::eqterm_particle_source_shape)s->GetInteger(MODULENAME "/particleSourceShape");
     // Enable particle source term ?
     if(collfreqModeFull){
@@ -197,8 +241,8 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
     if(particleSource==OptionConstants::EQTERM_PARTICLE_SOURCE_IMPLICIT && collfreqModeFull)
         ConstructEquation_S_particle_implicit(eqsys, s);
-    else if(particleSource==OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT && collfreqModeFull)
-        ConstructEquation_S_particle_explicit(eqsys, s, oqty_terms);
+    else if (explicitParticleSource)
+        ConstructEquation_S_particle_explicit(eqsys, s, oqty_terms, transport_fhot);
     else {
         // if inactivated, just prescribe to 0
         FVM::Operator *Op = new FVM::Operator(fluidGrid);
@@ -272,7 +316,10 @@ void SimulationGenerator::ConstructEquation_S_particle_implicit(EquationSystem *
  * Uses the explicit model, where the required amplitude of S_particle is directly set
  * by setting it to the sum of all equation terms that modify the electron density
  */
-void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *eqsys, Settings *s, struct OtherQuantityHandler::eqn_terms *oqty_terms){
+void SimulationGenerator::ConstructEquation_S_particle_explicit(
+    EquationSystem *eqsys, Settings *s, struct OtherQuantityHandler::eqn_terms *oqty_terms,
+    FVM::Operator *transport_fhot
+) {
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
     FVM::Grid *hottailGrid = eqsys->GetHotTailGrid();
     FVM::UnknownQuantityHandler *unknowns = eqsys->GetUnknownHandler();
@@ -299,7 +346,10 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
     
     // Add contribution from kinetic avalanche source
     OptionConstants::eqterm_avalanche_mode ava_mode = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
-    if(ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_KINETIC) {
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    const bool include_RP_source = ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI
+        || (kh && !eqsys->HasRunawayGrid());
+    if(include_RP_source) {
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic avalanche source only implemented for p-xi grid.");
 
@@ -310,7 +360,32 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
         );
         desc += " - internal avalanche";
     }
-    
+    if (kh && kh->HasHotHot()) {
+        const real_t sourceSign = -1.0;
+        const len_t id_f_hot = eqsys->GetUnknownID(OptionConstants::UQTY_F_HOT);
+
+        // (hot <- hot)
+        Op_Ntot->AddTerm(new MollerProductionRateTerm(
+            fluidGrid, hottailGrid, hottailGrid, unknowns, id_f_hot, kh->EnergyHotHot(), sourceSign
+        ));
+
+        // Include both pairs with runaway-grid primaries when present.
+        if (kh->HasHotRe()) {
+            const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+
+            // (hot <- re)
+            Op_Ntot->AddTerm(new MollerProductionRateTerm(
+                fluidGrid, hottailGrid, eqsys->GetRunawayGrid(), unknowns, id_f_re,
+                kh->EnergyHotRe(), sourceSign
+            ));
+
+            // (re <- re)
+            Op_Ntot->AddTerm(new MollerProductionRateTerm(
+                fluidGrid, eqsys->GetRunawayGrid(), eqsys->GetRunawayGrid(), unknowns, id_f_re,
+                kh->EnergyReRe(), sourceSign
+            ));
+        }
+    }
     // Add contribution from kinetic Compton source
     OptionConstants::eqterm_compton_mode compton_mode = (enum OptionConstants::eqterm_compton_mode)s->GetInteger("eqsys/n_re/compton/mode");
     if(compton_mode == OptionConstants::EQTERM_COMPTON_MODE_KINETIC) {
@@ -370,31 +445,23 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
         eqsys,s, false, false,
         &oqty_terms->n_re_advective_bc, &oqty_terms->n_re_diffusive_bc
     );
-    if(hasNreTransport)
+    if (hasNreTransport) {
+        SetAdvectionInterpolation_n_re(Op_Nre, s, id_nre);
         desc += " - re transport";
+    }
 
     eqsys->SetOperator(id_Sp, id_nre, Op_Nre);
     eqsys->SetOperator(id_Sp, id_ntot, Op_Ntot);
     eqsys->SetOperator(id_Sp, id_ni, Op_Ni);
 
-    // F_HOT TRANSPORT TERM
-    FVM::Operator *Op_fhot_tmp = new FVM::Operator(eqsys->GetHotTailGrid()); // add all kinetic terms not conserving local electron density in this operator
-    // Add transport term
-    bool hasFHotTerm = ConstructTransportTerm(
-        Op_fhot_tmp, "eqsys/f_hot", eqsys->GetHotTailGrid(),
-        OptionConstants::MOMENTUMGRID_TYPE_PXI, 
-        eqsys,s, true, false,
-        &oqty_terms->f_hot_advective_bc, &oqty_terms->f_hot_diffusive_bc
-    );
-    if(hasFHotTerm){ // add kinetic term integrated over momentum
+    if (transport_fhot != nullptr) {
         FVM::Operator *Op_fhot = new FVM::Operator(fluidGrid);
-           Op_fhot->AddTerm(new KineticEquationTermIntegratedOverMomentum(
-               fluidGrid, eqsys->GetHotTailGrid(), Op_fhot_tmp, id_fhot, eqsys->GetUnknownHandler()
-           ));
+        Op_fhot->AddTerm(new KineticEquationTermIntegratedOverMomentum(
+            fluidGrid, hottailGrid, transport_fhot, id_fhot, unknowns
+        ));
         desc += " - f_hot transport";
         eqsys->SetOperator(id_Sp, id_fhot, Op_fhot);
-    } else
-		delete Op_fhot_tmp;
+    }
 
     eqsys->SetOperator(id_Sp, id_Sp, Op_Sp, desc);
 }

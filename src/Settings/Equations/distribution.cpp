@@ -222,6 +222,11 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         adv_interp_r,  adv_jac_mode_r,  FVM::FLUXGRIDTYPE_RADIAL, 
         id_f, fluxLimiterDamping
     );
+    if (hasTransport && transport != nullptr)
+        (*transport)->SetAdvectionInterpolationMethod(
+            adv_interp_r, adv_jac_mode_r, FVM::FLUXGRIDTYPE_RADIAL,
+            id_f, fluxLimiterDamping
+        );
     eqn->SetAdvectionInterpolationMethod(
         adv_interp_p1, adv_jac_mode_p1, FVM::FLUXGRIDTYPE_P1, 
         id_f, fluxLimiterDamping
