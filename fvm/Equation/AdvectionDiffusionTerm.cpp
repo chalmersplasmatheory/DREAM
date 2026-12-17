@@ -122,7 +122,7 @@ void AdvectionDiffusionTerm::Rebuild(const real_t t, const real_t dt, UnknownQua
         (*it)->Rebuild(t, dt, uqty);
     }
     
-    this->AdvectionTerm::RebuildFluxLimiterDamping(t, dt);
+    this->AdvectionTerm::RebuildFluxLimiterDamping(t, dt, uqty);
     this->AdvectionTerm::RebuildInterpolationCoefficients(uqty, this->drr, this->d11, this->d22);
 }
 

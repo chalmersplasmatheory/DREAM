@@ -13,10 +13,15 @@ namespace DREAM::FVM {
     class UnknownQuantityHandler {
     private:
         std::vector<UnknownQuantity*> unknowns;
+        len_t nonlinearSolveId = 0;
 
     public:
         UnknownQuantityHandler();
         ~UnknownQuantityHandler();
+
+        // Distinguish retries at identical (t,dt) for iteration-local state.
+        void BeginNonlinearSolve() { ++nonlinearSolveId; }
+        len_t GetNonlinearSolveId() const { return nonlinearSolveId; }
 
         UnknownQuantity *GetUnknown(const len_t i) { return unknowns.at(i); }
         len_t GetUnknownID(const std::string&);

@@ -312,14 +312,17 @@ bool AdvectionTerm::GridRebuilt() {
  * Adds an additional damping factor that linearly goes from 1 
  * at iteration=itThresh to minDamping at iteration=itMax.
  */
-void AdvectionTerm::RebuildFluxLimiterDamping(const real_t t, const real_t dt) {
+void AdvectionTerm::RebuildFluxLimiterDamping(
+    const real_t t, const real_t dt, const UnknownQuantityHandler *uqty
+) {
+    const len_t solveId = uqty ? uqty->GetNonlinearSolveId() : 0;
     if(withDynamicFluxLimiterDamping){
         real_t minDamping = 0.8;
         len_t itMax = 100;
         len_t itThresh = 30;
 
         // Manually count iteration number indirectly
-        if((this->t_prev==t) && (this->dt_prev==dt))
+        if (lastSolveId == solveId && t_prev == t && dt_prev == dt)
             iteration +=1;
         else {
             this->iteration = 1;
@@ -328,6 +331,7 @@ void AdvectionTerm::RebuildFluxLimiterDamping(const real_t t, const real_t dt) {
         if(this->iteration>itThresh)
             dampingWithIteration = std::max(minDamping, 
                 1.0 - ((1.0-minDamping)*(iteration-itThresh))/(itMax-itThresh));
+        lastSolveId = solveId;
         this->t_prev = t;
         this->dt_prev = dt;
     }
@@ -344,9 +348,9 @@ void AdvectionTerm::RebuildInterpolationCoefficients(
     UnknownQuantityHandler* uqty,
     real_t **drr, real_t **d11, real_t **d22
 ) {
-    deltar->SetCoefficient(this->fr, drr, uqty,  dampingWithIteration*fluxLimiterDampingFactor);
-    delta1->SetCoefficient(this->f1, d11, uqty, dampingWithIteration*fluxLimiterDampingFactor);
-    delta2->SetCoefficient(this->f2, d22, uqty, dampingWithIteration*fluxLimiterDampingFactor);
+    deltar->SetCoefficient(this->fr, drr, uqty,  GetFluxLimiterDamping());
+    delta1->SetCoefficient(this->f1, d11, uqty, GetFluxLimiterDamping());
+    delta2->SetCoefficient(this->f2, d22, uqty, GetFluxLimiterDamping());
 }
 
 /**

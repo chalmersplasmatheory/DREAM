@@ -22,12 +22,7 @@ AdvectionInterpolationCoefficient::AdvectionInterpolationCoefficient(Grid*g, flu
     
     this->offset=offset;
 
-    this->delta_prev = new real_t[2*STENCIL_WIDTH];
     this->delta_tmp = new real_t[2*STENCIL_WIDTH];
-    delta_prev[0] = -1; // indicator that it is uninitialised
-    for(len_t k=1; k<2*STENCIL_WIDTH;k++)
-        delta_prev[k] = 0;
-
 }
 
 /**
@@ -35,7 +30,6 @@ AdvectionInterpolationCoefficient::AdvectionInterpolationCoefficient(Grid*g, flu
  */
 AdvectionInterpolationCoefficient::~AdvectionInterpolationCoefficient(){
     Deallocate();
-    delete [] delta_prev;
     delete [] delta_tmp;
 }
 
@@ -45,6 +39,7 @@ AdvectionInterpolationCoefficient::~AdvectionInterpolationCoefficient(){
  */
 bool AdvectionInterpolationCoefficient::GridRebuilt(){
     Deallocate();
+    gplkHistory.clear();
     this->nr = grid->GetNr() + (fgType==FLUXGRIDTYPE_RADIAL);
     n1 = new len_t[nr];
     n2 = new len_t[nr];
@@ -108,7 +103,18 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
         ResetCoefficient();
     const real_t *x = nullptr, *x_f = nullptr;
     int_t N;
-    real_t *f = IsFluxLimiterMethod(adv_i) ? unknowns->GetUnknownData(id_unknown)+offset : nullptr; 
+    const bool limiter = IsFluxLimiterMethod(adv_i);
+    // AdvectionTerm::GridRebuilt() supplies no state. Do not evaluate a
+    // gradient or consume the initial upwind rebuild on this path.
+    real_t *f = limiter && unknowns ? unknowns->GetUnknownData(id_unknown) : nullptr;
+    if (f)
+        f += offset;
+    if (adv_i == AD_INTERP_SMART || adv_i == AD_INTERP_MUSCL) {
+        if (!f)
+            gplkHistory.clear();
+        else if (gplkHistory.empty())
+            gplkHistory.resize(nr*n1[0]*n2[0]);
+    }
     YFunc_params yf_par = {f,n1,n2,0,0,0};
     
     real_t(*YFunc)(int_t,void*);
@@ -159,7 +165,7 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                     method = AD_INTERP_CENTRED;
                 // on the initial rebuild, if using flux limiters, use a robust method 
                 // to obtain a good starting point to iterate the flux limiter from
-                else if(isFirstRebuild && IsFluxLimiterMethod(adv_i))
+                else if(limiter && (isFirstRebuild || !f))
                     method = AD_INTERP_UPWIND;
 
                 yf_par.ir = ir;
@@ -188,29 +194,14 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                         alpha = 0.0;
                         SetSecondOrderCoefficient(ind,N,x,alpha,deltas[ir][pind]);
                         break;
-                    } case AD_INTERP_SMART: {
-                        // Sets interpolation coefficients using the flux limited
-                        // SMART method
-
-                        real_t r = GetFluxLimiterR(ind,N,YFunc,&yf_par,x);
-                        
-                        real_t kappa = 0.5;
-                        real_t M = 4;
-                        alpha = 0;
-                        SetGPLKScheme(ind, N, x, r, alpha, kappa, M, damping_factor, deltas[ir][pind]);
-
-                        break;
-                    } case AD_INTERP_MUSCL: {
-                        // Sets interpolation coefficients using the flux limited
-                        // MUSCL method
-
-                        real_t r = GetFluxLimiterR(ind,N,YFunc,&yf_par,x);
-                        
-                        real_t kappa = 0;
-                        real_t M = 2;
-                        alpha = 0;
-                        SetGPLKScheme(ind, N, x, r, alpha, kappa, M, damping_factor, deltas[ir][pind]);
-
+                    } case AD_INTERP_SMART:
+                    case AD_INTERP_MUSCL: {
+                        const real_t r = GetFluxLimiterR(ind,N,YFunc,&yf_par,x);
+                        const bool smart = method == AD_INTERP_SMART;
+                        const int_t direction = A[ir][pind] == 0 ? 0 : sgn;
+                        SetGPLKScheme(ind, N, x, r, 0, smart ? 0.5 : 0, smart ? 4 : 2,
+                            damping_factor, gplkHistory[ir*n1[0]*n2[0]+pind],
+                            direction, deltas[ir][pind]);
                         break;
                     } case AD_INTERP_OSPRE: {
                         // Sets interpolation coefficients using the continuous
@@ -230,10 +221,7 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                         // Sets interpolation coefficients using the continuous
                         // flux limited TCDF method, described in
                         //      D Zhang et al., J Comp Phys 302, 114 (2015).
-                        // The flux limiter is defined piecewise but is C1 in order
-                        // to ensure good convergence properties. Has a large overlap 
-                        // with QUICK (in the interval 0.5 < r < 2.0)
-
+                        // TCDF uses the right derivative at the kink at r=0.
                         real_t r = GetFluxLimiterR(ind,N,YFunc,&yf_par,x);
                         real_t psi, psiPrime;
                         if(r<0){
@@ -284,7 +272,8 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
             }
     }
     ApplyBoundaryCondition();
-    isFirstRebuild = false;
+    if (!limiter || f)
+        isFirstRebuild = false;
 }
 
 /**
@@ -296,16 +285,20 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
  *  SMART: kappa=0.5;     M=4; alpha=0
  *  KOREN: kappa=1.0/3.0; M=2; alpha=0. (not implemented)
  */
-void AdvectionInterpolationCoefficient::SetGPLKScheme(int_t ind, int_t N, const real_t *x, real_t r, real_t alpha, real_t kappa, real_t M, real_t damping, real_t *&deltas){
+void AdvectionInterpolationCoefficient::SetGPLKScheme(int_t ind, int_t N, const real_t *x, real_t r, real_t alpha, real_t kappa, real_t M,
+    real_t damping, GPLKHistory& previous, int_t direction, real_t *&deltas
+){
     real_t a0 = 0.5*(1-kappa);
     real_t b0 = 0.5*(1+kappa);
     real_t b1 = 2.0 + alpha;
+    // With theta=(xf-xu)/(xd-xu), the downstream branch contributes
+    // theta*b1*(D-U). On a stretched grid theta can exceed one half.
+    if (ind>0 && ind<N) {
+        const real_t xu = x[ind+shiftU1], xd = x[ind+shiftD1];
+        if (xf != xu)
+            b1 = std::min(b1, (xd-xu)/(xf-xu));
+    }
     real_t a2 = M;
-    if(delta_prev[0] == -1){ // initialize with the target kappa scheme
-        delta_prev[0] = 0;
-//        SetFluxLimitedCoefficient(ind,N,x,a0+b0*r,delta_prev);
-        SetLinearFluxLimitedCoefficient(ind,N,x,a0,b0,delta_prev);
-    } 
     real_t a,b;
     if(r<=0) {
         a = 0;
@@ -320,13 +313,14 @@ void AdvectionInterpolationCoefficient::SetGPLKScheme(int_t ind, int_t N, const 
         a = a2;
         b = 0;
     }
-//    SetFluxLimitedCoefficient(ind,N,x,a+b*r,deltas);
-    SetLinearFluxLimitedCoefficient(ind,N,x,a,b,deltas);
-    for(len_t k=0; k<2*STENCIL_WIDTH; k++){
-        deltas[k] = delta_prev[k] + damping * (deltas[k] - delta_prev[k]); 
-        delta_prev[k] = deltas[k];
+    // A stagnant face breaks the history, as does a reversal. With full
+    // weight assign the new branch exactly, without subtracting old values.
+    if (direction != 0 && direction == previous.direction && damping != 1) {
+        a = previous.a + damping*(a-previous.a);
+        b = previous.b + damping*(b-previous.b);
     }
-    
+    previous = {a, b, direction};
+    SetLinearFluxLimitedCoefficient(ind,N,x,a,b,deltas);
 }
 
 

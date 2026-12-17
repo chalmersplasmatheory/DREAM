@@ -20,6 +20,7 @@ set(dreamtests_dream
 
 set(dreamtests_fvm
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/FVM/AdvectionTerm.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/cxx/tests/FVM/AdvectionInterpolation.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/FVM/AdvectionDiffusionTerm.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/FVM/AnalyticBRadialGridGenerator.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/FVM/DiffusionTerm.cpp"    
