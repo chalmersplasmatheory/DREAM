@@ -19,6 +19,7 @@
  * and saw agreement within ~1% for all cases tried.
  */
 
+#include <cmath>
 #include <vector>
 #include <string>
 #include "RunawayFluid.hpp"
@@ -40,6 +41,11 @@ using namespace std;
 bool RunawayFluid::Run(bool) {
 
     bool success = true;
+    if (CheckConductivityIonDerivatives())
+        this->PrintOK("Braams and collisionless Redl ion derivatives agree with finite differences.");
+    else
+        success = false;
+
     if (CompareEceffWithTabulated())
         this->PrintOK("The calculation of Eceff agrees with tabulated values.");
     else {
@@ -69,6 +75,68 @@ bool RunawayFluid::Run(bool) {
     }
 
     return success;
+}
+
+
+/**
+ * Hold the independent electron unknowns fixed. In pure hydrogen only
+ * ln Lambda changes. At Zeff = 1.8 both ion species also change Zeff.
+ */
+bool RunawayFluid::CheckConductivityIonDerivatives() {
+    const real_t h = 1e-5;
+    bool ok = true;
+    for (bool mixture : {false,true}) {
+        // IonHandler takes ownership of the charge array.
+        auto *charges = new len_t[2]{1,2};
+        auto *grid = InitializeFluidGrid(1,5.);
+        auto *u = GetUnknownHandlerSingleImpuritySpecies(
+            grid, mixture ? 2e19 : 0., 2, 2, mixture ? 1e19 : 5e19, 1000.
+        );
+        auto *ions = GetIonHandler(grid,u,2,charges);
+        ions->Rebuild();
+        auto *rf = ConstructRunawayFluid(grid,u,ions,
+            DREAM::OptionConstants::EQTERM_DREICER_MODE_NONE,
+            DREAM::OptionConstants::COLLQTY_ECEFF_MODE_FULL);
+        real_t *ni = u->GetUnknownData(id_ions);
+        for (len_t n : {ions->GetIndex(0,1), ions->GetIndex(1,2)}) {
+            const real_t density = ni[n];
+            if (density == 0) continue;
+            for (bool redl : {false,true}) {
+                auto sigma = [&]() {
+                    return redl ? rf->evaluateSauterElectricConductivity(0,true)
+                                : rf->evaluateBraamsElectricConductivity(0);
+                };
+                const real_t s = sigma();
+                const real_t derivative = redl
+                    ? rf->evaluatePartialContributionSauterConductivity(0,id_ions,n,true)
+                    : rf->evaluatePartialContributionBraamsConductivity(0,id_ions,n);
+
+                ni[n] = density*(1+h);
+                ions->Rebuild();
+                const real_t plus = sigma();
+                ni[n] = density*(1-h);
+                ions->Rebuild();
+                const real_t minus = sigma();
+                ni[n] = density;
+                ions->Rebuild();
+
+                const real_t numeric = (plus-minus)/(2*h*s);
+                const real_t analytic = derivative*density/s;
+                if (!(std::abs(analytic-numeric) < 1e-7)) {
+                    PrintError("%s, mixture=%d, ion index %d: scaled slope %g, expected %g.",
+                        redl ? "Redl" : "Braams", (int)mixture, (int)n, analytic, numeric);
+                    ok = false;
+                }
+            }
+        }
+        auto *dist = rf->GetAnalyticDistributionRE();
+        delete rf;
+        delete dist;
+        delete ions;
+        delete u;
+        delete grid;
+    }
+    return ok;
 }
 
 
