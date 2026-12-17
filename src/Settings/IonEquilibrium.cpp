@@ -73,8 +73,8 @@ void SimulationGenerator::EvaluateIonEquilibrium(
 	vector<real_t*> R(Nequil);
 	for (len_t i = 0; i < Nequil; i++) {
 		Z[i] = ih->GetZ(equil_indices[i]);
-		I[i] = new real_t[Z[i]];
-		R[i] = new real_t[Z[i]];
+		I[i] = new real_t[Z[i]+1];
+		R[i] = new real_t[Z[i]+1];
 	}
 
 	// Initial guess for nfree is that all atoms are fully ionized
