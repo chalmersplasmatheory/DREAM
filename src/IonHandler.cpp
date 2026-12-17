@@ -119,6 +119,29 @@ IonHandler::IonHandler(
 	}
 
     Initialize();
+
+    // Determines the 'main ion species', assuming it is the lightest element,
+    // i.e. the species with minimum Z (normally the hydrogen isotope fuel ion).
+    // Densities are not considered: if several species have the same minimum Z
+    // (e.g. D and T), the first one added is chosen. Molecules are skipped,
+    // since their Z is the sum of the nuclear charges.
+    this->mainIndex = -1;
+    len_t minZ = std::numeric_limits<len_t>::max();
+    for (int_t i = 0; i < (int_t)this->GetNZ(); i++) {
+        if (IsMolecule(i))
+            continue;
+        len_t currentZ = this->GetZ(i);
+        if (currentZ < minZ) {
+            minZ = currentZ;
+            this->mainIndex = i;
+        }
+    }
+
+    if (this->mainIndex == -1)
+        throw FVM::FVMException(
+            "IonHandler: Unable to determine the main ion species, since there are no atomic "
+            "ion species."
+        );
 }
 
 /**
@@ -298,32 +321,6 @@ const real_t IonHandler::GetTritiumDensity(len_t ir) const {
                   n_i[nr*(1+ZOffsets[this->tritiumIndices[it]]) + ir];  // Z0 = 1
 
     return nT; 
-}
-
-/**
- * Determines the 'main ion species' assuming it is the one with minimum charge.
- * Molecules are skipped, since their Z is the sum of the nuclear charges.
- */
-const int_t IonHandler::GetMainSpeciesIndex() const {
-	int_t minIndex = -1;
-	len_t minZ = std::numeric_limits<len_t>::max();
-    for (int_t i = 0; i < (int_t)this->GetNZ(); i++) {
-        if (IsMolecule(i))
-            continue;
-        len_t currentZ = this->GetZ(i); 
-        if (currentZ < minZ) {        
-            minZ = currentZ;          
-            minIndex = i;             
-        }
-    }
-
-    if (minIndex == -1)
-        throw FVM::FVMException(
-            "IonHandler: Unable to determine the main ion species, since there are no atomic "
-            "ion species."
-        );
-
-	return minIndex;
 }
 
 /**
