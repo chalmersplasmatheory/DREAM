@@ -21,11 +21,15 @@ namespace DREAM {
         PetscScalar *fluidVector;        // vector of size nr 
         
         Mat CsetElements=nullptr, *CsetJacobian=nullptr;
+        // Non-zero state of 'kineticMatrix' when each product was formed
+        PetscObjectState CsetElementsState=0, *CsetJacobianState=nullptr;
 
         PetscInt *idxFluid;
         len_t NCells;
 
         void zeroVecs();
+        void MultiplyIntegration(Mat*, PetscObjectState*);
+        void DestroyProducts();
         void allocateKineticStorage();
         void deallocateKineticStorage();
     public:

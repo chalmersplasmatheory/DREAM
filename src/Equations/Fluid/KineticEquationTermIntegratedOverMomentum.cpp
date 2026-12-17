@@ -39,11 +39,10 @@ KineticEquationTermIntegratedOverMomentum::KineticEquationTermIntegratedOverMome
  */
 KineticEquationTermIntegratedOverMomentum::~KineticEquationTermIntegratedOverMomentum(){
     deallocateKineticStorage();
-    MatDestroy(&this->CsetElements);
-    for (len_t i=0; i < unknowns->GetNUnknowns(); i++)
-        MatDestroy(this->CsetJacobian+i);
-        
+    DestroyProducts();
+
     delete [] this->CsetJacobian;
+    delete [] this->CsetJacobianState;
 	if (this->kineticOperator != nullptr)
 		delete this->kineticOperator;
 }
@@ -54,8 +53,11 @@ KineticEquationTermIntegratedOverMomentum::~KineticEquationTermIntegratedOverMom
  */
 void KineticEquationTermIntegratedOverMomentum::Allocate() {
     this->CsetJacobian = new Mat[this->unknowns->GetNUnknowns()];
-    for (len_t i = 0; i < this->unknowns->GetNUnknowns(); i++)
+    this->CsetJacobianState = new PetscObjectState[this->unknowns->GetNUnknowns()];
+    for (len_t i = 0; i < this->unknowns->GetNUnknowns(); i++) {
         this->CsetJacobian[i] = nullptr;
+        this->CsetJacobianState[i] = 0;
+    }
 
     allocateKineticStorage();
 }
@@ -118,9 +120,56 @@ bool KineticEquationTermIntegratedOverMomentum::GridRebuilt(){
     FVM::EquationTerm::GridRebuilt();
 
     deallocateKineticStorage();
+    // The products were formed from the old 'kineticMatrix'
+    DestroyProducts();
     allocateKineticStorage();
 
     return true;
+}
+
+
+/**
+ * Destroy the stored products of the integration and kinetic matrices.
+ */
+void KineticEquationTermIntegratedOverMomentum::DestroyProducts() {
+    MatDestroy(&this->CsetElements);
+    if (this->CsetJacobian != nullptr)
+        for (len_t i = 0; i < this->unknowns->GetNUnknowns(); i++)
+            MatDestroy(this->CsetJacobian+i);
+}
+
+
+/**
+ * Form the product C = A*B of the integration matrix A and the kinetic
+ * matrix B. A stored product can only be reused if the non-zero pattern
+ * of B is unchanged, so C is rebuilt when B has gained non-zeros since
+ * C was formed. This happens when a coefficient of the kinetic operator
+ * was zero (and skipped) earlier, as for the frozen current transport
+ * before the frozen current coefficient becomes positive.
+ *
+ * The non-zero state of B detects every such change: B is assembled
+ * before each product, which removes its unused preallocated space, so
+ * any later new non-zero makes PETSc reallocate a row and increase the
+ * state. Zeroing B keeps its pattern and does not change the state.
+ *
+ * C:     Stored product (nullptr if not formed yet).
+ * state: Non-zero state of B when C was formed.
+ */
+void KineticEquationTermIntegratedOverMomentum::MultiplyIntegration(
+    Mat *C, PetscObjectState *state
+) {
+    PetscObjectState s;
+    MatGetNonzeroState(kineticMatrix->mat(), &s);
+
+    if (*C != nullptr && *state != s)
+        MatDestroy(C);
+
+    if (*C == nullptr)
+        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_INITIAL_MATRIX, PETSC_DEFAULT, C);
+    else
+        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_REUSE_MATRIX, PETSC_DEFAULT, C);
+
+    *state = s;
 }
 
 
@@ -170,10 +219,7 @@ void KineticEquationTermIntegratedOverMomentum::SetMatrixElements(FVM::Matrix *m
 
     kineticMatrix->Assemble();
     // performs matrix multiplication C = A*B
-    if (this->CsetElements == nullptr)
-        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_INITIAL_MATRIX, PETSC_DEFAULT, &this->CsetElements);
-    else
-        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_REUSE_MATRIX, PETSC_DEFAULT, &this->CsetElements);
+    MultiplyIntegration(&this->CsetElements, &this->CsetElementsState);
 
     // sum over columns: for each column index j, integrate over momentum (i.e. the rows)
     for(PetscInt j=0; j<(PetscInt)NCells; j++){
@@ -207,10 +253,7 @@ bool KineticEquationTermIntegratedOverMomentum::SetJacobianBlock(const len_t /*u
     kineticMatrix->Assemble();
     
     // performs matrix multiplication C = A*B
-    if (this->CsetJacobian[derivId] == nullptr)
-        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_INITIAL_MATRIX, PETSC_DEFAULT, this->CsetJacobian+derivId);
-    else
-        MatMatMult(integrationMatrix->mat(), kineticMatrix->mat(), MAT_REUSE_MATRIX, PETSC_DEFAULT, this->CsetJacobian+derivId);
+    MultiplyIntegration(this->CsetJacobian+derivId, this->CsetJacobianState+derivId);
 
     // sum over columns: for each column index j, integrate over momentum (i.e. the rows)
     PetscInt N = unknowns->GetUnknown(derivId)->NumberOfElements();
