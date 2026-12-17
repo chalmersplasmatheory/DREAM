@@ -116,11 +116,18 @@ class TransportCoefficientReader:
             ip = np.argmin(self.p)
         if ixi is None:
             ixi = np.argmax(self.xi)
-        dBB = np.sqrt(self.Drr[:,:,ixi,ip]/(np.pi*q*dsObj.radialgrid.getMajorRadius()*c*self.p[ip]/np.sqrt(1+self.p[ip]**2)*self.xi[ixi]))
-        print(f'R0 = {dsObj.radialgrid.R0}')
+        if not (np.isfinite(q) and q > 0):
+            raise DREAMException(f"setdBBFromDrr: The safety factor q must be finite and positive: {q}.")
+
+        # q*R0 in the Rechester-Rosenbluth coefficient (1 m in cylindrical
+        # geometry, as in DREAM), passed on so that DREAM uses the same value
+        R0 = dsObj.radialgrid.getMajorRadius()
+        qR0 = q*R0 if np.isfinite(R0) else q*1.0
+        dBB = np.sqrt(self.Drr[:,:,ixi,ip]/(np.pi*qR0*c*self.p[ip]/np.sqrt(1+self.p[ip]**2)*self.xi[ixi]))
+        print(f'qR0 = {qR0}')
         print(f'dB/B = {np.amax(dBB)}')
         print(f'Drr  = {np.amax(self.Drr[:,:,ixi,ip])}')
-        dsObj.eqsys.T_cold.transport.setMagneticPerturbation(dBB=dBB,r=self.r, t=self.t)
+        dsObj.eqsys.T_cold.transport.setMagneticPerturbation(dBB=dBB,r=self.r, t=self.t, qR0=qR0)
             
     
     def setRIsland(self, r_island = 0.0):
