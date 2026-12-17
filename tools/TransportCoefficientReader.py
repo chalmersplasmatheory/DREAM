@@ -116,6 +116,9 @@ class TransportCoefficientReader:
             ip = np.argmin(self.p)
         if ixi is None:
             ixi = np.argmax(self.xi)
+        if not (np.isfinite(q) and q > 0):
+            raise DREAMException(f"setdBBFromDrr: The safety factor q must be finite and positive: {q}.")
+
         # q*R0 in the Rechester-Rosenbluth coefficient (1 m in cylindrical
         # geometry, as in DREAM), passed on so that DREAM uses the same value
         R0 = dsObj.radialgrid.getMajorRadius()
