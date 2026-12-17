@@ -122,9 +122,10 @@ electrons.
 DREAM provides two fluid avalanche growth rates, ``FLUID`` and
 ``FLUID_HESSLOW``, and two kinetic knock-on sources. ``ROSENBLUTH_PUTVINSKI`` uses the
 Rosenbluth–Putvinski (RP) approximation with infinitely energetic primaries
-aligned with the magnetic field. ``BOLTZMANN`` uses the Møller
-collision gain term for primaries with the energies and pitches resolved
-on the kinetic grids, with stationary cold target electrons.
+aligned with the magnetic field. ``BOLTZMANN`` uses the stationary-target
+Møller gain and offers two successive reductions of the resolved primary
+distribution, Chiu--Harvey (CH) and Rosenbluth--Putvinski (RP).
+All three Boltzmann models use the same cell integration.
 
 .. note::
 
@@ -179,15 +180,14 @@ The kinetic avalanche sources use the following primary populations.
      - :math:`S_\mathrm{RP}(n_\mathrm{re})`
      - :math:`S_\mathrm{RP}(n_\mathrm{re})`
    * - ``BOLTZMANN``
-     - :math:`C_\mathrm{boltz}(f_\mathrm{hot}) + S_\mathrm{RP}(n_\mathrm{re})`
-     - :math:`C_\mathrm{boltz}(f_\mathrm{re})`
-     - :math:`C_\mathrm{boltz}(f_\mathrm{hot}) + C_\mathrm{boltz}(f_\mathrm{re})`
+     - :math:`C_\mathrm{boltz}(f_\mathrm{hot}) + S_\mathrm{ext}(n_\mathrm{re})`
+     - :math:`C_\mathrm{boltz}(f_\mathrm{re}) + S_\mathrm{ext}(n_\mathrm{ext})`
+     - :math:`C_\mathrm{boltz}(f_\mathrm{hot}) + C_\mathrm{boltz}(f_\mathrm{re}) + S_\mathrm{ext}(n_\mathrm{ext})`
 
-Here :math:`S_\mathrm{RP}` uses the runaway density as its primary population
-and :math:`C_\mathrm{boltz}` uses the specified kinetic distribution. In
-hot-tail-only Boltzmann mode, the RP contribution accounts for fluid primaries
-above the grid. Their knock-ons on the hot-tail grid use the RP pitch source,
-and DREAM uses a fluid external avalanche rate for knock-ons above the grid.
+Here :math:`S_\mathrm{RP}` denotes the legacy kinetic RP source.
+:math:`C_\mathrm{boltz}` uses the specified kinetic distribution, and
+:math:`S_\mathrm{ext}` is the infinite-energy, positive-pole gain from
+the :ref:`off-grid primary population <ds-eqsys-n_re-boltzmann-external>`.
 
 With ``ROSENBLUTH_PUTVINSKI`` and a hot-tail grid, choose its :math:`p_\mathrm{max}` near
 the critical momentum so that most runaways are represented by
@@ -213,12 +213,6 @@ gain term to :math:`f_\mathrm{re}` and its momentum integral to the
    runaways should be resolved kinetically, the runaway grid should also be
    enabled.
 
-.. warning::
-
-   With a runaway grid enabled, the Boltzmann source uses only primaries on
-   the enabled kinetic grids. Choose the upper momentum boundary so that the
-   contribution from external runaways is negligible.
-
 .. note::
 
    With the hot-tail grid enabled, Boltzmann mode includes primaries from
@@ -238,10 +232,10 @@ gain term to :math:`f_\mathrm{re}` and its momentum integral to the
 
 .. note::
 
-   If you are using kinetic avalanche generation and the electric field changes
-   sign during the simulation, read :ref:`ds-eqsys-n_re-negativeE` below and
-   call `ds.eqsys.n_re.setNegativeRunaways()` on the settings object to
-   properly account for the direction of motion of the runaways.
+   If you use the legacy kinetic RP source and the electric field changes
+   sign during the simulation, see :ref:`ds-eqsys-n_re-negativeE` for how to
+   enable ``ds.eqsys.n_re.setNegativeRunaways()``. The Boltzmann off-grid source
+   uses the fixed positive-pole approximation described below.
 
 
 
@@ -292,77 +286,308 @@ of the bounce averaged collision term. This is formally given by
 .. math::
    C_{i_r, i, j} = \frac{1}{\mathcal{V}'_{i_r,i,j}\Delta r_{i_r}\Delta p_i \Delta \xi_j}\int_{r_{i_r-1/2}}^{r_{i_r+1/2}}\mathrm{d}r \int_{p_{i-1/2}}^{p_{i+1/2}}\mathrm{d}p \int_{\xi_{j-1/2}}^{\xi_{j+1/2}}\mathrm{d}\xi_0 \, \mathcal{V}'(r,\,p,\,\xi_0) \{C\}
 
-Only the :math:`\delta` function depends on knock-on angle in these expressions,
-so the bounce average of the full operator depends only on the bounce-averaged :math:`\delta`.
-Furthermore, we make the following three approximations:
+DREAM evaluates the gain at the radial cell centre and assumes a target
+density constant along each orbit. On the primary grid, indexed by
+:math:`k,l`, it takes :math:`p_{1,k}` at the cell centre and :math:`f_{kl}`
+constant across the stored pitch cell. On the receiving grid, indexed by
+:math:`i,j`, the scattering cosine varies **inside** the momentum cell.
+This matters especially in a wide cell near the outgoing cutoff.
 
-* The integral is constant with respect to radius, so that :math:`\int_{r_{i_r-1/2}}^{r_{i_r+1/2}}\mathrm{d}r = \Delta r_{i_r}`.
-  This is clearly not strictly valid since the trapped-passing boundary moves with radius.
-  However, we often consider kinetic equations where radius only appears as a parameter, in which
-  case this approximation allows us to view solutions as local to radius :math:`r_{i_r}`.
-* We assume that :math:`\delta` is constant w.r.t. :math:`p` within each cell; in practice
-  it varies via :math:`\xi^\star`, but this typically-weak dependence is neglected.
-  The representative momentum is the cell centre, clipped to the accessible
-  interval when the cutoff or the half-energy boundary cuts through the cell.
-* The target-electron density :math:`n_\mathrm{target}` is taken as constant along each fast-electron orbit.
-
-In this case, the operator factorizes to
+With momentum in units of :math:`m_e c`, write
+:math:`\mathrm{d}S=c\,(\partial\sigma/\partial p)\,\mathrm{d}p`
+and :math:`\beta_{1,k}=v_{1,k}/c`. The admitted momentum interval is
 
 .. math::
-   C_{i, j} = \frac{n_\mathrm{target}}{\mathcal{V}'_{i,j}}\oint \mathrm{d}p_1 \, S_i(p_1)\oint \mathrm{d}\xi_{01} \,\mathcal{V}'(p_1,\,\xi_{01})f(p_1,\,\xi_{01})\delta_j(\xi^\star(p_i,\,p_1),\,\xi_{01}),
 
-where
+   I_{ik} = \left[\max(p_{i-1/2},p_\mathrm{cut}),\
+   \min\left(p_{i+1/2},\sqrt{[(1+\gamma_{1,k})/2]^2-1}\right)\right].
 
-.. math::
-   S_i(p_1) \approx \frac{1}{\Delta p_i}\int_{p_{i-1/2}}^{p_{i+1/2}}\mathrm{d}p\,\frac{v_1}{p^2}\frac{\partial \sigma}{\partial p}
-
-is the cell-averaged production rate weighted by :math:`v_1`, but where the
-integration intervals are clamped to ``pCutAvalanche`` and the upper
-kinematic boundary of half the incident primary's energy. Finally, :math:`\delta_j`
-is the bounce- and cell averaged kinematic delta function.
-We dare the curious reader to venture into the theory documentation ``docs/notes``
-to find the answers that you seek.
-
-The Rosenbluth-Putvinski approximation of mode ``ROSENBLUTH_PUTVINSKI`` is obtained by setting
-:math:`\delta_j = \delta_j(\xi^\star_i(\infty),\,1)` and :math:`S_i = S_i(\infty)`,
-effectively assuming that the incident electrons are infinitely energetic and have
-zero pitch angle, in which case the operator takes the form
+An empty interval gives zero. Otherwise the cell-averaged energy kernel
+and the angular distribution averaged with the same cross section are
 
 .. math::
-   C_{i, j} = n_\mathrm{target} \langle n_\mathrm{RE}\rangle \frac{V'}{\mathcal{V}'_{i,j}}\delta_j(\xi^\star_i(\infty),\,1) S_i(\infty).
+
+   S_{ik} = \frac{\beta_{1,k}}{\Delta p_i}\int_{I_{ik}}\mathrm{d}S,\qquad
+   \bar D_{ikjl} =
+   \frac{\int_{I_{ik}} D_{jl}(\xi^\star(p,p_{1,k}))\,\mathrm{d}S}
+        {\int_{I_{ik}}\mathrm{d}S}.
+
+Here :math:`D_{jl}` is the normalized, orbit-averaged pitch density from
+primary cell :math:`l` into receiving cell :math:`j`. The resolved gain is
+
+.. math::
+
+   C_{ij}=\frac{n_\mathrm{target}}{\mathcal V'_{ij}}
+   \sum_{k,l} S_{ik}\bar D_{ikjl}
+   \Delta p_{1,k}\Delta\xi_{01,l}\mathcal V'_{kl}f_{kl}^{\mathrm{prev}}.
+
+On each panel :math:`[a,b]` let :math:`t=(\chi-a)/(b-a)` with
+:math:`\chi=\xi^\star`. For resolved primary pitch cells the automatic
+table uses the linear combination :math:`(1-t)L+tR` of the two
+endpoint columns. For sharp contacts DREAM uses a quadratic,
+
+.. math::
+
+   D(t) \simeq (1-t)^2 L + 2t(1-t)P+t^2 R.
+
+The midpoint column :math:`M` gives :math:`P=2M-(L+R)/2`. DREAM clips
+negative entries of :math:`P` and restores its unit pitch integral.
+Both reconstructions preserve positivity and normalization. DREAM
+integrates the basis functions over the accessible part of each
+momentum cell using the zeroth and first moments of the Møller flux
+and, for quadratics, the second moment. The kinetic and fluid equations
+therefore have the same total births even in a partially accessible
+cell. See ``doc/notes/theory.tex`` for the derivation.
 
 Boltzmann angular resolution
 ****************************
 
-The Boltzmann mode integrates over the primary pitch cell with a constant
-primary distribution in each stored cell. It retains the analytic outgoing
-pitch-cell integral and the representative momentum used for
-:math:`\xi^\star`. Both numerical angular integrals use contact splits and
-mapped Gauss--Legendre quadrature. Configure their resolution with
+All three models use the magnetic-field distribution on a flux surface.
+With :math:`\beta=1-B_\mathrm{min}/B`, define its cumulative distribution
+
+.. math::
+
+   F_r(b) = \frac{\int_{\beta(\theta)\le b}\mathcal J B\,\mathrm{d}\theta}
+                  {\int\mathcal J B\,\mathrm{d}\theta}.
+
+The full model integrates over :math:`z=F_r(\beta)` and local primary
+pitch. A field-aligned primary has outgoing reference pitch satisfying
+:math:`\xi_0^2=\chi^2+(1-\chi^2)\beta` with :math:`\chi=\xi^\star`.
+Its probability in a pitch interval is a difference of two CDF values,
+after reflecting the negative pole and accounting for trapped orbits.
+A constant field gives a step at each pitch face. DREAM integrates
+the two sides separately, including on very narrow pitch cells.
+
+The following settings give the defaults, also used for missing entries
+in older settings files.
 
 .. code-block:: python
 
-   ds.eqsys.n_re.setBoltzmannQuadrature(poloidal=8, pitch=4, nxi=80)
+   ds.eqsys.n_re.setBoltzmannQuadrature(poloidal=8, pitch=8, scattering_resolution=40, cdf_nodes=257)
 
-``poloidal`` and ``pitch`` are the numbers of Gauss points **per split panel**
-in poloidal angle and primary pitch, respectively; both must be integers >=1.
-``nxi`` is the requested number of tabulated scattering cosines and must be
-an integer >=2. These are the defaults, also used when loading settings files
-without the new group. The controls affect only ``BOLTZMANN``.
+.. list-table::
+   :header-rows: 1
 
-At order one, each contact panel uses its midpoint. This is a faster way to
-initialize exploratory simulations, with less accurate angular redistribution
-on coarse grids. Increase the two orders separately to check convergence,
-then increase ``nxi`` to check interpolation error. Increasing these controls
-does not resolve a primary distribution inadequately represented by its
-momentum/pitch grid. The cost of primary integration grows approximately
-linearly with ``pitch`` on typical toroidal test cases.
+   * - Setting
+     - Models
+     - Meaning
+   * - ``cdf_nodes``
+     - All
+     - Number of samples in the field CDF, including endpoints, at least 2.
+       A constant field needs no table.
+   * - ``scattering_resolution``
+     - All
+     - Inverse maximum scattering angle step in radians. A positive integer.
+       Start at 40 and double it to check convergence.
+   * - ``poloidal``
+     - Full
+     - Gauss order per panel in cumulative probability, at least 1.
+       The setting retains its historical name.
+   * - ``pitch``
+     - Full
+     - Gauss order per panel in local primary pitch, at least 1.
+   * - ``linear_pitch``
+     - Full
+     - Experimental linear reconstruction of the incident distribution
+       from pitch cell averages. The default is ``False``.
 
-Completed columns are normalized once, after integrating all primary samples
-and trapped pieces. This preserves the kinetic/fluid production identity and
-positive source terms, but exact total production alone does not establish
-accuracy of the angular shape. The native discrete primary-cell volumes
-continue to determine particle inventory.
+For a smooth distribution that varies rapidly near a pole, try
+
+.. code-block:: python
+
+   ds.eqsys.n_re.setBoltzmannQuadrature(linear_pitch=True)
+
+Within each passing or trapped branch, DREAM joins reconstructed values
+at neighbouring pitch centres and continues the end slopes to the branch
+faces. Cells that straddle an orbit boundary and isolated cells keep a
+constant distribution. A tridiagonal solve at each primary momentum
+preserves the finite-volume inventories. The CDF quadrature accumulates
+both slope moments with the constant term during initialization. CH and RP
+already prescribe the primary pitch and ignore this setting.
+
+.. warning::
+
+   Linear reconstruction preserves the integrated gain in each secondary
+   momentum cell but can produce a negative local gain for narrow beams or
+   sharp cutoffs. The default constant scheme is preferable when positivity
+   is important. Check the signed source and refine the kinetic pitch grid
+   when testing linear reconstruction.
+
+For a convergence test, double ``scattering_resolution`` at fixed kinetic
+grids. For example, use the following call for the first refinement.
+
+.. code-block:: python
+
+   ds.eqsys.n_re.setBoltzmannQuadrature(scattering_resolution=80)
+
+The setting :math:`K` controls the spacing in scattering angle
+:math:`\alpha=\arccos\chi`. For resolved full Møller primaries, the local
+step before accounting for narrow polar cells is
+
+.. math::
+
+   h_\alpha = K^{-1} \max\left(\tfrac14,
+       \sqrt{\chi^2 + (1-\chi^2)\beta_{\max}(r)}\right).
+
+It is bounded by :math:`1/K` radian, including on coarse pitch grids.
+DREAM constructs each radial table separately. Its spacing approaches
+the cylindrical rule as the local field variation goes to zero.
+The narrower primary polar cell has angular width :math:`\delta`.
+The step is limited to :math:`\delta\min(1,40/K)` to keep neighbouring
+cones overlapping. Above the default resolution, doubling :math:`K`
+halves this limit too. Reducing :math:`K` below 40 may have little
+effect where the polar cell already limits the step.
+
+On a very fine forward pitch grid, a single narrow primary cell can
+introduce hundreds of contacts. For :math:`\delta < 1/160` radian,
+Full compares the sample counts of the linear and quadratic contact
+tables at the default resolution. It uses contacts only when they
+require fewer samples. Changing :math:`K` at fixed grids preserves
+this choice. For a slow Full table, DREAM reports progress after
+about ten seconds and then at one-minute intervals. To see the
+interpolation and sample count before each table starts, enable
+timing output with ``ds.output.setTiming(stdout=True)``.
+The interpolation in scattering angle is independent of the primary
+reconstruction selected by ``linear_pitch``.
+
+CH and RP split the table at **every** pitch-face contact at both field
+extrema, including contacts at the trapped boundary. In a constant
+field one interior sample per interval integrates each step exactly.
+In a varying field the contact intervals are further subdivided with
+points concentrated near their ends.
+
+A positive legacy ``nxi`` requests the previous quadratic contact mesh
+with ``nxi // 2`` base panels. Older files containing ``nxi=0`` use the
+new default. Calling ``setBoltzmannQuadrature()`` resets all quadrature
+settings. To switch an existing script to the new rule, remove ``nxi``
+and pass any other nondefault quadrature settings in the same call.
+
+Check the shape of the source near the runaway boundary as well as a
+moment sensitive to the runaway region. The total number of births is
+insensitive to redistribution errors. Increasing :math:`K` only refines
+the scattering table. Convergence of the field CDF, the two full-model
+quadrature orders and the kinetic grids must be checked separately.
+
+Boltzmann gain model
+********************
+
+The default is the full Møller gain (``BOLTZMANN_MODEL_FULL_MOLLER``).
+To use the finite-energy Chiu--Harvey approximation in Boltzmann avalanche
+mode, select
+
+.. code-block:: python
+
+   from DREAM.Settings.Equations.RunawayElectrons import BOLTZMANN_MODEL_CHIU_HARVEY
+
+   ds.eqsys.n_re.setBoltzmannModel(BOLTZMANN_MODEL_CHIU_HARVEY)
+
+The source replaces the incident pitch distribution at each momentum and
+radius by two field-aligned populations. Positive and negative passing
+primaries are assigned to :math:`\xi_{01}=+1` and :math:`\xi_{01}=-1`,
+respectively. The represented trapped population is split equally between
+the two poles. A cell containing more than one orbit type is split using
+their orbit measures, with the total weight fixed by the stored cell volume.
+The signs come from the primary distribution, independently of the electric
+field. The kinetic distribution still evolves on its original grid.
+
+CH is the **field-aligned primary limit**. At fixed primary momentum
+the two pole weights sum to the original inventory. The energy kernel,
+outgoing cutoff, half-energy boundary and flux integration over
+the receiving momentum cell are identical to the full calculation.
+Consequently the two models agree on the resolved birth rate at fixed
+primary distribution, even when their pitch profiles differ.
+
+Rosenbluth--Putvinski gain
+**************************
+
+Boltzmann RP takes the **infinite primary energy limit of CH**.
+Set :math:`v_1/c=1` and :math:`\chi=p/(\gamma+1)` and remove the
+half-energy bound. The pole distribution is integrated with the limiting
+flux over each outgoing momentum cell. To select this model, use
+
+.. code-block:: python
+
+   from DREAM.Settings.Equations.RunawayElectrons import BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI
+
+   ds.eqsys.n_re.setBoltzmannModel(BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI)
+   ds.eqsys.n_re.setAvalanchePrimaryThreshold(0.8)
+
+Set a finite positive primary threshold, ``p_re``, in units of
+:math:`m_e c`. There is no default. Resolved incident electrons contribute
+above this threshold, including a fraction of a cell when the threshold
+cuts through it. Each counted electron contributes to the full
+infinite-energy spectrum. The outgoing cutoff is still ``pCutAvalanche``.
+
+The resolved primary density uses the Chiu--Harvey passing/trapped pole split.
+It is added to the common off-grid source described below. The threshold
+applies only to resolved primaries; it is neither required nor used by the
+full Møller and Chiu--Harvey models.
+
+DREAM tabulates the two resulting spectra on grid rebuilds. Only their
+densities change between time steps. To isolate the infinite-energy
+approximation, compare identical incident populations above the chosen
+threshold and subtract the common off-grid contribution. A threshold
+that excludes populated cells changes the primary inventory as well.
+The separate ``AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI`` keeps its legacy
+source and does not use these Boltzmann settings.
+
+.. _ds-eqsys-n_re-boltzmann-external:
+
+Common off-grid population
+**************************
+
+Every Boltzmann model uses the same positive-pole, infinite-energy RP gain
+for primaries above the outermost kinetic grid. Its density is
+
+.. math::
+
+   n_{\mathrm{ext}} = \max\!\left(0, n_{\mathrm{re}}^{\mathrm{prev}}
+      - \int f_{\mathrm{re}}^{\mathrm{prev}}\,\mathrm{d}^3p\right),
+
+with the integral omitted when the runaway grid is disabled. The full
+runaway-grid inventory is subtracted, including electrons below the RP
+primary threshold. Both quantities use the previous integration step.
+The target density ``n_tot`` is evaluated at the current step.
+
+The entire off-grid population contributes at :math:`\xi_{01}=+1`,
+independently of the electric field. This is a fixed forward-beam closure;
+changing the sign of the field does not rotate that population. Resolved
+CH and RP primaries retain their two-pole split. At least one kinetic
+p-xi grid is required, and an enabled runaway grid must evolve its distribution.
+
+The common spectrum supplies births on both kinetic grids and above the
+outermost momentum face. Births on the runaway grid and beyond it enter
+``n_re`` exactly once. Hot-tail-grid births enter ``n_re`` through the
+existing inter-grid or outer-boundary flux. The particle-source balance
+includes all of these births with the same primary density and spectrum.
+
+This source is a gain term. The legacy matching to an analytic growth or
+decay rate in subcritical fields is no longer used by Boltzmann models.
+The upper boundary is unchanged: there is no new two-way transfer or
+slowing-down model for the off-grid population. The separate legacy
+``AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI`` retains its existing behavior.
+
+Boltzmann diagnostics
+*********************
+
+For every Boltzmann model, the optional kinetic quantities are:
+
+* ``hottail/C_boltz`` and ``runaway/C_boltz``: the **total** gain from resolved
+  and off-grid primaries.
+* ``hottail/C_boltz_external`` and ``runaway/C_boltz_external``: the part
+  produced by off-grid primaries alone. Subtract it from ``C_boltz`` to
+  recover the resolved-primary gain, including in RP mode.
+* ``S_ava``: retained as an alias for ``C_boltz_external`` in Boltzmann mode.
+  Its legacy RP meaning is unchanged outside Boltzmann mode.
+
+The fluid quantities ``n_ava_external`` and ``n_ava_external_raw`` record
+the previous-step off-grid density used by the source and its value before
+the nonnegative floor, respectively. ``n_ava_primary`` is available in RP
+mode only and includes its admitted resolved primaries. These are source
+weights, not current-time population histories. ``gammaAvaAboveGrid`` is
+the direct birth rate above the outermost kinetic face, excluding boundary
+flux. For RP it includes both admitted resolved and off-grid parents;
+for full Møller and CH, only off-grid parents can produce such births.
 
 
 Dreicer

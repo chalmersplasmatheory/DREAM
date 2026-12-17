@@ -1,6 +1,8 @@
 # Settings for the runaway electron density
 import warnings
 
+from numbers import Real
+
 import numpy as np
 from scipy.integrate import quad
 from . EquationException import EquationException
@@ -28,6 +30,11 @@ AVALANCHE_MODE_FLUID = 2
 AVALANCHE_MODE_FLUID_HESSLOW = 3
 AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI = 4
 AVALANCHE_MODE_BOLTZMANN = 5
+
+BOLTZMANN_MODEL_FULL_MOLLER = 1
+BOLTZMANN_MODEL_CHIU_HARVEY = 2
+BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI = 3
+BOLTZMANN_SCATTERING_RESOLUTION = 40
 
 COMPTON_MODE_NEGLECT = 1
 COMPTON_MODE_FLUID   = 2
@@ -107,6 +114,8 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         self.Eceff     = Eceff
         self.pCutAvalanche = pCutAvalanche
         self.setBoltzmannQuadrature()
+        self.setBoltzmannModel(BOLTZMANN_MODEL_FULL_MOLLER)
+        self.avalanche_primary_threshold = None
         self.tritium   = tritium
         self.hottail   = hottail
         self.negative_re = False
@@ -195,21 +204,73 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
     def _quadratureInteger(name, value, minimum):
         if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < minimum:
             raise EquationException(f"n_re: Boltzmann {name} must be an integer >= {minimum}.")
+        if name == "nxi" and value == 1:
+            raise EquationException("n_re: Boltzmann nxi must be zero or at least two.")
         return int(value)
 
 
-    def setBoltzmannQuadrature(self, poloidal=8, pitch=4, nxi=80):
-        """Set Gauss orders per contact panel and scattering-cosine table size.
-
-        ``poloidal`` and ``pitch`` must be >=1; ``nxi`` must be >=2.
-        Increasing these resolves angular quadrature/interpolation, while
-        momentum and pitch distribution resolution are controlled by the grids.
+    def setBoltzmannQuadrature(
+        self, poloidal=8, pitch=8, nxi=0, cdf_nodes=257, *,
+        scattering_resolution=BOLTZMANN_SCATTERING_RESOLUTION, linear_pitch=False
+    ):
         """
-        # Validate all arguments before changing any setting.
+        Set the quadrature for the momentum-cell integrated Boltzmann gain.
+
+        :param int scattering_resolution: Inverse maximum scattering angle
+            step in radians. Start at 40 and double it at fixed kinetic
+            grids. Full accounts for the width of the polar cells when
+            selecting the table. The choice is fixed during refinement.
+            CH and RP always split at every pole contact. Their integrals
+            in a constant field are exact for any resolution.
+        :param bool linear_pitch: Experimental conservative piecewise-linear
+            primary pitch reconstruction for full Møller. Can give signed
+            sources for under-resolved distributions. CH and RP ignore it.
+        :param int poloidal: Full Møller Gauss order in field probability.
+        :param int pitch: Full Møller Gauss order in local incident pitch.
+        :param int cdf_nodes: Number of samples in the magnetic field CDF.
+        :param int nxi: Compatibility with earlier settings. A positive
+            value selects the old quadratic contact budget.
+        """
         values = {name: self._quadratureInteger(name, value, minimum)
                   for name, value, minimum in (("poloidal", poloidal, 1),
-                                               ("pitch", pitch, 1), ("nxi", nxi, 2))}
+                                               ("pitch", pitch, 1), ("cdf_nodes", cdf_nodes, 2))}
+        resolution = self._quadratureInteger("scattering_resolution", scattering_resolution, 1)
+        nxi = self._quadratureInteger("nxi", nxi, 0)
+        if nxi:
+            if resolution != BOLTZMANN_SCATTERING_RESOLUTION:
+                raise EquationException("n_re: remove legacy nxi to set scattering_resolution.")
+            values["nxi"] = nxi
+        else:
+            values["scattering_resolution"] = resolution
+        if not isinstance(linear_pitch, (bool, np.bool_)):
+            raise EquationException("n_re: linear_pitch must be a boolean.")
+        if linear_pitch:
+            values["linear_pitch"] = True
         self.boltzmann = values
+
+
+    def setBoltzmannModel(self, model):
+        """Select the resolved-primary gain: full Møller, CH or RP.
+
+        Every model uses the same positive-pole, infinite-energy gain for
+        off-grid primaries. This closure does not describe their slowing down.
+        """
+        if (isinstance(model, (bool, np.bool_)) or not isinstance(model, (int, np.integer))
+            or model not in (BOLTZMANN_MODEL_FULL_MOLLER, BOLTZMANN_MODEL_CHIU_HARVEY,
+                             BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI)):
+            raise EquationException(
+                "n_re: Boltzmann model must be BOLTZMANN_MODEL_FULL_MOLLER, "
+                "BOLTZMANN_MODEL_CHIU_HARVEY or BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI."
+            )
+        self.boltzmann_model = int(model)
+
+
+    def setAvalanchePrimaryThreshold(self, p_re):
+        """Set the minimum resolved primary momentum in units of m_e*c for Boltzmann RP."""
+        if (isinstance(p_re, (bool, np.bool_)) or not isinstance(p_re, Real)
+            or not np.isfinite(p_re) or p_re <= 0):
+            raise EquationException("n_re: Avalanche primary threshold must be finite and positive.")
+        self.avalanche_primary_threshold = float(p_re)
 
 
     def setAvalanche(self, avalanche, pCutAvalanche=0):
@@ -381,8 +442,18 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         # Older settings files have no quadrature group. Restore defaults even
         # when loading into an object previously configured at another order.
         boltzmann = data.get('boltzmann', {})
-        self.setBoltzmannQuadrature(**{name: scal(boltzmann.get(name, default))
-            for name, default in (("poloidal", 8), ("pitch", 4), ("nxi", 80))})
+        keys = ("poloidal", "pitch", "cdf_nodes", "scattering_resolution", "nxi")
+        linear = scal(boltzmann.get('linear_pitch', False))
+        if linear not in (0, 1):
+            raise EquationException("n_re: invalid stored linear_pitch flag.")
+        self.setBoltzmannQuadrature(
+            linear_pitch=bool(linear), **{k: scal(boltzmann[k]) for k in keys if k in boltzmann}
+        )
+        self.setBoltzmannModel(scal(boltzmann.get('model', BOLTZMANN_MODEL_FULL_MOLLER)))
+        if 'p_re' in boltzmann:
+            self.setAvalanchePrimaryThreshold(scal(boltzmann['p_re']))
+        else:
+            self.avalanche_primary_threshold = None
 
         if 'pCutAvalanche' in data:
             self.pCutAvalanche = data['pCutAvalanche']
@@ -446,7 +517,7 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
             'dreicer': self.dreicer,
             'Eceff': self.Eceff,
             'pCutAvalanche': self.pCutAvalanche,
-            'boltzmann': dict(self.boltzmann),
+            'boltzmann': dict(self.boltzmann, model=self.boltzmann_model),
             'transport': self.transport.todict(),
             'tritium': self.tritium,
             'hottail': self.hottail,
@@ -456,6 +527,8 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
             'lcfs_psi_edge_t0': self.lcfs_psi_edge_t0,
             'extrapolateDreicer': self.extrapolateDreicer
         }
+        if self.avalanche_primary_threshold is not None:
+            data['boltzmann']['p_re'] = self.avalanche_primary_threshold
         if self.compton != COMPTON_MODE_NEGLECT:
             data['compton'] = {
                 'mode': self.compton, 
@@ -492,8 +565,14 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         """
         Verify that the settings of this unknown are correctly set.
         """
-        for name, minimum in (("poloidal", 1), ("pitch", 1), ("nxi", 2)):
-            self._quadratureInteger(name, self.boltzmann[name], minimum)
+        self.setBoltzmannModel(self.boltzmann_model)
+        self.setBoltzmannQuadrature(**self.boltzmann)
+        if self.avalanche_primary_threshold is not None:
+            self.setAvalanchePrimaryThreshold(self.avalanche_primary_threshold)
+        if self.boltzmann_model == BOLTZMANN_MODEL_ROSENBLUTH_PUTVINSKI and self.avalanche_primary_threshold is None:
+            raise EquationException(
+                "n_re: Boltzmann RP requires setAvalanchePrimaryThreshold(p_re)."
+            )
 
         if type(self.avalanche) != int:
             raise EquationException("n_re: Invalid value assigned to 'avalanche'. Expected integer.")

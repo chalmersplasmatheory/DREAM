@@ -15,6 +15,9 @@ class MollerDeltaAngleKernel : public UnitTest {
     bool CheckMDK_KinematicEdgeCases();
     bool CheckMDK_IsotropicAndDipoleMoments();
     bool CheckMDK_GridRebuilt();
+    bool CheckMDK_ChiuHarveyNarrowCells();
+    bool CheckMDK_CellIntegratedHierarchy();
+    bool CheckMDK_GroupedSource();
     virtual bool Run(bool) override;
 };
 
