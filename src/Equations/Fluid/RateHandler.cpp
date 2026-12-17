@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include "DREAM/Constants.hpp"
+#include "DREAM/IO.hpp"
 
 
 using namespace DREAM;
@@ -307,8 +308,16 @@ void RateHandler::AddMolecularReactionRates(
         molecularReactions.push_back(reaction);
     }
 
-    printf(
-        "RateHandler: Added %zu molecular reactions.\n",
+    // Every reaction enabled in Python must exist in the compiled RateData.cpp
+    if (molecularReactions.size() != enabledReactionNames.size())
+        throw FVM::FVMException(
+            "RateHandler: %zu molecular reactions were enabled, but only %zu of them exist in the "
+            "compiled rate data. Rebuild DREAM after changing MolecularReactionData.py.",
+            enabledReactionNames.size(), molecularReactions.size()
+        );
+
+    DREAM::IO::PrintInfo(
+        "RateHandler: Added %zu molecular reactions.",
         molecularReactions.size());
 
 }
@@ -349,7 +358,7 @@ MolecularRateInterpolator *RateHandler::GetMolecularRateByName(
             rateName, r.logn.size(), r.logT.size(),
             r.logn.data(), r.logT.data(), r.coeff.data()
         };
-        printf("RateHandler: Using user-supplied rate for '%s'.\n", rateName);
+        DREAM::IO::PrintInfo("RateHandler: Using user-supplied rate for '%s'.", rateName);
         return new MolecularRateInterpolator(&rate);
     }
 

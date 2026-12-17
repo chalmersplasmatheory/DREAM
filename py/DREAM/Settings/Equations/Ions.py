@@ -313,6 +313,11 @@ class Ions(UnknownQuantity):
             if all_reactants_exist:
                 self.enabled_reaction_names.append(reaction["name"])
 
+        if not self.enabled_reaction_names:
+            print("Warning: enableReactions(): No molecular reactions were enabled, since no reaction has all "
+                  "its reactants among the ion species. Note that only the ion species added with addIon() "
+                  "or addMolecule() before enableReactions() is called are considered.")
+
     def addRequiredSpecies(self, reactions):
         """
         Add all species required by reactions with available reactants.
@@ -387,9 +392,17 @@ class Ions(UnknownQuantity):
         :param n:         Density grid [m^-3], strictly increasing.
                           If not given, the rate is independent of density.
         """
-        names = [r["name"] for r in reaction_data.MOLECULAR_REACTIONS]
-        if name not in names:
+        reaction = None
+        for r in reaction_data.MOLECULAR_REACTIONS:
+            if r["name"] == name:
+                reaction = r
+        if reaction is None:
             raise EquationException(f"Unknown molecular reaction '{name}'.")
+
+        if T is not None and reaction["temperature_input"]["kind"] == "none":
+            raise EquationException(f"Rate '{name}': The reaction does not depend on temperature, so 'T' cannot be given.")
+        if n is not None and reaction["density_input"]["kind"] == "none":
+            raise EquationException(f"Rate '{name}': The reaction does not depend on density, so 'n' cannot be given.")
 
 
         rate = np.asarray(rate, dtype=float)
@@ -405,7 +418,7 @@ class Ions(UnknownQuantity):
 
         if rate.shape != (T.size, n.size):
             raise EquationException(f"Rate '{name}': 'rate' must have shape (nT, nn) = ({T.size}, {n.size}), but has shape {rate.shape}.")
-        if T.size < 2 or np.any(np.diff(T) <= 0) or np.any(np.diff(n) <= 0):
+        if T.size < 2 or n.size < 2 or np.any(np.diff(T) <= 0) or np.any(np.diff(n) <= 0):
             raise EquationException(f"Rate '{name}': 'T' and 'n' must be strictly increasing with at least two points.")
         if np.any(T <= 0) or np.any(n <= 0) or np.any(rate <= 0):
             raise EquationException(f"Rate '{name}': 'T', 'n' and 'rate' must be positive (interpolation is done in log10).")
@@ -1463,6 +1476,26 @@ class Ions(UnknownQuantity):
 
         if (self.ionization != IONIZATION_MODE_FLUID) and (self.ionization != IONIZATION_MODE_KINETIC) and (self.ionization != IONIZATION_MODE_KINETIC_APPROX_JAC) and (self.ionization != IONIZATION_MODE_FLUID_RE):
             raise EquationException("ions: Invalid ionization mode: {}.".format(self.ionization))
+
+        if self.user_rates and not self.reactions_enabled:
+            print(f"Warning: ions: User-supplied rates were given for {', '.join(self.user_rates)}, "
+                  "but no molecular reactions are enabled, so they are not used.")
+
+        # Molecules only change charge state through the molecular reactions
+        molecules = [ion.getName() for ion in self.ions if ion.molecule_mass > 0]
+        if molecules and not self.reactions_enabled:
+            print(f"Warning: ions: No molecular reactions are enabled, so the molecules {', '.join(molecules)} "
+                  "are never ionized, recombined or dissociated. Call enableReactions() to include them.")
+
+        # A neutral population needs a temperature, otherwise the rates that
+        # depend on it are zero
+        if self.typeTn == IONS_T_N_INCLUDE:
+            for ion in self.ions:
+                if np.any(ion.n[0] > 0) and not np.any(ion.getNeutralTemperature() > 0):
+                    raise EquationException(
+                        f"ions: The neutral temperature is enabled, but no initial neutral temperature 'Tn' "
+                        f"was given for '{ion.getName()}', which has neutrals. Give 'Tn' in addIon()/addMolecule()."
+                    )
 
 
     def getFreeElectronDensity(self, t=0):
