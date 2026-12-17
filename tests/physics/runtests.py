@@ -25,6 +25,7 @@ from amperefaraday import amperefaraday
 from code_conductivity import code_conductivity
 from code_runaway import code_runaway
 from code_synchrotron import code_synchrotron
+from eqdsk_luke import eqdsk_luke
 from numericmag import numericmag
 from particle_balance import particle_balance
 from trapping_conductivity import trapping_conductivity
@@ -37,6 +38,7 @@ TESTS = [
     'code_conductivity',
     'code_runaway',
     'code_synchrotron',
+    'eqdsk_luke',
     'numericmag',
     'particle_balance',
     'trapping_conductivity',
