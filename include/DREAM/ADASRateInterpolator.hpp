@@ -31,6 +31,8 @@ namespace DREAM {
         //gsl_spline2d **splines;
         gsl_interp2d **interp_c, **interp_l;
 
+        real_t EvalLog(gsl_interp2d*, const len_t, const real_t, const real_t);
+
     public:
         ADASRateInterpolator(
             const len_t, const len_t, const len_t,
@@ -44,6 +46,12 @@ namespace DREAM {
 
         real_t Eval_deriv_n(const len_t Z0, const real_t n, const real_t T);
         real_t Eval_deriv_T(const len_t Z0, const real_t n, const real_t T);
+
+        // Table axes: logarithms (base 10) of density and temperature
+        len_t GetNn() const { return this->nn; }
+        len_t GetNT() const { return this->nT; }
+        const real_t *GetLogn() const { return this->logn; }
+        const real_t *GetLogT() const { return this->logT; }
     };
 }
 

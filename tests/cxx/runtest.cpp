@@ -17,6 +17,7 @@
 #include "UnitTest.hpp"
 
 // Tests
+#include "tests/DREAM/ADASRates.hpp"
 #include "tests/DREAM/AvalancheSourceRP.hpp"
 #include "tests/DREAM/BoundaryFlux.hpp"
 #include "tests/DREAM/IonRateEquation.hpp"
@@ -47,6 +48,7 @@ void add_test(UnitTest *t) {
 	tests.push_back(t);
 }
 void init() {
+    add_test(new DREAMTESTS::_DREAM::ADASRates("dream/adasrates"));
     add_test(new DREAMTESTS::_DREAM::AvalancheSourceRP("dream/avalanche"));
     add_test(new DREAMTESTS::_DREAM::BoundaryFlux("dream/boundaryflux"));
     add_test(new DREAMTESTS::_DREAM::IonRateEquation("dream/ionrateequation"));

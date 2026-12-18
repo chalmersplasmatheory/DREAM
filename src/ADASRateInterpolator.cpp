@@ -3,6 +3,7 @@
  * rate coefficients.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <gsl/gsl_interp.h>
 #include <gsl/gsl_interp2d.h>
@@ -85,27 +86,55 @@ real_t ADASRateInterpolator::Eval(const len_t Z0, const real_t n, const real_t T
         return 0;
 
     const len_t idx = (shiftZ0 ? Z0-1 : Z0);
-    const len_t stride = this->nn*this->nT;
     const real_t lT = log10(T);
     const real_t ln = log10(n);
 
     // coeff = 10^ADASDATA
-    gsl_interp2d *spln;
-    if (ln < this->logn[0] || lT < this->logT[0] || ln > this->logn[this->nn-1] || lT > this->logT[this->nT-1])
-        spln = this->interp_l[idx];
-    else
-        spln = this->interp_c[idx];
+    const real_t lnMin = this->logn[0], lnMax = this->logn[this->nn-1];
+    const real_t lTMin = this->logT[0], lTMax = this->logT[this->nT-1];
+    const bool inside = (ln >= lnMin && ln <= lnMax && lT >= lTMin && lT <= lTMax);
 
-    return exp(LN10 * gsl_interp2d_eval_extrap(
+    // Inside the table, or with bilinear interpolation everywhere
+    if (inside || this->interp_l[idx] == this->interp_c[idx])
+        return exp(LN10 * this->EvalLog(this->interp_c[idx], idx, ln, lT));
+
+    // Outside the table, extrapolate linearly (with the bilinear
+    // interpolation) from the value of the main interpolation on the table
+    // boundary. Switching to the bilinear interpolation directly would make
+    // the coefficient jump at the boundary, wherever the two interpolations
+    // differ, which can stop the Newton solver from converging.
+    const real_t lnc = std::min(std::max(ln, lnMin), lnMax);
+    const real_t lTc = std::min(std::max(lT, lTMin), lTMax);
+
+    return exp(LN10 * (
+        this->EvalLog(this->interp_c[idx], idx, lnc, lTc)
+        + this->EvalLog(this->interp_l[idx], idx, ln, lT)
+        - this->EvalLog(this->interp_l[idx], idx, lnc, lTc)
+    ));
+}
+
+/**
+ * Evaluate the logarithm (base 10) of the coefficient with the given
+ * interpolation object.
+ *
+ * spln: Interpolation object to use.
+ * idx:  Index of the coefficient in the data table.
+ * ln:   Logarithm (base 10) of the density.
+ * lT:   Logarithm (base 10) of the temperature.
+ */
+real_t ADASRateInterpolator::EvalLog(
+    gsl_interp2d *spln, const len_t idx, const real_t ln, const real_t lT
+) {
+    return gsl_interp2d_eval_extrap(
         // GSL interpolation 2D object
         spln,
         // Input data
-        this->logn, this->logT, this->data+idx*stride,
+        this->logn, this->logT, this->data+idx*this->nn*this->nT,
         // Point to evaluate data in
         ln, lT,
         // Accelerator objects (for quicker table lookup)
         this->nacc[idx], this->Tacc[idx]
-    ));
+    );
 }
 
 real_t ADASRateInterpolator::Eval_deriv_n(const len_t Z0, const real_t n, const real_t T) {
