@@ -40,7 +40,7 @@ jobs:
       # Install dependencies
       - name: Install Ubuntu packages
         working-directory: ${{ github.workspace }}
-        run: sudo apt-get -y install libgsl-dev libhdf5-dev libmpich-dev liblapack-dev libblas-dev patchelf cmake
+        run: sudo apt-get -y install libgsl-dev libhdf5-dev liblapack-dev libblas-dev patchelf cmake
 
       # Set up Python
       #- name: Setup Python 3
