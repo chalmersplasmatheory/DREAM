@@ -196,16 +196,21 @@ void SimulationGenerator::ConstructEquation_n_re(
         oqty_terms
     );
     if(hasTransport) {
-        // If 'f_re' is enabled, the user should disable transport
-        // for 'n_re' as it will be included automatically.
-        if (transport_fre != nullptr)
-            DREAM::IO::PrintWarning(
-                DREAM::IO::WARNING_INCONSISTENT_RE_TRANSPORT,
-                "Inconsistent runaway transport settings are used. When 'f_re' "
-                "is radially transported, no transport should be applied to "
-                "'n_re' as this is handled automatically."
+        // When 'f_re' is solved kinetically, the runaways must be
+        // transported through 'f_re', and the transport of 'f_re' is added
+        // to 'n_re' automatically (below). Transport of 'n_re' itself would
+        // move the runaway density but not 'f_re' and the runaway current,
+        // and 'n_re' would no longer be the density of 'f_re'.
+        const bool kineticRE = eqsys->HasRunawayGrid() &&
+            (enum OptionConstants::uqty_distribution_mode)s->GetInteger("eqsys/f_re/mode")
+                != OptionConstants::UQTY_DISTRIBUTION_MODE_PRESCRIBED;
+        if (kineticRE)
+            throw SettingsException(
+                "n_re: Transport is set for 'n_re' while 'f_re' is solved "
+                "kinetically. Set the transport for 'f_re' instead; the "
+                "corresponding transport of 'n_re' is then added automatically."
             );
-        
+
         desc_sources += " + transport";
 
         SetAdvectionInterpolation_n_re(Op_nRE, s, id_n_re);
@@ -222,6 +227,26 @@ void SimulationGenerator::ConstructEquation_n_re(
 
         desc_sources += " - f_re transport";
         eqsys->SetOperator(id_n_re, id_f_re, Op_fRE);
+
+        // The explicit S_particle (constructed together with f_hot, before
+        // f_re) must also account for the runaways transported with f_re
+        if (HasExplicitParticleSource(eqsys, s)) {
+            const len_t id_Sp = eqsys->GetUnknownID(OptionConstants::UQTY_S_PARTICLE);
+            FVM::Operator *Op_Sp_fRE = new FVM::Operator(fluidGrid);
+            Op_Sp_fRE->AddTerm(
+                new KineticEquationTermIntegratedOverMomentum(
+                    fluidGrid, runawayGrid,
+                    ConstructTransportOperator_f(
+                        s, "eqsys/f_re", eqsys, id_f_re, runawayGrid,
+                        eqsys->GetRunawayGridType()
+                    ),
+                    id_f_re, eqsys->GetUnknownHandler()
+                )
+            );
+
+            const std::string desc_Sp = eqsys->GetEquation(id_Sp)->GetDescription() + " - f_re transport";
+            eqsys->SetOperator(id_Sp, id_f_re, Op_Sp_fRE, desc_Sp);
+        }
     }
 
     if (!desc_sources.compare(""))
