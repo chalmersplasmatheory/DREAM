@@ -187,10 +187,8 @@ class IonSpecies:
         else:
             raise EquationException("ion_species: '{}': Unrecognized ion type: {}.".format(self.name, ttype))
 
-        self.T = self.setTemperature(T)
-        self.Tn = self.setTemperature(Tn)
-
         self.setTemperature(T)
+        self.setTemperature(Tn, neutral=True)
 
         # Initialize diffusion
         self.setChargedDiffusion(
@@ -243,9 +241,10 @@ class IonSpecies:
         )
 
 
-    def setTemperature(self, T):
+    def setTemperature(self, T, neutral=False):
         """
-        Sets the ion temperature from an input value `T`.
+        Sets the ion temperature (or the neutral temperature, if
+        ``neutral=True``) from an input value `T`.
         For scalar T, sets a uniform radial profile,
         otherwise requires the T profile to be given on the
         `r` grid which is provided to the IonSpecies constructor.
@@ -261,7 +260,11 @@ class IonSpecies:
         elif T.shape[1] != np.size(self.r):
              raise EquationException("ion_species: '{}': Invalid dimensions of initial ion temperature T: {}x{}. Expected {}x{}."
                 .format(self.name, T.shape[0], T.shape[1], 1, np.size(self.r)))
-        self.T = T
+
+        if neutral:
+            self.Tn = T
+        else:
+            self.T = T
 
 
 
