@@ -3,6 +3,7 @@
  * distribution function.
  */
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <gsl/gsl_sf_bessel.h>
@@ -108,8 +109,7 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     const auto particleSource = static_cast<OptionConstants::eqterm_particle_source_mode>(
         s->GetInteger(MODULENAME "/particleSource")
     );
-    const bool explicitParticleSource =
-        collfreqModeFull && particleSource == OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT;
+    const bool explicitParticleSource = HasExplicitParticleSource(eqsys, s);
     FVM::Operator *transport_fhot = nullptr;
     FVM::Operator *eqn = ConstructEquation_f_general(
         s, MODULENAME, eqsys, id_f_hot, hottailGrid, eqsys->GetHotTailGridType(),
@@ -285,6 +285,21 @@ void SimulationGenerator::ConstructEquation_f_hot_prescribed(
 }
 
 /**
+ * Returns true if S_particle is given by the explicit model
+ * (see 'ConstructEquation_S_particle_explicit()').
+ */
+bool SimulationGenerator::HasExplicitParticleSource(EquationSystem *eqsys, Settings *s) {
+    const bool collfreqModeFull =
+        s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
+    const auto particleSource = static_cast<OptionConstants::eqterm_particle_source_mode>(
+        s->GetInteger(MODULENAME "/particleSource")
+    );
+
+    return eqsys->HasHotTailGrid() && collfreqModeFull
+        && particleSource == OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT;
+}
+
+/**
  * Build the equation for S_particle, which contains the rate at which the total local free electron density changes
  * (i.e. by ionization, transport of hot electrons, runaway sources).
  * Uses the implicit method, where the source amplitude is indirectly set by requiring
@@ -412,16 +427,19 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(
             DREAM::IO::PrintWarning(
                 DREAM::IO::WARNING_TRITIUM_GENERATION_INVALID,
                 "Momentum limit of hot-tail grid (%.2f) is lower than upper "
-                "limit for momentum of tritium beta decay (%.2f), causing the "
-                "tritium generation mechanism to be underestimated.", pMax, pLimTritium
+                "limit for momentum of tritium beta decay (%.2f). The electrons "
+                "created above the hot-tail grid are added directly to n_re.", pMax, pLimTritium
             );
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic tritium source only implemented for p-xi grid.");
         
+        // Electrons created above the hot-tail grid are counted by the
+        // fluid tritium source (added with the runaway sources below)
+        const real_t pUpper = std::min(pMax, pLimTritium);
         const len_t *ti = eqsys->GetIonHandler()->GetTritiumIndices();
         for(len_t iT=0; iT<eqsys->GetIonHandler()->GetNTritiumIndices(); iT++){
             Op_Ni->AddTerm(
-                new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pLimTritium, unknowns, eqsys->GetIonHandler(), ti[iT], -1.0)
+                new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pUpper, unknowns, eqsys->GetIonHandler(), ti[iT], -1.0)
             );
         }
 
