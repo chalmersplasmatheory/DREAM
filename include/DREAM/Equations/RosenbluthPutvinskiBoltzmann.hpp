@@ -24,6 +24,7 @@ public:
         len_t scatteringResolution = MollerScatteringGrid::DEFAULT_RESOLUTION
     );
 
+    void UseTrialPrimary() { trialPrimary = true; }
     void RebuildPrimaryDensities(FVM::UnknownQuantityHandler *unknowns);
     void GridRebuilt();
 
@@ -57,6 +58,7 @@ private:
     std::array<std::array<std::vector<real_t>, 2>, 2> source;
     std::array<real_t, 5> production{};
     real_t previousTime;
+    bool trialPrimary = false;
     bool densitiesValid = false;
 
     void BuildSource(Region, const FVM::Grid *);

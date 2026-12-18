@@ -5,6 +5,7 @@
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/OtherQuantityHandler.hpp"
 #include "DREAM/PostProcessor.hpp"
+#include "DREAM/Solver/SolverAvalanche.hpp"
 #include "DREAM/Settings/Settings.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
 
@@ -72,6 +73,10 @@ EquationSystem *SimulationGenerator::ConstructEquationSystem(
     EquationSystem *eqsys = new EquationSystem(scalarGrid, fluidGrid, ht_type, hottailGrid, re_type, runawayGrid, s);
     struct OtherQuantityHandler::eqn_terms *oqty_terms = new OtherQuantityHandler::eqn_terms;
 
+    const bool stationary = s->GetInteger("solver/type") == OptionConstants::SOLVER_TYPE_AVALANCHE;
+    if (stationary)
+        SolverAvalanche::ValidateSettings(eqsys, s);
+
     // Timing information
     eqsys->SetTiming(s->GetBool("output/timingstdout"), s->GetBool("output/timingfile"));
 
@@ -99,7 +104,8 @@ EquationSystem *SimulationGenerator::ConstructEquationSystem(
     // in order to build them)
 
     // Construct the time stepper
-    ConstructTimeStepper(eqsys, s);
+    if (!stationary)
+        ConstructTimeStepper(eqsys, s);
 
     // Construct solver (must be done after processing equation system,
     // since we need to know which unknowns are "non-trivial",

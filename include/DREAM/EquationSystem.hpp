@@ -235,7 +235,8 @@ namespace DREAM {
             this->initializer->SetIonHandler(ih);
         }
         void SetOtherQuantityHandler(OtherQuantityHandler *oqh) { this->otherQuantityHandler = oqh; }
-        void SetSolver(Solver*);
+        Solver *GetSolver() const { return solver; }
+        void SetSolver(Solver*, std::vector<len_t> subset={});
         void SetTimeStepper(TimeStepper *ts) { this->timestepper = ts; }
         void SetSimulation(Simulation *sim) { this->simulation = sim; }
 		void AddRunawaySourceTermHandler(RunawaySourceTermHandler *rsth) { this->rsths.push_back(rsth); }

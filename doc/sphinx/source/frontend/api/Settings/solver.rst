@@ -2,10 +2,8 @@
 
 Solver
 ======
-The *solver* is the part of the code that is responsible for solving a given
-system of non-linear equations, and thereby computing the system state in the
-next time step. DREAM provides two different solvers, namely a linearly implicit
-solver as well as a regular Newton solver. In the discussion that follows, we
+DREAM offers two time-advancing solvers and a stationary avalanche solver.
+In the discussion that follows, we
 let :math:`\boldsymbol{F}(t,\boldsymbol{x(t)}) = 0` represent the non-linear
 equation system that must be solved to advance the system in time.
 
@@ -32,6 +30,81 @@ The available solver types are
 +---------------------+------------------------------+
 | ``NONLINEAR``       | The Newton solver            |
 +---------------------+------------------------------+
+| ``AVALANCHE``       | Stationary avalanche mode    |
++---------------------+------------------------------+
+
+.. _ds-avalanche-mode:
+
+Stationary avalanche modes
+--------------------------
+
+The experimental ``AVALANCHE`` solver finds a normalized distribution on a
+frozen plasma background. At fixed field it solves for the growth rate
+:math:`\Gamma` in :math:`f(t)=f(0)\exp(\Gamma t)`. At marginality it solves
+for the electric field yielding :math:`\Gamma=0`. These are spatial
+eigenproblems. Time discretization and the lagged time-step source are absent.
+
+Start from a numerical superthermal hot-tail calculation with one surface,
+a :math:`(p,\xi_0)` grid, prescribed temperature, ion charge states and
+positive electric field. Disable the runaway grid, additive seeds and radial
+transport. Choose Full Møller or Chiu–Harvey Boltzmann gain. A complete
+example is in ``examples/avalanche/steady.py``.
+
+.. code-block:: python
+
+   import DREAM.Settings.Solver as Solver
+   from DREAM import runiface
+
+   ds.other.clear()
+   ds.other.include('hottail/C_boltz')
+   ds.solver.setAvalancheMode(Solver.FIXED_FIELD, reservoir=Solver.EXTERNAL_RP)
+   ds.solver.tolerance.set(reltol=1e-8)
+   mode = runiface(ds, 'mode.h5')
+   print(mode.solver.growthRate, mode.solver.meanParallelVelocity())
+
+   ds.solver.setAvalancheMode(Solver.MARGINAL, reservoir=Solver.LOSS)
+   ds.eqsys.E_field.setPrescribedData(field_guess)
+   root = runiface(ds, 'marginal.h5')
+   print(root.solver.criticalField)
+
+The upper-boundary closure must be chosen explicitly.
+
+* ``EXTERNAL_RP`` evolves one external density fed by outgoing flux and
+  direct births beyond the grid. It supplies infinite-energy primaries and
+  is appropriate only for a growing mode.
+* ``LOSS`` discards particles beyond the grid. Use this same closure at and
+  on either side of marginality. Refine the upper momentum cutoff until the
+  threshold is insensitive to the escaping population.
+
+The solver uses the initial distribution as a shape guess. A zero guess
+starts with the upwind response to external primaries. For ``LOSS`` this
+auxiliary forcing disappears after the predictor. Each subsequent iteration
+evaluates the configured transport discretization and the full gain at the
+trial state. A decreasing shift stabilizes a sparse transport correction
+with two right-hand sides, one for the residual and one for the unknown
+rate or field. A scalar normalization condition determines the update.
+Choose PETSc LU or MKL PARDISO. With ``MKL_SCHUR`` the dense external row
+is treated separately when present.
+
+Inspect ``out.solver.residual``, ``shapeChange``, ``scalarChange``,
+``mirrorResidual``, ``reservoirResidual`` and ``negativeFraction``.
+The residual uses phase-space volume weights and the internal production
+normalization. A steady scalar alone is insufficient. Convergence identifies
+a branch, without certifying spectral dominance or accuracy under mesh
+refinement. Check different starting shapes, proximity to the threshold
+and sensitivity to the upper boundary. Failed solves return an error and
+do not publish a mode.
+
+The accepted output has one reference time. ``eqsys`` contains only
+``E_field``, ``f_hot`` and, with ``EXTERNAL_RP``, ``n_re``. Their combined
+beam density is normalized to :math:`1\,\mathrm{m}^{-3}`. The velocity in
+m/s includes the external contribution at :math:`c` and converts from the
+DREAM current convention using :math:`\langle B/B_{\min}\rangle`.
+``other.hottail.C_boltz`` and ``C_boltz_external`` are available at this
+normalization. ``grid.otherTimeIndex`` maps the diagnostic row to state zero.
+Ordinary outputs retain the convention of skipping the initial state.
+Use initial-value setters to reuse the shape. A normalized snapshot cannot
+serve as a physical restart.
 
 Linearly implicit solver
 ------------------------

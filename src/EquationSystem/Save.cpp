@@ -54,8 +54,8 @@ void EquationSystem::SaveSolverData(SFile *sf, const string& name) {
 	for (len_t i = 0; i < this->unknowns.Size(); i++)
 		unkn += this->unknowns.GetUnknown(i)->GetName() + ";";
 
-	for (len_t i = 0; i < nontrivial_unknowns.size(); i++)
-		nontriv += this->unknowns.GetUnknown(nontrivial_unknowns[i])->GetName() + ";";
+    for (len_t id : solver->GetNonTrivials())
+        nontriv += unknowns.GetUnknown(id)->GetName() + ";";
 
 	sf->WriteString(name + "/unknowns", unkn);
 	sf->WriteString(name + "/nontrivials", nontriv);

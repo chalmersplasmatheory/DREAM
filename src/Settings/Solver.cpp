@@ -1,11 +1,12 @@
 /**
- * Construct a time stepper object.
+ * Construct an equation system solver.
  */
 
 #include "DREAM/IO.hpp"
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
 #include "DREAM/Solver/Solver.hpp"
+#include "DREAM/Solver/SolverAvalanche.hpp"
 #include "DREAM/Solver/SolverLinearlyImplicit.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/UnknownQuantityEquation.hpp"
@@ -20,12 +21,15 @@ using namespace std;
 
 
 /**
- * Define options for the time stepper.
+ * Define options for the equation system solver.
  *
  * s: Settings object to define settings in.
  */
 void SimulationGenerator::DefineOptions_Solver(Settings *s) {
     s->DefineSetting(MODULENAME "/type", "Equation system solver type", (int_t)OptionConstants::SOLVER_TYPE_NONLINEAR);
+
+    s->DefineSetting(MODULENAME "/avalanche/mode", "Fixed field or marginal avalanche", (int_t)0);
+    s->DefineSetting(MODULENAME "/avalanche/reservoir", "High momentum closure", (int_t)0);
 
     s->DefineSetting(MODULENAME "/backupsolver", "Type of backup linear solver to use if the main linear solver fails", (int_t)OptionConstants::LINEAR_SOLVER_NONE);
     s->DefineSetting(MODULENAME "/linsolv", "Type of linear solver to use", (int_t)OptionConstants::LINEAR_SOLVER_LU);
@@ -67,6 +71,7 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
 
     Solver *solver;
+    vector<len_t> subset;
     switch (type) {
         case OptionConstants::SOLVER_TYPE_LINEARLY_IMPLICIT:
             solver = ConstructSolver_linearly_implicit(s, u, eqns, eqsys);
@@ -76,13 +81,20 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
 			solver = ConstructSolver_nonlinear(s, u, eqns, eqsys);
 			break;
 
+        case OptionConstants::SOLVER_TYPE_AVALANCHE: {
+            auto *mode = new SolverAvalanche(eqsys, s);
+            subset = mode->ActiveUnknowns();
+            solver = mode;
+            break;
+        }
+
         default:
             throw SettingsException(
                 "Unrecognized solver type: %d.", type
             );
     }
 
-    eqsys->SetSolver(solver);
+    eqsys->SetSolver(solver, subset);
     solver->SetCollisionHandlers(
         eqsys->GetHotTailCollisionHandler(),
         eqsys->GetRunawayCollisionHandler(),
@@ -94,6 +106,9 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     solver->SetBootstrap(eqsys->GetBootstrap());
 
     solver->SetIonHandler(eqsys->GetIonHandler());
+
+    if (solver->IsStationary())
+        return;
 
     solver->SetConvergenceChecker(LoadToleranceSettings(
         MODULENAME, s, eqns, u, solver->GetNonTrivials()

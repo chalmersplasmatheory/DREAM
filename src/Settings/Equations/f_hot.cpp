@@ -169,6 +169,10 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
             hottailGrid, hottailGrid, eqsys->GetUnknownHandler(), id_f_hot, kh->EnergyHotHot(),
             kh->AngleHotHot(), sourceSign
         );
+        if (s->GetInteger("solver/type") == OptionConstants::SOLVER_TYPE_AVALANCHE) {
+            oqty_terms->knock_on_general_hot_hot->UseTrialPrimary();
+            rp->UseTrialPrimary();
+        }
         Op_ntot->AddTerm(oqty_terms->knock_on_general_hot_hot);
 
         if (kh->HasHotRe()) {
