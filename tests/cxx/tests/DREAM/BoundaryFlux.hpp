@@ -9,6 +9,9 @@
 namespace DREAMTESTS::_DREAM {
     class BoundaryFlux : public UnitTest {
     private:
+        bool CheckTrappedRadialFlux(DREAM::FVM::Grid&, bool);
+        bool CheckRRTransmission();
+        bool CheckRadialRR(DREAM::FVM::Grid*, bool);
     public:
         BoundaryFlux(const std::string& s) : UnitTest(s) {}
 

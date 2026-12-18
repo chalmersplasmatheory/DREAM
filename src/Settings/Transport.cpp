@@ -9,6 +9,8 @@
 #include "DREAM/Equations/Fluid/RunawayTransportRechesterRosenbluth.hpp"
 #include "DREAM/Equations/Fluid/RunawayTransportRRAdaptiveMHDLike.hpp"
 #include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransmission.hpp"
+#include "DREAM/Equations/CollisionQuantityHandler.hpp"
 #include "DREAM/Equations/TransportPrescribed.hpp"
 #include "DREAM/Equations/Fluid/SvenssonTransport.hpp"
 #include "DREAM/Equations/TransportBC.hpp"
@@ -69,6 +71,9 @@ void SimulationGenerator::DefineOptions_Transport(
 		"0: the major radius of the radial grid, or 1 m in cylindrical geometry.",
 		(real_t)0.0
 	);
+    if (kinetic)
+        s->DefineSetting(mod + "/" + subname + "/reconstructtp",
+            "Reconstruct RR fluxes at the ends of passing intervals.", false);
 
 	// Adaptive MHD-like transport options
 	s->DefineSetting(
@@ -323,6 +328,15 @@ bool SimulationGenerator::ConstructTransportTerm(
     enum OptionConstants::eqterm_transport_bc bc =
         (enum OptionConstants::eqterm_transport_bc)s->GetInteger(path + "/boundarycondition");
 
+    if (kinetic && grid->HasTrappedPassingFaces() && !grid->HasRadialTrappedPassingFaces() &&
+        grid->HasTrapped() && (hasCoeff("ar", 4) || hasCoeff("drr", 4)))
+        DREAM::IO::PrintWarning(
+            DREAM::IO::WARNING_UNALIGNED_RADIAL_TRANSPORT,
+            "%s: Prescribed transport of trapped particles can favour one passing "
+            "direction on a centre-only pitch grid. Use setTrappedPassingFaces(radial=True) "
+            "to include both directions.", path.c_str()
+        );
+
     // Has advection?
     if (hasCoeff("ar", (kinetic?4:2))) {
         hasNonTrivialTransport = true;
@@ -392,6 +406,20 @@ bool SimulationGenerator::ConstructTransportTerm(
 
         hasNonTrivialTransport = true;
 
+        RechesterRosenbluthTransmission *transmission = nullptr;
+        if (kinetic && s->GetBool(path + "/reconstructtp")) {
+            const bool hot = (grid == eqsys->GetHotTailGrid());
+            if (momtype != OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+                !grid->HasRadialTrappedPassingFaces())
+                throw SettingsException("%s: RR transmission requires setTrappedPassingFaces(radial=True).",path.c_str());
+
+            auto *cqh = hot ? eqsys->GetHotTailCollisionHandler() : eqsys->GetRunawayCollisionHandler();
+            transmission = new RechesterRosenbluthTransmission(
+                grid, cqh->GetNuD(), eqsys->GetUnknownHandler(), s->GetBool(mod + "/fullIonJacobian")
+            );
+            oprtr->AddBoundaryCondition(transmission);
+        }
+
         FVM::Interpolator1D *dBB = LoadDataRT_intp(
             mod + "/" + subname, grid->GetRadialGrid(),
             s, "dBB", true      // true: dBB is defined on r flux grid
@@ -406,7 +434,7 @@ bool SimulationGenerator::ConstructTransportTerm(
         FVM::DiffusionTerm *dt;
         if (kinetic) { // Particle transport
             RechesterRosenbluthTransport *rrt = new RechesterRosenbluthTransport(
-                grid, momtype, dBB, qR0
+                grid, momtype, dBB, qR0, transmission
             );
             oprtr->AddTerm(rrt);
 

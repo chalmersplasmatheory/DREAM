@@ -192,6 +192,7 @@ namespace DREAM::FVM {
 
         void SetUnknownId(len_t id) {id_unknown = id;}
         void SetJacobianMode(OptionConstants::adv_jacobian_mode jac) {jac_mode = jac;}
+        adv_interpolation GetInterpolationMethod() const { return adv_i; }
         void SetInterpolationMethod(adv_interpolation intp) {
             adv_i = intp;
             SetNNZ(adv_i);

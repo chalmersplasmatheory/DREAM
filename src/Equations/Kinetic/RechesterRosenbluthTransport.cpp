@@ -14,6 +14,7 @@
 
 #include "DREAM/Constants.hpp"
 #include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransmission.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "FVM/UnknownQuantityHandler.hpp"
 
@@ -33,9 +34,8 @@ using namespace DREAM;
  */
 RechesterRosenbluthTransport::RechesterRosenbluthTransport(
     FVM::Grid *grid, enum OptionConstants::momentumgrid_type mgtype, FVM::Interpolator1D *dB_B,
-    const real_t qR0
-) : DiffusionTerm(grid), mgtype(mgtype), deltaBOverB(dB_B), qR0(qR0) {
-
+    const real_t qR0, RechesterRosenbluthTransmission *transmission
+) : DiffusionTerm(grid), mgtype(mgtype), deltaBOverB(dB_B), qR0(qR0), transmission(transmission) {
     SetName("RechesterRosenbluthTransport");
 }
 
@@ -91,6 +91,12 @@ void RechesterRosenbluthTransport::Rebuild(
                 Drr(ir,i,0) += D;
             } else {
                 for (len_t j = 0; j < np2; j++) {
+                    // Only replace the link between a passing and a trapped
+                    // centre. Ordinary passing links and both external faces
+                    // retain their original conductance.
+                    if (transmission && ir > 0 && ir < nr &&
+                        grid->IsTrapped(ir-1,i,j) != grid->IsTrapped(ir,i,j))
+                        continue;
                     real_t vpar=1;
                     if (mgtype == OptionConstants::MOMENTUMGRID_TYPE_PXI)
                         vpar = Constants::c * p1[i]*p2[j] / sqrt(1+p1[i]*p1[i]);
@@ -104,5 +110,7 @@ void RechesterRosenbluthTransport::Rebuild(
             }
 		}
 	}
-}
 
+    if (transmission)
+        transmission->AddCoefficients(*this,dB_B,qR0);
+}

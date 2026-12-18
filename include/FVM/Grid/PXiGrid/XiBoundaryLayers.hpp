@@ -21,6 +21,10 @@ namespace DREAM::FVM::PXiGrid {
             const len_t nr
         );
 
+        static std::vector<real_t> InsertFaces(
+            const std::vector<real_t>&, const real_t*, len_t, const real_t* = nullptr
+        );
+
         static std::vector<real_t> Insert(
             const std::vector<real_t>& xi_f, const real_t *xi0Trapped,
             const len_t nr, const real_t width

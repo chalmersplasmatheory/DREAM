@@ -20,6 +20,7 @@ namespace DREAMTESTS::FVM {
 
         bool TestNoBoundaries();
         bool TestExact();
+        bool TestFaces();
         bool TestProperties();
         bool TestBoundaryLayerCheck();
         bool TestInvalid();

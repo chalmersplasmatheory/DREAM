@@ -162,6 +162,17 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                 else if(isFirstRebuild && IsFluxLimiterMethod(adv_i))
                     method = AD_INTERP_UPWIND;
 
+                // Never evaluate an upstream slope across the junction.
+                // PXiInternalTrapping assembles the junction itself.
+                if (fgType == FLUXGRIDTYPE_P2 && grid->HasTrappedPassingFaces() &&
+                    (IsFluxLimiterMethod(method) || method == AD_INTERP_QUICK ||
+                     method == AD_INTERP_UPWIND_2ND_ORDER) && (
+                        grid->IsTrappedPassingFace(ir,j) ||
+                        (sgn > 0 && j > 0 && grid->IsTrappedPassingFace(ir,j-1)) ||
+                        (sgn < 0 && grid->IsTrappedPassingFace(ir,j+1))
+                    ))
+                    method = AD_INTERP_UPWIND;
+
                 yf_par.ir = ir;
                 yf_par.i = i;
                 yf_par.j = j;

@@ -64,6 +64,7 @@ void SimulationGenerator::DefineOptions_KineticGrid(const string& mod, Settings 
     // custom grids
     s->DefineSetting(mod + "/p_f",  "Grid points of the momentum flux grid", 0, (real_t*) nullptr);
     s->DefineSetting(mod + "/xi_f", "Grid points of the pitch flux grid", 0, (real_t*) nullptr);
+    s->DefineSetting(mod + "/tpfaces", "Align pitch faces with trapped-passing boundaries (0 off, 1 centres, 2 centres and radial faces)", (int_t)0);
     s->DefineSetting(mod + "/insertboundarylayers", "Insert a cell of width 'boundarylayerwidth' around each trapped-passing boundary into the pitch grid", (bool)false);
    
    // trapped grid
@@ -132,7 +133,10 @@ FVM::Grid *SimulationGenerator::ConstructHotTailGrid(
             );
     }
 
-    return new FVM::Grid(rgrid, mg);
+    auto *grid = new FVM::Grid(rgrid, mg);
+    const int_t faces = s->GetInteger(HOTTAILGRID "/tpfaces");
+    grid->SetTrappedPassingFaces(faces != 0, faces == 2);
+    return grid;
 }
 
 /**
@@ -178,7 +182,10 @@ FVM::Grid *SimulationGenerator::ConstructRunawayGrid(
             );
     }
 
-    return new FVM::Grid(rgrid, mg);
+    auto *grid = new FVM::Grid(rgrid, mg);
+    const int_t faces = s->GetInteger(RUNAWAYGRID "/tpfaces");
+    grid->SetTrappedPassingFaces(faces != 0, faces == 2);
+    return grid;
 }
 
 /**
@@ -318,13 +325,17 @@ FVM::PXiGrid::PXiMomentumGrid *SimulationGenerator::Construct_PXiGrid(
     }
 
     // Insert cells around the trapped-passing boundaries
-    if (s->GetBool(mod + "/insertboundarylayers")) {
+    const int_t faces = s->GetInteger(mod + "/tpfaces");
+    if (faces < 0 || faces > 2 || (faces && s->GetBool(mod + "/insertboundarylayers")))
+        throw SettingsException("%s: Invalid trapped-passing face or layer settings.", mod.c_str());
+    if (faces || s->GetBool(mod + "/insertboundarylayers")) {
         if (xigrid == OptionConstants::PXIGRID_XITYPE_TRAPPED)
             throw SettingsException(
                 "%s: The trapped-passing boundary layer grid already has boundary layers.",
                 mod.c_str()
             );
-        xgg = new FVM::PXiGrid::XiInsertBoundaryLayersGenerator(xgg, s->GetReal(mod + "/boundarylayerwidth"));
+        xgg = new FVM::PXiGrid::XiInsertBoundaryLayersGenerator(xgg,
+            s->GetReal(mod + "/boundarylayerwidth"), faces != 0, faces == 2);
     }
 
     auto *pxmgg = new FVM::PXiGrid::MomentumGridGenerator(pgg, xgg);
@@ -348,7 +359,7 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
     Settings *s, FVM::Grid *hottailGrid, FVM::Grid *runawayGrid
 ) {
     // The warning is printed only once per run, so it names all grids
-    string noLayers;
+    string noLayers, singlePitch;
     auto add = [](string& names, const string& name) {
         names += (names.empty() ? "" : " and ") + name;
     };
@@ -367,6 +378,9 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
         if (mg->GetNp2() < 2)
             continue;
 
+        if (grid->HasTrappedPassingFaces() && s->GetInteger(mod + "/nxi") == 1)
+            add(singlePitch, mod);
+
         const FVM::RadialGrid *rg = grid->GetRadialGrid();
         const real_t *xi0T = rg->GetXi0TrappedBoundary();
         if (*std::max_element(xi0T, xi0T+rg->GetNr()) <= 0)
@@ -375,10 +389,18 @@ void SimulationGenerator::VerifyTrappedPitchGrid(
         // (The trapped-passing boundary layer grid, and grids into which
         // they are inserted, always have them)
         if ((enum OptionConstants::pxigrid_xitype)s->GetInteger(mod + "/xigrid") != OptionConstants::PXIGRID_XITYPE_TRAPPED &&
-            !s->GetBool(mod + "/insertboundarylayers") &&
+            !s->GetInteger(mod + "/tpfaces") && !s->GetBool(mod + "/insertboundarylayers") &&
             !FVM::PXiGrid::XiBoundaryLayers::HasBoundaryLayers(mg->GetP2_f(), mg->GetNp2(), xi0T, rg->GetNr()))
             add(noLayers, mod);
     }
+
+    if (!singlePitch.empty())
+        DREAM::IO::PrintWarning(
+            DREAM::IO::WARNING_SINGLE_PITCH_CELL_TP,
+            "%s: Inserting trapped-passing faces into a single pitch cell "
+            "enables the pitch-resolved equation. Disable face insertion "
+            "to use the isotropic equation.", singlePitch.c_str()
+        );
 
     if (!noLayers.empty())
         DREAM::IO::PrintWarning(

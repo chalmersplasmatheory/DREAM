@@ -145,6 +145,10 @@ void BounceSurfaceMetric::InterpolateToFluxGrid(
             for(len_t j=0; j<n2; j++)
                 if(!IsTrapped(ir,i,j,fluxGridType,grid)){
                     len_t pind = n1*j+i;
+                    if (fluxGridType==FLUXGRIDTYPE_P2 && grid->IsTrappedPassingFace(ir,j)) {
+                        bounceData[ir][pind] = nullptr;
+                        continue;
+                    }
                     bounceData[ir][pind] = new real_t[ntheta_interp_passing];
                     grid->GetMomentumGrid(0)->EvaluateMetricOverP2(i,j,fluxGridType, ntheta_interp_passing, theta_passing, BOverBmin, bounceData[ir][pind]);    
                     for(len_t it=0; it<ntheta_interp_passing; it++)

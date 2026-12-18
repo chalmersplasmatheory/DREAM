@@ -39,6 +39,22 @@ using namespace DREAM;
 using FVM::QuantityData;
 using namespace std;
 
+// Preserve the per-volume output convention on integrated pitch grids.
+// The standard pitch averages vanish in the separatrix limit.
+static void StorePitchCoefficient(QuantityData *qd, const FVM::Grid *grid, const real_t *const* coeff) {
+    const len_t nr = grid->GetNr(), n = grid->GetNp1(0)*(grid->GetNp2(0)+1);
+    if (!grid->HasTrappedPassingFaces())
+        qd->Store(nr,n,coeff);
+    else {
+        real_t *out = qd->StoreEmpty();
+        for (len_t ir=0; ir<nr; ir++) {
+            const real_t *Vp = grid->GetVp_f2(ir);
+            for (len_t k=0; k<n; k++)
+                out[ir*n+k] = Vp[k] ? coeff[ir][k]/Vp[k] : 0;
+        }
+    }
+}
+
 
 /**
  * Constructor.
@@ -710,7 +726,7 @@ void OtherQuantityHandler::DefineQuantities() {
     );
     DEF_HT_F2("hottail/Ap2", "Net second momentum advection on hot electron grid [m/s]",
         const real_t *const* Axi = this->unknown_equations->at(this->id_f_hot)->GetOperator(this->id_f_hot)->GetAdvectionCoeff2();
-        qd->Store(nr_ht, n1_ht*(n2_ht+1), Axi);
+        StorePitchCoefficient(qd, this->hottailGrid, Axi);
     );
     DEF_HT_FR("hottail/Drr", "Net radial diffusion on hot electron grid [m/s]",
         const real_t *const* Drr = this->unknown_equations->at(this->id_f_hot)->GetOperator(this->id_f_hot)->GetDiffusionCoeffRR();
@@ -730,7 +746,7 @@ void OtherQuantityHandler::DefineQuantities() {
     );
     DEF_HT_F2("hottail/Dxx", "Net pitch-pitch diffusion on hot electron grid [m/s]",
         const real_t *const* Dxx = this->unknown_equations->at(this->id_f_hot)->GetOperator(this->id_f_hot)->GetDiffusionCoeff22();
-        qd->Store(nr_ht, n1_ht*(n2_ht+1), Dxx);
+        StorePitchCoefficient(qd, this->hottailGrid, Dxx);
     );
     DEF_HT_F1("hottail/nu_s_f1", "Slowing down frequency (on p1 flux grid) [s^-1]", qd->Store(nr_ht,   (n1_ht+1)*n2_ht, this->cqtyHottail->GetNuS()->GetValue_f1()););
     DEF_HT_F2("hottail/nu_s_f2", "Slowing down frequency (on p2 flux grid) [s^-1]", qd->Store(nr_ht,   n1_ht*(n2_ht+1), this->cqtyHottail->GetNuS()->GetValue_f2()););
@@ -872,7 +888,7 @@ void OtherQuantityHandler::DefineQuantities() {
                 real_t Bmin = this->fluidGrid->GetRadialGrid()->GetBmin(ir);
 				for (len_t j = 0; j < n2_ht+1; j++) {
 					for (len_t i = 0; i < n1_ht; i++) {
-						Asyn[(ir*(n2_ht+1) + j)*n1_ht + i] = this->tracked_terms->f_hot_synchrotron->getf2_PXI(i, j, mg, BA2_f2, Bmin); 
+						Asyn[(ir*(n2_ht+1) + j)*n1_ht + i] = this->tracked_terms->f_hot_synchrotron->getf2_PXI(i, j, mg, BA2_f2[j*n1_ht+i], Bmin);
                     }
 				}
 			}
@@ -916,7 +932,7 @@ void OtherQuantityHandler::DefineQuantities() {
     );
     DEF_RE_F2("runaway/Ap2", "Net second momentum advection on runaway electron grid [m/s]",
         const real_t *const* Axi = this->unknown_equations->at(this->id_f_re)->GetOperator(this->id_f_re)->GetAdvectionCoeff2();
-        qd->Store(nr_re, n1_re*(n2_re+1), Axi);
+        StorePitchCoefficient(qd, this->runawayGrid, Axi);
     );
     DEF_RE_FR("runaway/Drr", "Net radial diffusion on runaway electron grid [m/s]",
         const real_t *const* Drr = this->unknown_equations->at(this->id_f_re)->GetOperator(this->id_f_re)->GetDiffusionCoeffRR();
@@ -936,7 +952,7 @@ void OtherQuantityHandler::DefineQuantities() {
     );
     DEF_RE_F2("runaway/Dxx", "Net pitch-pitch diffusion on runaway electron grid [m/s]",
         const real_t *const* Dxx = this->unknown_equations->at(this->id_f_re)->GetOperator(this->id_f_re)->GetDiffusionCoeff22();
-        qd->Store(nr_re, n1_re*(n2_re+1), Dxx);
+        StorePitchCoefficient(qd, this->runawayGrid, Dxx);
     );
     DEF_RE_F1("runaway/nu_s_f1", "Slowing down frequency (on p1 flux grid) [s^-1]", qd->Store(nr_re,   (n1_re+1)*n2_re, this->cqtyRunaway->GetNuS()->GetValue_f1()););
     DEF_RE_F2("runaway/nu_s_f2", "Slowing down frequency (on p2 flux grid) [s^-1]", qd->Store(nr_re,   n1_re*(n2_re+1), this->cqtyRunaway->GetNuS()->GetValue_f2()););
@@ -1077,7 +1093,7 @@ void OtherQuantityHandler::DefineQuantities() {
                 real_t Bmin = this->fluidGrid->GetRadialGrid()->GetBmin(ir);
 				for (len_t j = 0; j < n2_re+1; j++) {
 					for (len_t i = 0; i < n1_re; i++) {
-						Asyn[(ir*(n2_re+1) + j)*n1_re + i] = this->tracked_terms->f_re_synchrotron->getf2_PXI(i, j, mg, BA2_f2, Bmin); 
+						Asyn[(ir*(n2_re+1) + j)*n1_re + i] = this->tracked_terms->f_re_synchrotron->getf2_PXI(i, j, mg, BA2_f2[j*n1_re+i], Bmin);
                     }
 				}
 			}

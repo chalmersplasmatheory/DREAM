@@ -453,6 +453,48 @@ bool XiBoundaryLayerInsertion::TestInvalid() {
 }
 
 /**
+ * Repeated and non-monotone boundaries must give a single shared grid.
+ * Check the RR weight on each radial face for a unit pitch-independent
+ * radial gradient. The two passing intervals contribute (1-T^2)/2 each.
+ */
+bool XiBoundaryLayerInsertion::TestFaces() {
+    const real_t c[] = {0.35,0.6,0.35}, r[] = {0,0.47,0.6,0.72}, zero[] = {0,0,0};
+    const auto base = Uniform(15);
+    if (BL::InsertFaces(base,zero,3) != base)
+        return false;
+    const vector<real_t> aligned = {-1,-0.6,-0.59,-0.35,-0.1,0,0.1,0.35,0.59,0.6,1};
+    if (BL::InsertFaces(aligned,c,3) != aligned)
+        return false;
+    for (bool radial : {false,true}) {
+        const auto f = BL::InsertFaces(base,c,3,radial ? r : nullptr);
+        for (auto T : c)
+            if (!binary_search(f.begin(),f.end(),T) || !binary_search(f.begin(),f.end(),-T))
+                return false;
+        for (len_t j=1; j<f.size(); j++)
+            if (!(f[j]>f[j-1]))
+                return false;
+        if (!binary_search(f.begin(),f.end(),0))
+            return false;
+        if (radial) {
+            for (auto T : r) {
+                real_t plus = 0, minus = 0;
+                for (len_t j=1; j<f.size(); j++) {
+                    const real_t x = (f[j]+f[j-1])/2, dx = f[j]-f[j-1];
+                    if (x>T) plus += x*dx;
+                    if (x<-T) minus -= x*dx;
+                }
+                if (abs(plus-(1-T*T)/2)>1e-14 || abs(plus-minus)>1e-14)
+                    return false;
+            }
+        }
+    }
+    const real_t close[] = {0.5, 0.5+1e-14};
+    try { BL::InsertFaces(base,close,2); }
+    catch (DREAM::FVM::FVMException&) { return true; }
+    return false;
+}
+
+/**
  * Run all tests.
  */
 bool XiBoundaryLayerInsertion::Run(bool) {
@@ -469,6 +511,13 @@ bool XiBoundaryLayerInsertion::Run(bool) {
     if (TestProperties())
         this->PrintOK("The grids have the expected properties.");
     else success = false;
+
+    if (TestFaces())
+        this->PrintOK("Aligned pitch faces give both signed RR weights.");
+    else {
+        this->PrintError("Aligned trapped-passing grid test failed.");
+        success = false;
+    }
 
     if (TestBoundaryLayerCheck())
         this->PrintOK("Boundary layers are detected correctly.");

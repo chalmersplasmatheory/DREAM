@@ -8,10 +8,23 @@ namespace DREAM::FVM { class Grid; }
 #include "FVM/Grid/RadialGrid.hpp"
 #include "FVM/Grid/BounceAverager.hpp"
 #include <limits>
+#include <vector>
 
 namespace DREAM::FVM {
     class Grid {
     private:
+
+        // A TP face has two passing limits and one folded trapped limit.
+        // Store the passing integrals divided by p^2 once per surface.
+        struct TrappedPassingBoundary {
+            len_t minus=0, plus=0;
+            real_t xi=0, xi2OverB=0, xi2B2=0;
+        };
+        bool exactTP = false, radialTP = false;
+        std::vector<len_t> positivePitch;
+        std::vector<TrappedPassingBoundary> tp;
+        void RebuildTrappedPassingFaces();
+        void RebuildMomentumJacobians();
 
         // Bounce averaged quantities.
         real_t 
@@ -87,6 +100,39 @@ namespace DREAM::FVM {
 
         bool Rebuild(const real_t);
         void RebuildJacobians();
+
+        void SetTrappedPassingFaces(bool enabled, bool radial=false) {
+            exactTP = enabled;
+            radialTP = enabled && radial;
+        }
+        bool HasRadialTrappedPassingFaces() const { return radialTP; }
+        bool HasTrappedPassingFaces() const { return exactTP; }
+        // Zero denotes a radius without trapping. Interior indices start at 1.
+        len_t GetPassingFaceMinus(len_t ir) const { return tp[ir].minus; }
+        len_t GetPassingFacePlus(len_t ir) const { return tp[ir].plus; }
+        bool IsTrappedPassingFace(len_t ir, len_t j) const {
+            return exactTP && tp[ir].plus && (j == tp[ir].minus || j == tp[ir].plus);
+        }
+
+        // A trapped orbit has one inventory, but a radial stencil can
+        // sample two distinct passing populations. Use half its measure
+        // on each signed stencil, without changing the bounce integrals.
+        real_t RadialFluxWeight(len_t ir, len_t i, len_t j) const {
+            if (radialTP && IsTrapped_fr(ir,i,j))
+                return GetVp_fr(ir,i,positivePitch[j])/2;
+            return GetVp_fr(ir,i,j);
+        }
+
+        // Exact-face grids store integrated F2 and D22 on the whole pitch
+        // flux grid. Ordinary grids retain the original per-volume convention.
+        enum pitch_moment { PITCH_XI, PITCH_XI2_OVER_B, PITCH_XI2_B2 };
+        real_t PitchFluxMoment(len_t ir, len_t i, len_t j, pitch_moment) const;
+        real_t PitchFluxWeight(len_t ir, len_t i, len_t j) const {
+            if (!exactTP)
+                return GetVp_f2(ir,i,j);
+            // The internal boundary condition assembles the junction.
+            return IsTrappedPassingFace(ir,j) ? 0 : 1;
+        }
 
         real_t Integral(const real_t*) const;
         real_t *IntegralMomentum(const real_t*, real_t *I=nullptr) const;
@@ -164,12 +210,7 @@ namespace DREAM::FVM {
         const bool IsNegativePitchTrappedIgnorableCell(const len_t ir, const len_t j) const
         { return IsTrapped_f2(ir, 0, j+1) && (momentumGrids[ir]->GetP2_f(j+1) <= 100*realeps);}
 
-        /**
-         * Returns true if the radial flux into this cell should be added
-         * into the cell containing -xi0 instead, because of trapping.
-         */
-        const bool IsNegativePitchTrappedIgnorableRadialFluxCell(const len_t ir, const len_t j) const 
-        { return (IsTrapped_fr(ir+1,0,j) && momentumGrids[ir]->GetP2_f(j+1) <= 100*realeps) || IsNegativePitchTrappedIgnorableCell(ir,j);}
+        len_t GetMirroredPitchIndex(len_t ir, len_t j) const;
 
         /**
          * Getters of lower poloidal-angle bounce points
