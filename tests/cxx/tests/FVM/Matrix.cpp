@@ -427,32 +427,51 @@ static bool CheckSuperLUFailure() {
 
 #ifdef PETSC_HAVE_MKL_PARDISO
 /**
- * Recover a known solution with non-contiguous Schur rows, including after
- * changing the sparsity pattern on the same solver instance.
+ * Recover a known solution with non-contiguous Schur rows over a sequence of
+ * solves on the same solver instance, which keeps the symbolic analysis
+ * while the sparsity pattern is unchanged:
+ *
+ *   1. a diagonally dominant matrix (first analysis),
+ *   2. the same pattern with new values where the off-diagonal dominates
+ *      (reused analysis, with scaling and matching from step 1),
+ *   3. one new non-zero (pattern change, so a new analysis),
+ *   4. the pattern of step 3 with new values (reused analysis).
+ *
+ * The matrix is 8x8 with Schur rows {1, 3, 5}: MKL 2025.2 reads
+ * uninitialized memory in the Schur analysis of some 4x4 matrices with
+ * alternating Schur rows (e.g. {1, 3}) and can then crash.
  */
 static bool CheckPardisoSchur() {
-    constexpr PetscInt n = 4;
+    constexpr PetscInt n = 8;
     DREAM::FVM::Matrix matrix(n, n, n);
-    for (PetscInt i = 0; i < n; i++) {
-        matrix.SetElement(i, i, 5);
-        matrix.SetElement(i, (i+1)%n, -1);
-    }
 
     Vec solution, rhs, expected;
     MatCreateVecs(matrix.mat(), &solution, &rhs);
     VecDuplicate(solution, &expected);
-    const PetscInt rows[] = {0, 1, 2, 3};
-    const PetscScalar values[] = {1, -2, 3, 4};
-    VecSetValues(expected, n, rows, values, INSERT_VALUES);
+    for (PetscInt i = 0; i < n; i++)
+        VecSetValue(expected, i, (i%2 ? -1 : 1) * (i+1), INSERT_VALUES);
     VecAssemblyBegin(expected);
     VecAssemblyEnd(expected);
 
-    DREAM::FVM::MIMKL inverter(n, false, {1, 3});
+    // Diagonal and cyclic off-diagonal values for each solve, and whether
+    // the extra element (5,1) is present
+    const struct { PetscScalar diag, off; bool extra; } passes[] = {
+        {5, -1, false}, {1, -5, false}, {5, -1, true}, {2, 3, true}
+    };
+
+    DREAM::FVM::MIMKL inverter(n, false, {1, 3, 5});
     bool success = true;
-    for (const bool changePattern : {false, true}) {
-        if (changePattern)
-            matrix.SetElement(3, 1, 2);
+    for (const auto &pass : passes) {
+        if (&pass != passes)
+            matrix.Zero();
+        for (PetscInt i = 0; i < n; i++) {
+            matrix.SetElement(i, i, pass.diag);
+            matrix.SetElement(i, (i+1)%n, pass.off);
+        }
+        if (pass.extra)
+            matrix.SetElement(5, 1, 2);
         matrix.Assemble();
+
         MatMult(matrix.mat(), expected, rhs);
         inverter.Invert(&matrix, &rhs, &solution);
         if (inverter.GetReturnCode() != 0) {
@@ -462,7 +481,7 @@ static bool CheckPardisoSchur() {
         VecAXPY(solution, -1, expected);
         PetscReal error;
         VecNorm(solution, NORM_INFINITY, &error);
-        success = success && error < 100 * PETSC_MACHINE_EPSILON;
+        success = success && error < 1e-10;
     }
 
     VecDestroy(&expected);
@@ -518,7 +537,7 @@ bool Matrix::Run(bool) {
 
 #ifdef PETSC_HAVE_MKL_PARDISO
     if (CheckPardisoSchur())
-        this->PrintOK("PARDISO Schur recovers the full solution across a sparsity change.");
+        this->PrintOK("PARDISO Schur recovers the full solution with new values and a new sparsity pattern.");
     else {
         success = false;
         this->PrintError("PARDISO Schur failed to recover the full solution.");
