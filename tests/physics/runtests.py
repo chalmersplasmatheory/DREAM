@@ -28,6 +28,7 @@ from code_synchrotron import code_synchrotron
 from eqdsk_luke import eqdsk_luke
 from numericmag import numericmag
 from particle_balance import particle_balance
+from runaway_transport import runaway_transport
 from trapping_conductivity import trapping_conductivity
 from ts_adaptive import ts_adaptive
 from runiface_parallel import runiface_parallel
@@ -41,6 +42,7 @@ TESTS = [
     'eqdsk_luke',
     'numericmag',
     'particle_balance',
+    'runaway_transport',
     'trapping_conductivity',
     'ts_adaptive',
     'runiface_parallel'
