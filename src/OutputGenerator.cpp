@@ -49,7 +49,7 @@ void OutputGenerator::Save(bool current) {
     this->SaveTimings("timings");
 
     // Save "other" quantities (if any)
-    if (oqty->GetNRegistered() > 0 && !current)
+    if (oqty->GetNRegistered() > 0 && !current && eqsys->GetSolver()->HasSolution())
         this->SaveOtherQuantities("other");
 	
 	// Save information about the code

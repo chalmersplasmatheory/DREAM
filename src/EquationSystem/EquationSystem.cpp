@@ -9,6 +9,7 @@
 #include "DREAM/IO.hpp"
 #include "DREAM/QuitException.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
+#include "DREAM/Settings/Settings.hpp"
 #include "DREAM/Solver/SolverLinearlyImplicit.hpp"
 #include "FVM/QuantityData.hpp"
 
@@ -238,12 +239,19 @@ void EquationSystem::ResetInitialValue(const len_t id) {
  *
  * solver: Solver to assign
  */
-void EquationSystem::SetSolver(Solver *solver) {
+void EquationSystem::SetSolver(Solver *solver, std::vector<len_t> subset) {
     if (this->matrix_size == 0)
         throw EquationSystemException("It appears that either 'EquationSystem::ProcessSystem()' has not been called prior to 'SetSolver()', or the matrix system is trivial (matrix_size = 0).");
 
     this->solver = solver;
-    this->solver->Initialize(this->matrix_size, this->nontrivial_unknowns);
+    if (subset.empty())
+        solver->Initialize(matrix_size, nontrivial_unknowns);
+    else {
+        len_t n = 0;
+        for (len_t id : subset)
+            n += unknowns.GetUnknown(id)->NumberOfElements();
+        solver->Initialize(n, subset);
+    }
 
 	if (this->extiter != nullptr)
 		this->solver->SetExternalIterator(this->extiter);
@@ -253,8 +261,18 @@ void EquationSystem::SetSolver(Solver *solver) {
  * Solve this equation system.
  */
 void EquationSystem::Solve() {
-    this->currentTime = 0;
+    this->currentTime = solver->IsStationary() ? settings->GetReal("init/t0") : 0;
     this->times.push_back(this->currentTime);
+    if (solver->IsStationary()) {
+        Timer timer;
+        solver->Solve(currentTime, 0);
+        simulationTime = timer.GetMicroseconds();
+        otherQuantityHandler->StoreAll(currentTime);
+        if (timingStdout)
+            solver->PrintTimings();
+        DREAM::IO::Deinit();
+        return;
+    }
     this->timestepper->SetSolver(solver);
 
     this->PrintNonTrivialUnknowns();
@@ -360,5 +378,5 @@ void EquationSystem::RegisterCallback_IterationFinished(
  * Returns the maximum simulation time for this simulation.
  */
 real_t EquationSystem::GetMaxTime() const {
-    return this->timestepper->MaxTime();
+    return timestepper ? timestepper->MaxTime() : currentTime;
 }

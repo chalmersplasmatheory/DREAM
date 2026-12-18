@@ -14,7 +14,7 @@ class OtherFluidQuantity(FluidQuantity):
         attr = {'description': description}
         super(OtherFluidQuantity, self).__init__(name=name, data=data, grid=grid, attr=attr, output=output)
 
-        self.time = grid.t[1:]
+        self.time = grid.otherTime
 
 
     def __repr__(self):
@@ -40,25 +40,9 @@ class OtherFluidQuantity(FluidQuantity):
 
 
     def _renormalizeTimeIndexForUnknown(self, t):
-        """
-        Unknowns have one extra initial time point, so map this quantity's time
-        indices to unknown time indices by shifting non-negative indices by +1.
+        return self.grid.otherToUnknown(t)
 
-        Supports: None, int, list/tuple/ndarray of ints.
-        """
-        if t is None:
-            return slice(1, None, None)
 
-        if isinstance(t, (int, np.integer)):
-            return t+1 if t >= 0 else t
-
-        # sequence / fancy indexing: return a list of shifted integers
-        if isinstance(t, (list, tuple, np.ndarray, range)):
-            return [(int(i)+1) if int(i) >= 0 else int(i) for i in t]
-
-        return t
-
-      
     def new_like(self, name=None, data=None, grid=None, output=None, attr=None, description=None):
         """
         Creates a new object of the same type where the provided quantities replace

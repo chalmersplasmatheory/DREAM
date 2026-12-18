@@ -78,6 +78,7 @@ namespace DREAM {
         FVM::TimeKeeper *solver_timeKeeper;
         len_t timerTot, timerCqh, timerREFluid, timerSPIHandler, timerRebuildTerms;
 
+        void ConstructJacobian(FVM::BlockMatrix*);
         virtual void initialize_internal(const len_t, std::vector<len_t>&) {}
 
         std::vector<iteration_finished_func_t> callbacks_iterationFinished;
@@ -124,6 +125,9 @@ namespace DREAM {
 
         virtual void SetIonHandler(IonHandler *ih)
             {this->ionHandler = ih;}
+        // Stationary solves have no accepted time step or solution history.
+        virtual bool IsStationary() const { return false; }
+        virtual bool HasSolution() const { return true; }
         virtual void SetInitialGuess(const real_t*) = 0;
         virtual void Solve(const real_t t, const real_t dt) = 0;
 

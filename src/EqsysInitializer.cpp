@@ -322,6 +322,9 @@ void EqsysInitializer::InitializeFromOutput(
     SFile *sf, const real_t t0, int_t tidx, IonHandler *ions,
     vector<string>& ignoreList
 ) {
+    if (sf->HasVariable("solver/avalanche/isNormalized"))
+        throw EqsysInitializerException("A normalized avalanche mode cannot be used as a physical restart.");
+
     sfilesize_t nr, nt, np1_hot, np2_hot, np1_re, np2_re;
     enum OptionConstants::momentumgrid_type
         momtype_hot=OptionConstants::MOMENTUMGRID_TYPE_PXI, momtype_re=OptionConstants::MOMENTUMGRID_TYPE_PXI;

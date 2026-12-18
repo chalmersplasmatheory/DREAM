@@ -13,7 +13,7 @@ class OtherScalarQuantity(ScalarQuantity):
         attr = {'description': description}
         super(OtherScalarQuantity, self).__init__(name=name, data=data, grid=grid, attr=attr, output=output)
 
-        self.time = grid.t[1:]
+        self.time = grid.otherTime
 
 
     def __repr__(self):

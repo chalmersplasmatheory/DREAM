@@ -73,6 +73,20 @@ Solver::~Solver() {
 }
 
 /**
+ * Allocate blocks in solver order. A solver may act on only a subset
+ * of the equations in the parent system.
+ */
+void Solver::ConstructJacobian(FVM::BlockMatrix *jac) {
+    for (len_t id : nontrivial_unknowns) {
+        auto *eqn = unknown_equations->at(id);
+        unknownToMatrixMapping[id] = jac->CreateSubEquation(
+            eqn->NumberOfElements(), eqn->NumberOfNonZeros_jac(), id
+        );
+    }
+    jac->ConstructSystem();
+}
+
+/**
  * Build a jacobian matrix for the equation system.
  *
  * t:    Time to build the jacobian matrix for.
