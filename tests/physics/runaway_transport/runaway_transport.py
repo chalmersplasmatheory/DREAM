@@ -1,4 +1,5 @@
-"""Check that n_re follows the density of f_re with radial transport of f_re."""
+"""Check that n_re follows the density of f_re with radial transport of f_re,
+prescribed or with the frozen current mode."""
 
 import numpy as np
 
@@ -63,7 +64,9 @@ def nreDrift(do):
 
 
 def run(args):
-    return run_delayed(args)
+    success = run_delayed(args)
+    success = run_frozen(args) and success
+    return success
 
 
 def run_delayed(args):
@@ -92,4 +95,38 @@ def run_delayed(args):
         return False
 
     dreamtests.print_ok('With delayed transport of f_re, n_re follows the density of f_re.')
+    return True
+
+
+def run_frozen(args):
+    """
+    Frozen current mode on f_re, with a target current that requires the
+    removal of part of the runaway current. The frozen current transport of
+    f_re must be added to n_re as well.
+    """
+    # Reference run without transport, for the target current
+    do = runsim(settings(), 'free', args)
+    t, Ip_free, Ire_free = do.grid.t[:], do.eqsys.I_p[:, 0], do.eqsys.j_re.current()[:]
+    do.close()
+
+    Ip_presc = Ip_free - 0.3*Ire_free
+    ds = settings()
+    ds.eqsys.f_re.transport.setFrozenCurrentMode(Transport.FROZEN_CURRENT_MODE_CONSTANT, Ip_presc=Ip_presc, Ip_presc_t=t)
+    ds.eqsys.f_re.transport.setBoundaryCondition(Transport.BC_F_0)
+    do = runsim(ds, 'frozen', args)
+    D_I, Ip, d = do.eqsys.D_I[:, 0], do.eqsys.I_p[:, 0], nreDrift(do)
+    do.close()
+
+    active = D_I > 0
+    if np.sum(active) < len(D_I)//2:
+        dreamtests.print_error('The frozen current transport was active in less than half of the time steps.')
+        return False
+    if np.max(np.abs(Ip[active] / Ip_presc[active] - 1)) > 1e-5:
+        dreamtests.print_error('The frozen current mode did not reach the prescribed current.')
+        return False
+    if not np.isfinite(d) or d > 1e-6:
+        dreamtests.print_error(f'With frozen current transport of f_re, n_re drifts from the density of f_re by {d:.3e}.')
+        return False
+
+    dreamtests.print_ok('With frozen current transport of f_re, n_re follows the density of f_re.')
     return True
