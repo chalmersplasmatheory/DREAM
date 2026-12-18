@@ -219,3 +219,33 @@ bool MollerBoltzmannOperator::GridRebuilt() {
 
     return true;
 }
+
+/**
+ * Euclidean transpose of the primary gain. The dual of a per-particle
+ * functional already includes the volume weights. Ignore empty rows
+ * when undoing the outgoing-cell volume division.
+ */
+void MollerBoltzmannOperator::ApplyTranspose(
+    const real_t *z, const real_t *nTot, real_t *out
+) const {
+    for (len_t ir = 0, q = 0, p = 0; ir < grid->GetNr(); ++ir) {
+        const auto *mg = gridPrimary->GetMomentumGrid(ir);
+        const len_t np = mg->GetNp1(), nx = mg->GetNp2();
+        const len_t nq = grid->GetMomentumGrid(ir)->GetNCells();
+        const auto *V = grid->GetVp(ir);
+        std::vector<real_t> a(nq), b(np*angleKernel->GetPrimaryPitchColumns(ir));
+        for (len_t i = 0; i < nq; ++i)
+            a[i] = V[i] ? z[q+i]*nTot[ir]*scaleFactor/V[i] : 0;
+        angleKernel->SetSourceTranspose(ir, a.data(), energyKernel->DifferentialCS(), b.data());
+        for (len_t l = 0; l < nx; ++l) {
+            const bool ch = angleKernel->UsesChiuHarvey();
+            const real_t pos = ch ? positivePoleFraction[ir*nx+l] : 0;
+            for (len_t k = 0; k < np; ++k) {
+                const real_t v = ch ? pos*b[2*k] + (1-pos)*b[2*k+1] : b[k*nx+l];
+                out[p+l*np+k] = v * mg->GetDp1(k)*mg->GetDp2(l)*gridPrimary->GetVp(ir,k,l);
+            }
+        }
+        q += nq;
+        p += np*nx;
+    }
+}

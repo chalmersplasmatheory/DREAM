@@ -87,6 +87,11 @@ class MollerDeltaAngleKernel {
         real_t *outPitch_j
     ) const;
 
+    // Transpose of SetSource. The output uses unpacked [k][l] ordering.
+    void SetSourceTranspose(
+        len_t ir, const real_t *in, const real_t *sigma, real_t *out
+    ) const;
+
     // Overwrite a complete surface in DREAM's native [j][i] order.
     // The caller supplies GetPitchScratchSize() elements of workspace.
     void SetSource(

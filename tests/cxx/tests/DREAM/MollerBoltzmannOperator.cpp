@@ -57,6 +57,13 @@ bool MollerBoltzmannOperator::Run(bool) {
         InitializeGridRCylPXi(2,4,9,1,0,4));
     bool success = true;
 
+    if (CheckBO_Transpose(fixture))
+        this->PrintOK("Full and Chiu-Harvey gains satisfy the transpose identity.");
+    else {
+        this->PrintError("Knock-on gain transpose mismatch.");
+        success = false;
+    }
+
     if (CheckBO_LinearityInFPrimary(fixture))
         this->PrintOK("Assembled contribution is linear in f_primary.");
     else {
@@ -547,6 +554,47 @@ bool MollerBoltzmannOperator::CheckBO_IsotropicZeroCurrentAndReflection() {
     return std::isfinite(gain) && gain>0 && std::isfinite(drift)
         && std::isfinite(reflectionError) && fabs(drift)/gain<1e-12
         && reflectionError/gain<1e-12;
+}
+
+/**
+ * Exercise both radii, unlike primary and receiving grids, signed test
+ * vectors and all three supported forms of the pitch contraction.
+ */
+bool MollerBoltzmannOperator::CheckBO_Transpose(const Fixture& fixture) {
+    using Reconstruction = DREAM::MollerPitchReconstruction;
+    using OC = DREAM::OptionConstants;
+    auto *gridK = fixture.target.get(), *gridP = fixture.primary.get();
+    len_t idN, idE, idF;
+    std::unique_ptr<DREAM::FVM::UnknownQuantityHandler> u(
+        BuildUQH_Minimal(fixture.fluid.get(), gridP, idN, idE, idF));
+    std::vector<real_t> x(gridP->GetNCells()), z(gridK->GetNCells());
+    std::vector<real_t> y(z.size()), b(x.size()), density = {2e19, 7e18};
+    for (len_t i = 0; i < x.size(); i++)
+        x[i] = std::sin(i+0.2);
+    for (len_t i = 0; i < z.size(); i++)
+        z[i] = std::cos(i+0.7);
+
+    SetPreviousUnknownData(u.get(), idF, x.data());
+    for (int k = 0; k < 3; k++) {
+        const auto model = k == 2 ? OC::BOLTZMANN_MODEL_CHIU_HARVEY : OC::BOLTZMANN_MODEL_FULL_MOLLER;
+        const auto scheme = k == 1 ? Reconstruction::LINEAR : Reconstruction::CONSTANT;
+        DREAM::MollerDeltaAngleKernel angle(gridK, gridP, Fixture::cutoff, 3, 8, 4, model, 257, 20, scheme);
+        DREAM::MollerBoltzmannOperator op(gridK, gridP, u.get(), idF, &fixture.energy, &angle, -1.5);
+        std::fill(y.begin(), y.end(), 0);
+        op.Rebuild(1, 1, u.get());
+        op.SetVectorElements(y.data(), density.data());
+        op.ApplyTranspose(z.data(), density.data(), b.data());
+        real_t lhs = 0, rhs = 0, scale = 0;
+        for (len_t i = 0; i < z.size(); i++) {
+            lhs += z[i]*y[i];
+            scale += std::abs(z[i]*y[i]);
+        }
+        for (len_t i = 0; i < x.size(); i++)
+            rhs += x[i]*b[i];
+        if (!(scale > 0 && std::abs(lhs-rhs) < 1e-12*scale))
+            return false;
+    }
+    return true;
 }
 
 bool MollerBoltzmannOperator::CheckBO_LinearityInFPrimary(const Fixture& fixture) {

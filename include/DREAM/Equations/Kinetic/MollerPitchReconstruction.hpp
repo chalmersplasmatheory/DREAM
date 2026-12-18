@@ -22,6 +22,7 @@ class MollerPitchReconstruction {
         const KnockOnUtilities::PitchSlopes &, real_t *matrix
     ) const;
     bool HasSolve() const { return !diagonal.empty(); }
+    void SolveTranspose(real_t *row) const;
     void Solve(real_t *row) const;
 
    private:

@@ -177,6 +177,7 @@ namespace DREAM {
         bool RegisterGroup(const std::string&);
         void RegisterQuantity(const std::string&, bool ignorefail=false);
         void RegisterQuantity(OtherQuantity*);
+        void RegisterDiagnostic(OtherQuantity*);
         void RegisterAllQuantities();
         void StoreAll(const real_t);
 

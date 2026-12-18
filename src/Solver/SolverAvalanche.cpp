@@ -80,7 +80,9 @@ void SolverAvalanche::ValidateSettings(EquationSystem *eq, Settings *s) {
         throw SettingsException("Disable negative runaways, time-dependent B, primary sources and radial transport for avalanche modes.");
 
     for (const auto& q : s->GetStringList("other/include"))
-        if (q != "hottail/C_boltz" && q != "hottail/C_boltz_external")
+        if (q != "hottail/C_boltz" && q != "hottail/C_boltz_external" &&
+            q != "hottail/runawayProbability" && q != "hottail/runawayTimeMoment" &&
+            q != "hottail/avalancheValue")
             throw SettingsException("Other quantity '%s' unavailable for a stationary snapshot.", q.c_str());
 }
 
@@ -215,7 +217,24 @@ void SolverAvalanche::Solve(real_t t, real_t) {
     const real_t scale = marginal ? 1 : std::max(real_t(1), estimate);
     gamma = marginal ? 0 : scale;
     Iterate(x, scale);
+    const auto requested = eqsys->GetSettings()->GetStringList("other/include");
+    if (std::find(requested.begin(), requested.end(), "hottail/avalancheValue") != requested.end())
+        SolveAdjoint(x);
     Accept(x);
+}
+
+void SolverAvalanche::AssembleShifted(real_t shift) {
+    BuildJacobian(t0, 0, &jacobian);
+    // Use the physical matrix size. The temporary seed slot has no
+    // equation with the LOSS boundary.
+    Vector diagonal(matrix_size);
+    for (len_t i = 0; i < matrix_size; i++)
+        diagonal[i] = shift*mass[i];
+    Vec d;
+    KineticFactor::Check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, matrix_size, diagonal.data(), &d));
+    const auto err = MatDiagonalSet(jacobian.mat(), d, ADD_VALUES);
+    VecDestroy(&d);
+    KineticFactor::Check(err);
 }
 
 /**
@@ -284,21 +303,11 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
         if (marginal && !predictor)
             FieldColumn(x, column);
 
-        BuildJacobian(t0, 0, &jacobian);
+        AssembleShifted(gamma+shift);
         if (predictor) {
             p->SetInterpolationMethod(pMethod);
             xi->SetInterpolationMethod(xiMethod);
         }
-        // Use the physical matrix size. The temporary seed slot has no
-        // equation with the LOSS boundary.
-        Vector diagonal(matrix_size);
-        for (len_t i = 0; i < matrix_size; i++)
-            diagonal[i] = (gamma+shift)*mass[i];
-        Vec d;
-        KineticFactor::Check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, matrix_size, diagonal.data(), &d));
-        const auto err = MatDiagonalSet(jacobian.mat(), d, ADD_VALUES);
-        VecDestroy(&d);
-        KineticFactor::Check(err);
 
         KineticFactor factor;
         factor.Factor(jacobian.mat(), linearSolver, external ? static_cast<PetscInt>(n) : -1);
@@ -405,4 +414,8 @@ void SolverAvalanche::WriteDataSFile(SFile *sf, const std::string& name) {
     sf->WriteScalar(path+"/growthRate", gamma);
     if (marginal)
         sf->WriteScalar(path+"/criticalField", field);
+    if (!value.empty()) {
+        sf->WriteScalar(path+"/growthRateDerivative", slope);
+        sf->WriteScalar(path+"/leftResidual", leftResidual);
+    }
 }

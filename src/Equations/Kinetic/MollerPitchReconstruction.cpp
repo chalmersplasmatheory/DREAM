@@ -125,3 +125,14 @@ void MollerPitchReconstruction::Solve(real_t *row) const {
     for (len_t l = n - 1; l > 0; --l)
         row[l - 1] = (row[l - 1] - upper[l - 1] * row[l]) * diagonal[l - 1];
 }
+
+/** Apply the transposed inverse of the inventory-to-nodal system. */
+void MollerPitchReconstruction::SolveTranspose(real_t *row) const {
+    const len_t n = diagonal.size();
+    if (!n) return;
+    row[0] *= diagonal[0];
+    for (len_t l = 1; l < n; ++l)
+        row[l] = (row[l] - upper[l-1]*row[l-1])*diagonal[l];
+    for (len_t l = n-1; l > 0; --l)
+        row[l-1] -= lower[l]*row[l];
+}

@@ -104,7 +104,8 @@ DREAM current convention using :math:`\langle B/B_{\min}\rangle`.
 normalization. ``grid.otherTimeIndex`` maps the diagnostic row to state zero.
 Ordinary outputs retain the convention of skipping the initial state.
 Use initial-value setters to reuse the shape. A normalized snapshot cannot
-serve as a physical restart.
+serve as a physical restart. See :ref:`ds-adjoint-diagnostics` for
+optional first-passage maps, primary values and the field derivative.
 
 Linearly implicit solver
 ------------------------
