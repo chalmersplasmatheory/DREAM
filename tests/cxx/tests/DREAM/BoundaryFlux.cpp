@@ -5,7 +5,11 @@
 
 #include <iostream>
 #include "DREAM/Equations/Fluid/DensityFromBoundaryFluxPXI.hpp"
+#include "DREAM/Equations/Fluid/HeatTransportRechesterRosenbluth.hpp"
+#include "DREAM/Equations/TransportBC.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
+#include "FVM/Grid/CylindricalRadialGridGenerator.hpp"
+#include "FVM/Grid/EmptyMomentumGrid.hpp"
 #include "FVM/Grid/Grid.hpp"
 #include "FVM/Matrix.hpp"
 #include "BoundaryFlux.hpp"
@@ -190,6 +194,58 @@ bool BoundaryFlux::VerifyVectorsAreOpposite(
 }
 
 /**
+ * Isolate the outer face by setting delta B/B to zero everywhere else.
+ * The heat flux depends on both n_cold and T_cold through Drr, and
+ * also directly on the transported temperature.
+ */
+static bool CheckHeatFluxJacobian() {
+    namespace FV = DREAM::FVM;
+    const len_t nr = 3, ir = nr-1;
+    FV::RadialGrid rg(new FV::CylindricalRadialGridGenerator(nr, 1));
+    FV::Grid grid(&rg, new FV::EmptyMomentumGrid(&rg));
+    grid.Rebuild(0);
+
+    FV::UnknownQuantityHandler unknowns;
+    const len_t id_n = unknowns.InsertUnknown(DREAM::OptionConstants::UQTY_N_COLD, "Density", &grid);
+    const len_t id_T = unknowns.InsertUnknown(DREAM::OptionConstants::UQTY_T_COLD, "Temperature", &grid);
+    const real_t n[nr] = {1e20, 1e20, 1e20}, T[nr] = {100, 100, 100};
+    unknowns.SetInitialValue(id_n, n);
+    unknowns.SetInitialValue(id_T, T);
+
+    const real_t t[] = {0}, dBB[nr+1] = {0, 0, 0, 1e-3};
+    auto *diff = new DREAM::HeatTransportRechesterRosenbluth(
+        &grid, new FV::Interpolator1D(1, nr+1, t, dBB, FV::Interpolator1D::INTERP_LINEAR, false),
+        &unknowns
+    );
+    FV::Operator op(&grid);
+    op.AddTerm(diff);
+    op.AddBoundaryCondition(new DREAM::TransportDiffusiveBC(&grid, diff));
+
+    for (len_t id : {id_n, id_T}) {
+        real_t &x = unknowns.GetUnknownData(id)[ir];
+        const real_t x0 = x, h = 1e-5*x0;
+        auto residual = [&](real_t value) {
+            x = value;
+            op.RebuildTerms(0, 1, &unknowns);
+            real_t y[nr] = {};
+            op.SetVectorElements(y, unknowns.GetUnknownData(id_T));
+            return y[ir];
+        };
+        const real_t plus = residual(x0+h), minus = residual(x0-h);
+        const real_t fd = (plus-minus)/(2*h);
+
+        x = x0;
+        op.RebuildTerms(0, 1, &unknowns);
+        FV::Matrix jac(nr, nr, nr);
+        op.SetJacobianBlock(id_T, id, &jac, unknowns.GetUnknownData(id_T));
+        jac.Assemble();
+        if (!(abs(jac.GetElement(ir,ir)-fd) < 1e-8*abs(fd)) || jac.GetElement(ir,ir-1) != 0)
+            return false;
+    }
+    return true;
+}
+
+/**
  * Run this test.
  */
 bool BoundaryFlux::Run(bool) {
@@ -200,6 +256,12 @@ bool BoundaryFlux::Run(bool) {
         success = false;
     } else
         this->PrintOK("p/xi -> fluid: Flux is evaluated consistently");
+
+    if (!CheckHeatFluxJacobian()) {
+        PrintError("Boundary heat flux Jacobian disagrees with finite differences.");
+        success = false;
+    } else
+        PrintOK("Boundary heat flux Jacobian agrees with finite differences.");
 
     return success;
 }
