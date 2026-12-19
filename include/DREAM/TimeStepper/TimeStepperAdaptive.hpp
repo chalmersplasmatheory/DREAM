@@ -20,8 +20,11 @@ namespace DREAM {
         len_t checkEvery = 0;
         // Number of time steps taken since last tolerance check
         len_t stepsSinceCheck;
-        // Number of time steps taken which have resulted in an exception (in a row)
+        // Number of exceptions caught since the last accepted step
         len_t stepsWithException = 0;
+        // True if the most recent solve threw an exception (and the
+        // solution has been rolled back)
+        bool solveFailed = false;
 
         // The "step" stabilizer is an additional factor which can
         // help in stabilizing the adaptive time step evolution
