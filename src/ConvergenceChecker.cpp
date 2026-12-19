@@ -81,6 +81,7 @@ void ConvergenceChecker::AllocateBuffer(const len_t size) {
         DeallocateBuffer();
 
     this->dx_buffer = new real_t[size];
+    this->dx_size = size;
 }
 
 /**
@@ -89,6 +90,9 @@ void ConvergenceChecker::AllocateBuffer(const len_t size) {
 void ConvergenceChecker::DeallocateBuffer() {
     if (this->dx_buffer != nullptr)
         delete [] this->dx_buffer;
+
+    this->dx_buffer = nullptr;
+    this->dx_size = 0;
 }
 
 /**
