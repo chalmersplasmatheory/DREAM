@@ -80,7 +80,9 @@ void SolverAvalanche::ValidateSettings(EquationSystem *eq, Settings *s) {
         throw SettingsException("Disable negative runaways, time-dependent B, primary sources and radial transport for avalanche modes.");
 
     for (const auto& q : s->GetStringList("other/include"))
-        if (q != "hottail/C_boltz" && q != "hottail/C_boltz_external")
+        if (q != "hottail/C_boltz" && q != "hottail/C_boltz_external" &&
+            q != "hottail/runawayProbability" && q != "hottail/runawayTimeMoment" &&
+            q != "hottail/avalancheValue")
             throw SettingsException("Other quantity '%s' unavailable for a stationary snapshot.", q.c_str());
 }
 
@@ -146,6 +148,10 @@ real_t SolverAvalanche::Normalize(Vector& x) const {
 }
 
 void SolverAvalanche::Evaluate(const Vector& x, Vector& result) {
+    // FieldColumn evaluates the same shape at several fields. Each
+    // residual must use the stencil of its own trial state, independent
+    // of earlier perturbations or the number of coefficient rebuilds.
+    unknowns->BeginNonlinearSolve();
     unknowns->Store(nontrivial_unknowns, x.data());
     if (!external)
         unknowns->Store(idR, &x[n]);
@@ -215,7 +221,24 @@ void SolverAvalanche::Solve(real_t t, real_t) {
     const real_t scale = marginal ? 1 : std::max(real_t(1), estimate);
     gamma = marginal ? 0 : scale;
     Iterate(x, scale);
+    const auto requested = eqsys->GetSettings()->GetStringList("other/include");
+    if (std::find(requested.begin(), requested.end(), "hottail/avalancheValue") != requested.end())
+        SolveAdjoint(x);
     Accept(x);
+}
+
+void SolverAvalanche::AssembleShifted(real_t shift) {
+    BuildJacobian(t0, 0, &jacobian);
+    // Use the physical matrix size. The temporary seed slot has no
+    // equation with the LOSS boundary.
+    Vector diagonal(matrix_size);
+    for (len_t i = 0; i < matrix_size; i++)
+        diagonal[i] = shift*mass[i];
+    Vec d;
+    KineticFactor::Check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, matrix_size, diagonal.data(), &d));
+    const auto err = MatDiagonalSet(jacobian.mat(), d, ADD_VALUES);
+    VecDestroy(&d);
+    KineticFactor::Check(err);
 }
 
 /**
@@ -229,6 +252,13 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
     auto *op = unknown_equations->at(idF)->GetOperatorUnsafe(idF);
     auto *p = op->GetInterpolationCoeff1(), *xi = op->GetInterpolationCoeff2();
     const auto pMethod = p->GetInterpolationMethod(), xiMethod = xi->GetInterpolationMethod();
+    using Interp = FVM::AdvectionInterpolationCoefficient;
+    const auto piecewiseLinear = [](Interp::adv_interpolation method) {
+        return method == Interp::AD_INTERP_SMART || method == Interp::AD_INTERP_MUSCL;
+    };
+    // Relax the bordered correction when the limiter changes branches.
+    // Leave the upwind predictor and the physical residual unchanged.
+    const real_t relaxation = (piecewiseLinear(pMethod) || piecewiseLinear(xiMethod)) ? 0.5 : 1;
     const bool slow = !external && !marginal && scale == 1;
     real_t shift = scale*(slow ? 16 : 4);
     scalarChange = shapeChange = 1;
@@ -284,21 +314,11 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
         if (marginal && !predictor)
             FieldColumn(x, column);
 
-        BuildJacobian(t0, 0, &jacobian);
+        AssembleShifted(gamma+shift);
         if (predictor) {
             p->SetInterpolationMethod(pMethod);
             xi->SetInterpolationMethod(xiMethod);
         }
-        // Use the physical matrix size. The temporary seed slot has no
-        // equation with the LOSS boundary.
-        Vector diagonal(matrix_size);
-        for (len_t i = 0; i < matrix_size; i++)
-            diagonal[i] = (gamma+shift)*mass[i];
-        Vec d;
-        KineticFactor::Check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, matrix_size, diagonal.data(), &d));
-        const auto err = MatDiagonalSet(jacobian.mat(), d, ADD_VALUES);
-        VecDestroy(&d);
-        KineticFactor::Check(err);
 
         KineticFactor factor;
         factor.Factor(jacobian.mat(), linearSolver, external ? static_cast<PetscInt>(n) : -1);
@@ -319,15 +339,15 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
                 throw SolverException("Singular avalanche normalization border.");
 
             const real_t delta = -Dot(normalization, u)/response;
-            real_t a = 1;
+            real_t a = relaxation;
             // With LOSS an unconstrained first Newton step can cross
             // several decay branches before the shape has equilibrated.
             if (!external && !marginal && std::abs(delta) > scale)
-                a = scale/std::abs(delta);
+                a = std::min(a, scale/std::abs(delta));
             if (external && delta < -0.75*gamma)
-                a = -0.75*gamma/delta;
+                a = std::min(a, -0.75*gamma/delta);
             if (marginal && std::abs(delta) > 0.2*field)
-                a = 0.2*field/std::abs(delta);
+                a = std::min(a, 0.2*field/std::abs(delta));
             if (external && x[n] > 0 && u[n]+delta*w[n] > 0)
                 a = std::min(a, 0.9*x[n]/(u[n]+delta*w[n]));
 
@@ -405,4 +425,8 @@ void SolverAvalanche::WriteDataSFile(SFile *sf, const std::string& name) {
     sf->WriteScalar(path+"/growthRate", gamma);
     if (marginal)
         sf->WriteScalar(path+"/criticalField", field);
+    if (!value.empty()) {
+        sf->WriteScalar(path+"/growthRateDerivative", slope);
+        sf->WriteScalar(path+"/leftResidual", leftResidual);
+    }
 }

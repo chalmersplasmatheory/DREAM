@@ -1,6 +1,8 @@
 # Handler for "other" quantities, such as collision frequencies,
 # bounce averages etc.
 
+import math
+from .. helpers import scal
 from .. DREAMException import DREAMException
 
 
@@ -11,6 +13,7 @@ class OtherQuantities:
     # if the user specifies an unrecognized quantity.
     QUANTITIES = [
         'all',
+        'hottail/runawayProbability', 'hottail/runawayTimeMoment', 'hottail/avalancheValue',
         'fluid',
         'fluid/conductivity',
         'fluid/Eceff',
@@ -94,12 +97,29 @@ class OtherQuantities:
         """
         Constructor.
         """
-        self._include = list()
+        self.clear()
 
 
     def clear(self):
         """Remove all requested diagnostics when reusing an existing case."""
         self._include = []
+        self.runaway = None
+
+
+    def setRunawayProbability(self, pLower, pUpper, timeMoment=False):
+        """
+        Request single-electron first passage on the frozen background.
+        Bounds in units of mc are rounded to the closest momentum faces.
+        The optional moment is E[time * indicator(success)] in seconds.
+        """
+        if not (0 < pLower < pUpper and math.isfinite(pUpper)):
+            raise DREAMException("Choose finite absorbing momenta with 0 < pLower < pUpper.")
+        self.runaway = {'lower': float(pLower), 'upper': float(pUpper)}
+        names = ('hottail/runawayProbability', 'hottail/runawayTimeMoment')
+        self._include = [q for q in self._include if q not in names]
+        self.include(names[0])
+        if timeMoment:
+            self.include(names[1])
 
 
     def include(self, *args):
@@ -129,7 +149,10 @@ class OtherQuantities:
         if len(inc) > 0 and inc[-1] == '':
             inc = inc[:-1]
 
+        self.clear()
         self.include(inc)
+        if 'runaway' in data:
+            self.runaway = {k: float(scal(data['runaway'][k])) for k in ('lower', 'upper')}
 
 
     def todict(self, verify=True):
@@ -142,11 +165,16 @@ class OtherQuantities:
         if len(self._include) == 0:
             return {}
         else:
-            return {'include': ';'.join(self._include)}
+            data = {'include': ';'.join(self._include)}
+            if self.runaway is not None:
+                data['runaway'] = dict(self.runaway)
+            return data
 
 
     def verifySettings(self):
         """
         Verify that these settings are consistent.
         """
-        pass
+        if any(q in self._include for q in ('hottail/runawayProbability', 'hottail/runawayTimeMoment')):
+            if self.runaway is None:
+                raise DREAMException("Use setRunawayProbability() to specify the absorbing momenta.")

@@ -72,10 +72,13 @@ namespace DREAM {
             throw SolverException("Select PETSc LU or a build with MKL PARDISO.");
         }
 
-        void Solve(std::vector<real_t>& b, std::vector<real_t>& x) {
+        void Solve(std::vector<real_t>& b, std::vector<real_t>& x, bool transpose=false) {
             Check(VecPlaceArray(rhs, b.data()));
             Check(VecPlaceArray(sol, x.data()));
-            Check(ksp ? KSPSolve(ksp, rhs, sol) : MatSolve(lu, rhs, sol));
+            if (transpose)
+                Check(ksp ? KSPSolveTranspose(ksp, rhs, sol) : MatSolveTranspose(lu, rhs, sol));
+            else
+                Check(ksp ? KSPSolve(ksp, rhs, sol) : MatSolve(lu, rhs, sol));
             Check(VecResetArray(sol));
             Check(VecResetArray(rhs));
         }
