@@ -114,52 +114,56 @@ bool MaxwellianCollisionalEnergyTransferTerm::SetJacobianBlock(const len_t /*uqt
 
         real_t njWi = nj*Wi;
         real_t niWj = ni*Wj;
-        if(ni==0 || nj==0 || niWj==njWi) // last one (Ti=Tj) deals with Wi=Wj=0 which is singular below
+        if (ni == 0 || nj == 0 || (Wi == 0 && Wj == 0))
             continue;
-        real_t pre = sqrt(ni*nj)*nZ2_i*nZ2_j;
-        real_t up = niWj - njWi;
-        real_t down = mj*njWi + mi*niWj;
-        real_t vec = lnL[ir] * constPreFactor * pre * up / (down*sqrt(down));
+        const real_t up = niWj - njWi;
+        const real_t down = mj*njWi + mi*niWj;
+        const real_t common = constPreFactor * sqrt(ni*nj) / (down*sqrt(down));
+        const real_t factor = common * lnL[ir] * nZ2_i * nZ2_j;
+        const real_t transfer = factor * up;
+
+        // Differentiate factor * up directly, including at equal temperatures.
+        const real_t dTransferDNiWj = factor - 1.5 * mi * transfer/down;
+        const real_t dTransferDNjWi = -factor - 1.5 * mj * transfer/down;
 
         len_t ii = index_i*nr + ir;
         len_t jj = index_j*nr + ir;
         real_t val1 = 0, val2 = 0;
         if( (isIon_i &&  derivId==id_Ni) || (!isIon_i && derivId==id_ncold) ) 
-            val1 += vec*( 0.5/ni + Wj*( 1.0/up - 1.5*mi/down) );
+            val1 += 0.5 * transfer/ni + Wj * dTransferDNiWj;
         if( (isIon_j &&  derivId==id_Ni) || (!isIon_j && derivId==id_ncold) ) 
-            val2 += vec*( 0.5/nj + Wi*(-1.0/up - 1.5*mj/down) );
+            val2 += 0.5 * transfer/nj + Wi * dTransferDNjWi;
         if( (isIon_i&&derivId==id_Wi) || (!isIon_i&&derivId==id_Wcold) )
-            val1 += vec*nj*(-1.0/up - 1.5*mj/down );
+            val1 += nj * dTransferDNjWi;
         if( (isIon_j&&derivId==id_Wi) || (!isIon_j&&derivId==id_Wcold) )
-            val2 += vec*ni*( 1.0/up - 1.5*mi/down );
+            val2 += ni * dTransferDNiWj;
         jac->SetElement(ii, ii, val1);
         jac->SetElement(ii, jj, val2);
 
         // handle the nZ2 term:
         if(isIon_i && derivId==id_ions){
-            real_t preOverNZ2 = sqrt(ni*nj)*nZ2_j; // rebuild 'vec' without the nZ2_i factor
-            real_t vecOverNZ2 = lnL[ir] * constPreFactor * preOverNZ2 * up / (down*sqrt(down));
+            const real_t dTransferDNZ2 = common * lnL[ir] * nZ2_j * up;
             for(len_t Z0=0; Z0<=Zi; Z0++){
                 len_t indZ = ionHandler->GetIndex(index_i, Z0);
-                jac->SetElement(ii, indZ*nr + ir, vecOverNZ2 * Z0*Z0);
+                jac->SetElement(ii, indZ*nr + ir, dTransferDNZ2 * Z0*Z0);
             }
         } else if(!isIon_i && derivId == id_ncold)
-            jac->SetElement(ii,ir, vec/nZ2_i);
+            jac->SetElement(ii, ir, common * lnL[ir] * nZ2_j * up);
         if(isIon_j && derivId==id_ions){
-            real_t preOverNZ2 = sqrt(ni*nj)*nZ2_i; // rebuild 'vec' without the nZ2_j factor
-            real_t vecOverNZ2 = lnL[ir] * constPreFactor * preOverNZ2 * up / (down*sqrt(down));
+            const real_t dTransferDNZ2 = common * lnL[ir] * nZ2_i * up;
             for(len_t Z0=0; Z0<=Zj; Z0++){
                 len_t indZ = ionHandler->GetIndex(index_j, Z0);
-                jac->SetElement(ii, indZ*nr + ir, vecOverNZ2 * Z0*Z0);
+                jac->SetElement(ii, indZ*nr + ir, dTransferDNZ2 * Z0*Z0);
             }
         } else if(!isIon_j && derivId == id_ncold)
-            jac->SetElement(ii,ir, vec/nZ2_j);
+            jac->SetElement(ii, ir, common * lnL[ir] * nZ2_i * up);
         
         // Below: lnLambda derivatives
         if(derivId==id_Tcold || derivId==id_ions){
             len_t nMultiple = unknowns->GetUnknown(derivId)->NumberOfMultiples();
             for(len_t n=0; n<nMultiple; n++)
-                jac->SetElement(ii,n*nr+ir, vec/lnL[ir]*lnLambda->evaluatePartialAtP(ir,0,derivId,n,lnLambda_settings) );
+                jac->SetElement(ii, n*nr+ir, common * nZ2_i * nZ2_j * up *
+                    lnLambda->evaluatePartialAtP(ir,0,derivId,n,lnLambda_settings));
         }
     }
 

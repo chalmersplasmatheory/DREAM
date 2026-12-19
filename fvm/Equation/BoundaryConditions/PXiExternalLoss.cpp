@@ -91,9 +91,10 @@ bool PXiExternalLoss::AddToJacobianBlock(
     const len_t qtyId, const len_t derivId, Matrix * jac, const real_t *x
 ) {
     bool contributes = false;
-    //if ((derivId == this->fId) && (this->fId == qtyId))
     if (derivId == this->fId) {
-        this->AddToMatrixElements(jac, nullptr);
+        this->__SetElements([&jac](const len_t I, const len_t J, const real_t V) {
+            jac->SetElement(I, J, V);
+        }, AdvectionInterpolationCoefficient::AD_INTERP_MODE_JACOBIAN);
         contributes = true;
     }
 
@@ -150,18 +151,20 @@ void PXiExternalLoss::AddToVectorElements_c(
  *           a scalar value to weight the distribution function with.
  */
 void PXiExternalLoss::__SetElements(
-    std::function<void(const len_t, const len_t, const real_t)> f
+    std::function<void(const len_t, const len_t, const real_t)> f,
+    AdvectionInterpolationCoefficient::adv_interp_mode mode
 ) {
     const real_t *const* Ap  = oprtr->GetAdvectionCoeff1();
     const real_t *const* Dpp = oprtr->GetDiffusionCoeff11();
     const real_t *const* Dpx = oprtr->GetDiffusionCoeff12();
 
-    this->__SetElements(f, Ap, Dpp, Dpx);
+    this->__SetElements(f, Ap, Dpp, Dpx, mode);
 }
 
 void PXiExternalLoss::__SetElements(
     std::function<void(const len_t, const len_t, const real_t)> f,
-    const real_t *const* cAp, const real_t *const* cDpp, const real_t *const* cDpx
+    const real_t *const* cAp, const real_t *const* cDpp, const real_t *const* cDpx,
+    AdvectionInterpolationCoefficient::adv_interp_mode mode
 ) {
     const len_t nr = this->grid->GetNr();
     len_t offset = 0;
@@ -229,12 +232,14 @@ void PXiExternalLoss::__SetElements(
                     f(idx1, idx2-np-1, +Dpx[j*(np+1) + np] / (2*dp_f[np-2]) * Vd);
                 }
             } else {
-                const real_t *delta1_0 = oprtr->GetInterpolationCoeff1(ir,np-1,j);
-                const real_t *delta1_1 = oprtr->GetInterpolationCoeff1(ir,np-2,j);
                 real_t Vd = Vp_fp[j*(np+1) + np-1] / iVd;
 
                 // Phi_{N_p+1/2} = Phi_{N_p-1/2} + dd*(Phi_{N_p-1/2} - Phi_{N_p-3/2})
                 if (Ap != nullptr) {
+                    auto *interpolation = oprtr->GetInterpolationCoeff1();
+                    const real_t *delta1_0 = interpolation->GetCoefficient(ir, np-1, j, mode);
+                    const real_t *delta1_1 = interpolation->GetCoefficient(ir, np-2, j, mode);
+
                     // Phi_{N_p-1/2}
                     for(len_t k=0; k<3; k++)
                         f(idx1, idx2+k-2, (1+dd)*delta1_0[k]*Ap[j*(np+1) + np-1] * Vd);

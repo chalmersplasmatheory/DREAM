@@ -48,30 +48,53 @@
 \Large \bf Flux conservation on the trapped-passing boundary
 \end{center}
 
-To summarize this document:
-\begin{itemize}
-\item $i_m(k)$ is the first cell (lowest $i$) for which $(r_k,\,\xi_{i_m+1/2})$ is trapped and $\xi_{i_m+1/2}<0$. Pitch fluxes into this cell, if it exists, are added to the cell $i_p$ which contains the point $(r_k,\,-\xi_{i_m})$. For all indices $i_m \leq i < i_0$ we overwrite the kinetic equation to read $f(\xi) = f(-\xi)$, where $i_0$ is the cell containing $\xi=0$.
-\item $k_m(i)$ is the first cell for which $(r_{k_m+1/2},\,\xi_i)$ \emph{or} ($r_{k_m},\,\xi_{i+1/2}$) is trapped and $\xi_i < 0$. Radial fluxes into this cell should be added into the cell containing $(r_{k_m},\,-\xi_i)$, even if the cell was considered passing in the above.
-\end{itemize}
+Consider a particle moving radially at fixed momentum and pitch
+$\xi_0$. It can be passing on one flux surface and trapped on the next.
+How do we count its flux if we evolve the two passing directions
+separately, but count a trapped orbit only once?
+
+\medskip
+\noindent\textbf{Which equation receives the flux?}
+At each radius we use the same mirror condition for pitch and radial
+transport. A cell with a kinetic equation receives its own fluxes.
+If the cell instead has a mirror constraint, we add its fluxes to the
+kinetic equation of the cell containing the reflected pitch.
+
+\medskip
+\noindent\textbf{Which flux crosses a radial face?}
+We evaluate the flux at the signed pitch midpoint on that face.
+The two faces of a cell may give different answers. In particular,
+a vanishing outer flux leaves the inner flux in the same equation.
 
 \begin{figure}[hb]
 \begin{center}
 \includegraphics[width=0.9\textwidth,trim=-10mm 0 10mm 0]{trappedbc_fig}
-\caption{Illustration of trapped-passing boundary and definition of special cells. Pitch fluxes into cells $i_m$ and radial fluxes into cells $k_m$ are moved to the mirrored cells. Shaded: cells where the distribution is not evolved by a kinetic equation but mirrored according to $f(\xi) = f(-\xi)$.}
+\caption{The negative-pitch part of the grid. Shaded cells have a mirror
+constraint. At pitch $i_2$, the cell at $k_0$ is white even though its
+outer face midpoint is trapped. At $i_1$, the midpoint on the shared
+face $k_{1/2}$ is passing and the cell at $k_1$ is shaded. The labels
+$k_m$ refer to the former radial rule. Only the shading indicates
+which equations are replaced by mirror constraints.}
+\label{fig:trapped-grid}
 \end{center}
 \end{figure}
 
 \newpage 
 
-We define the bounce-integral of an arbitrary pitch-dependent quantity $X(\xi)$ 
+We denote pitch at the field minimum by $\xi_0$ and local pitch by
+$\xi$. The grid points $\xi_i$ are values of $\xi_0$. We define the
+bounce integral of a pitch-dependent quantity $X(\xi)$
 \begin{align}
-\{ X \}(\xi_0) = \int_0^{2\pi} \rd \varphi \int_0^{2\pi}\rd \zeta \times \begin{cases}
+\{ X \}(\xi_0) = \int_0^{2\pi} \rd \varphi \int_0^{2\pi}\rd \zeta \,\begin{cases}
 \int_{-\pi}^\pi \rd \theta \, \sqrt{g}X(\xi) & \text{passing}, \\
 \int_{\theta_{b1}}^{\theta_{b2}} \rd \theta \, \sqrt{g}[X(\xi) + X(-\xi)]  & \text{trapped}, ~ \xi_0>0, \\
 0 & \text{trapped}, ~ \xi_0\leq 0.
 \end{cases}
 \end{align}
-where $\sqrt{g}$ is the jacobian of the coordinate system and $\theta_{b1},\,\theta_{b2}$ the two bounce points. Essentially, we don't describe trapped particles with negative $\xi_0$ as they are in fact the same as the corresponding particle with positive pitch (of the same magnitude) -- they are weighted with the entire trajectory bouncing back and forth. The distribution function is subject to the condition $f(-\xi_0) = f(\xi_0)$ inside the trapped region.
+where $\sqrt{g}$ is the Jacobian and $\theta_{b1}$ and $\theta_{b2}$
+are the bounce points. The positive trapped branch already includes
+both legs of the orbit. Hence $f(-\xi_0)=f(\xi_0)$ in the trapped
+region, whereas the two passing distributions can be quite different.
 Furthermore, we define the bounce-integrated jacobian as
 \begin{align}
 \mathcal{V}' = \{1\}.
@@ -82,22 +105,34 @@ The kinetic equation (and distribution function) is discretized by integrating i
 \int \rd \b{p} \rd \b{x}  f \approx f(r_k,\,p_j,\,\xi_i) \mathcal{V}'(r_k,\,p_j,\,\xi_i) \Delta r_k \Delta p_j \Delta \xi_i,
 \end{align}
 where we simply evaluate the integrand in the cell center.
-This method is typically relatively accurate since $f$ is continuous and $\mathcal{V}'$ a smoothly varying function. However, in an inhomogeneous magnetic field there are three singular points in $\xi$ where this approximation is no longer good: on the trapped-passing boundary $\xi=\pm \xi_T$ where $\mathcal{V}'$ has a logarithmic singularity, and at $\xi=0$ where $\mathcal{V}'$ vanishes identically.
+The midpoint rule works well when $f$ and $\Vp$ vary smoothly across
+the cell. In an inhomogeneous field the metric has a logarithmic
+singularity on the passing side of $\xi_0=\pm\xi_T$ and on the
+positive trapped side of $\xi_0=\xi_T$. It vanishes at $\xi_0=0$.
 
-In these points, we may note that $f$ still varies relatively slowly, but \Vp{} does not. Then, we improve the accuracy (at some computational expense) by instead taking
+If $f$ varies slowly near these points, we can integrate the
+metric alone over the pitch interval and take
 \begin{align}
-\int \rd \b{p} \rd \b{x}  f &\approx f(r_k,\, p_j ,\,\xi_i) \Delta r_k \Delta p_j \int_{\xi_i-\Delta \xi_i/2}^{\xi_i+\Delta \xi_i/2} \Vp(r_k,\,p_j,\,\xi) \,\rd\xi \nonumber \\
+\int \rd \b{p} \rd \b{x}  f &\approx f(r_k,\, p_j ,\,\xi_i) \Delta r_k \Delta p_j \int_{\xi_i-\Delta \xi_i/2}^{\xi_i+\Delta \xi_i/2} \Vp(r_k,\,p_j,\,\xi_0) \,\rd\xi_0 \nonumber \\
 &\equiv f(r_k,\,p_j,\,\xi_i) \mathcal{V}'(r_k,\,p_j,\,\xi_i) \Delta r_k \Delta p_j \Delta \xi_i,
 \end{align}
 where we have simply redefined
 \begin{align}
-\Vp_i \mapsto \frac{1}{\Delta \xi_i}\int_{\xi_i-\Delta \xi_i/2}^{\xi_i+\Delta \xi_i/2} \Vp(r_k,\,p_j,\,\xi) \,\rd\xi 
+\Vp_i \mapsto \frac{1}{\Delta \xi_i}\int_{\xi_i-\Delta \xi_i/2}^{\xi_i+\Delta \xi_i/2} \Vp(r_k,\,p_j,\,\xi_0) \,\rd\xi_0
 \end{align}
-at these three singular points, and where we can evaluate the (convergent) integral to any desired accuracy. Since \Vp{} is a nearly linear function of $\xi$ in a vicinity around $\xi=0$, for the cell surrounding this point we may take
+near the singular points. This cell average refers to the inventory
+on the distribution grid. The radial faces use a separate midpoint
+rule, as discussed below.
+
+For a cell straddling zero that lies wholly inside the trapped region,
+$\Vp$ is approximately linear on the positive side and zero on the
+negative side. Integrating the triangle on the positive side and
+dividing by the full cell width gives
 \begin{align}
-\Vp(r_k,\,p_j,\,\xi_i) \approx \frac{\xi_{i+1/2}^2}{2} \Vp(r_k,\,p_j,\,\xi_{i+1/2}), \quad \text{for } \xi_{i-1/2} < 0 < \xi_{i+1/2}.
+\Vp_i \approx \frac{\xi_{i+1/2}}{2\Delta\xi_i}
+    \Vp(r_k,p_j,\xi_{i+1/2}),
+    \qquad \xi_{i-1/2}<0<\xi_{i+1/2}.
 \end{align}
-The question may arise whether we shouldn't also integrate over $r$, as \Vp would vary sensitively also with respect to that. However, I suspect that since the $\xi$ integral resolves the singularity, the resulting averaged function is not as sensitive to radial variations and we can safely evaluate at cell center (in radius).
 
 The same method as described here to evaluate \Vp should also be applied when evaluating bounce averages of various quantities in the singular points.
 
@@ -129,7 +164,8 @@ This form is convenient, since it can be expressed as a simple flux surface aver
 \end{align}
 If we define the poloidal angles $\theta_{1l}$ and $\theta_{1u}$ such that $\sqrt{1-B\sub{min}/B(\theta_1)} = \xi_1$ and $\theta_{1l} < \theta\sub{min} < \theta_{1u}$ where $B\sub{min} = B(\theta\sub{min})$, the integral takes the form
 \begin{align}
-\int_{\xi_1}^{\xi_T}\rd\xi_0 \,\mathcal{V}' &=  2(2\pi)^2 \int_{-\pi}^\pi \rd \theta \,\mathcal{J}\sqrt{1-\frac{B}{B\sub{max}}} - 2(2\pi)^2 \int_{\theta_{1l}}^{\theta_{1u}}\rd \theta \, \mathcal{J}\sqrt{ 1 - (1-\xi_1^2)\frac{B}{B\sub{min}}}
+\int_{\xi_1}^{\xi_T}\rd\xi_0 \,\mathcal{V}' &=  2(2\pi)^2 \int_{-\pi}^\pi \rd \theta \,\mathcal{J}\sqrt{1-\frac{B}{B\sub{max}}} \nonumber \\
+&\quad {}- 2(2\pi)^2 \int_{\theta_{1l}}^{\theta_{1u}}\rd \theta \, \mathcal{J}\sqrt{ 1 - (1-\xi_1^2)\frac{B}{B\sub{min}}}
 \end{align}
 
 \subsection*{Numerical description of flows}
@@ -143,48 +179,149 @@ where $\Phi$ is some particle flux, typically originating from advection and dif
 	&= \frac{\mathcal{V}'_{i+1/2}\Phi_{i+1/2} - \mathcal{V}'_{i-1/2}\Phi_{i-1/2}}{\mathcal{V}'_i \Delta \xi_i} \\
 \Delta \xi_i &= \xi_{i+1/2}-\xi_{i-1/2}
 \end{align}
-Because of the mirror symmetry between co-passing and counter-passing particles, we will assume that the particle flux which enters into the cell which contains the negative trapped-passing boundary $-\xi_T$ will be added into the cell containing $\xi_T$. We let $i_m$ denote the index of the cell containing $-\xi_T$, $i_p$ the cell containing $\xi_T$ and $i_0$ that containing $\xi_0$:
-\begin{align}
-\xi_{i_m-1/2} \leq -&\xi_T < \xi_{i_m+1/2}, \nonumber \\
-\xi_{i_p-1/2} < {} & \xi_T \leq \xi_{i_p+1/2}, \nonumber \\
-\xi_{i_0-1/2} \leq{} &0 < \xi_{i_0+1/2}.
-\end{align}
-Note that two or even all three of these indices can be the same. Our trapping condition is that
-\begin{align*}
-&\hspace{-7mm} \textbf{\emph{Fluxes into cells $i_m \leq i < i_0$ should be added into the cell $\hat{i}$ containing $-\xi_i$}} \\
-& \hspace{-15mm}\textbf{\emph{ Equivalently, $- \xi_T < \xi_{i+1/2} < 0$: the upper cell face IsTrapped with negative pitch. }} \\
-& \hspace{15mm} \textbf{\emph{ The distribution in these cells satisfies $f_i = f_{\hat i}$ }}
-\end{align*}
-Note that the condition $i_m \leq i < i_0$ is equivalent to $- \xi_T < \xi_{i+1/2} < 0$, i.e.~the upper cell face corresponds to a trapped orbit with negative pitch.
-If $i_m=i_0$, nothing needs to be done except for the more careful determination of \Vp\! as described in the first section. Otherwise, the discretization of the flux in the $i_p$ cell is given by
-\begin{align}
-\left(\frac{1}{\mathcal{V}'}\frac{\partial \mathcal{V}' \Phi}{\partial \xi_0} \right)_{i_p} &=  \frac{\mathcal{V}'_{i_p+1/2}\Phi_{i_p+1/2} - \mathcal{V}'_{i_p-1/2}\Phi_{i_p-1/2} - \mathcal{V}'_{i_m-1/2}\Phi_{i_m-1/2}}{\mathcal{V}'_{i_p} \Delta \xi_{i_p}}, %\\
-%\left(\frac{1}{\mathcal{V}'}\frac{\partial \mathcal{V}' \Phi}{\partial \xi_0} \right)_{i_0} &=  \frac{\mathcal{V}'_{i_0+1/2}\Phi_{i_0+1/2} - \mathcal{V}'_{i_0-1/2}\Phi_{i_0-1/2}}{\mathcal{V}'_{i_0}\Delta \xi_{i_0}} \nonumber \\
-%&=\frac{\mathcal{V}'_{i_0+1/2}\Phi_{i_0+1/2} }{\mathcal{V}'_{i_0}\Delta \xi_{i_0}} ,
-\end{align}
-where we have added the particle flux $\Phi_{i_m-1/2}$ which goes from cell $i_m-1$ into cell $i_m$. This form ensures that no particle flux is lost across the internal boundaries.
-%, and in the second term $\Vp_{i_0-1/2}$ vanishes because this point lies inside $-\xi_T < \xi < 0$ \textcolor{red}{(special case: unless the negative trapping region is covered inside the $i_0$ cell, ie $\xi_{i_0-1/2} \leq -\xi_T < 0 < \xi_{i_0+1/2}$, in which case there is no special $i_0$ case, as it is described by $i_m$.)}.
-We don't solve an equation for the distribution in cell $i_m$, and instead impose mirror symmetry $f(\xi_{i_m}) = f(-\xi_{i_m})$; if there is no grid cell at $-\xi_{i_m}$ we interpolate linearly between the two closest points.
 
-\subsubsection*{Radial flux}
-Although we let the above considerations about the pitch-fluxes determine which cells are considered ``trapped'', the radial fluxes will need to be treated in a different way. The issue arises because, depending on magnetic field and radial resolution, the situation may occur where $(r_{k+1/2},\,\xi_{i_m-1})$ is a trapped orbit even though the cell is regarded as a ``passing'' (when we considered the pitch fluxes). In that case, $\mathcal{V}'=0$ in our approximation, yielding no flux out of the cell.
+\subsubsection*{The mirror constraint and the pitch flux}
 
-Therefore, analogous to the pitch case, we define $k_m$ as the index (at a given $\xi$ index $i$) for which ($r_{k_m+1/2},\,\xi_i$) is trapped. Radial fluxes into the $(k_m,\,i)$ cell should then be added into the cell $(k_m,\,i')$ where $i'$ is the cell containing $-\xi_i$.
+We use $k$ for radius, $j$ for momentum and $i$ for pitch.
+At radius $r_k$ we replace the kinetic equation in a negative-pitch
+cell by a mirror constraint if its upper pitch face is trapped and
+non-positive. For an increasing pitch grid this means, up to round-off,
+\begin{equation}
+    -\xi_T(r_k)<\xi_{i+1/2}\leq 0 .
+    \label{eq:mirror}
+\end{equation}
+In particular the cell ending at zero is mirrored if there is trapping.
+A cell straddling zero retains its kinetic equation.
+
+Let $\hat i$ be the index of the cell containing $-\xi_i$. On a
+symmetric grid the constraint reads $f_{kji}=f_{kj\hat i}$. If the
+reflected point falls between centres, the constraint can involve
+interpolation. The flux balance still uses a single receiving cell.
+We denote its pitch index by
+\begin{equation}
+    a_k(i)=
+    \begin{cases}
+        \hat i & \text{if cell $i$ satisfies \eqref{eq:mirror}},\\
+        i      & \text{otherwise}.
+    \end{cases}
+    \label{eq:row}
+\end{equation}
+The mirrored row has zero inventory. Dividing a flux by its cell
+volume would therefore be undefined.
+
+If there are mirrored cells, let $i_m$ be the first one in order of
+increasing pitch and $i_p=a_k(i_m)$. Write
+$F^\xi_{i+1/2}=\Vp_{i+1/2}\Phi_{i+1/2}$ at fixed $r_k,p_j$.
+The flux through $i_m-1/2$ leaves the last negative passing cell
+and enters the balance for $i_p$. Thus
+\begin{equation}
+    (L_\xi f)_{i_p} =
+    \frac{F^\xi_{i_p+1/2}-F^\xi_{i_p-1/2}-F^\xi_{i_m-1/2}}
+         {\Vp_{i_p}\Delta\xi_{i_p}} .
+\end{equation}
+The last term cancels the contribution at the upper face of $i_m-1$
+when we sum the volume-weighted equations. This is the pitch flux
+transferred by \texttt{PXiInternalTrapping}.
+
+\subsubsection*{Radial flux at fixed signed pitch}
+
+Assume that all radii share the same momentum grid. Consider the
+radial face between cells $k$ and $k+1$ at $p_j,\xi_i$. Write
+$F^r=\Vp\Phi^r$ for the outward flux density including the metric.
+For advection and diffusion the ordinary interior stencil gives
+\begin{equation}
+ F^r_{k+1/2,j,i} =
+ \Vp_{k+1/2,j,i}\left(
+ A^r_{k+1/2,j,i} f_{k+1/2,j,i}
+ -D^{rr}_{k+1/2,j,i}\frac{f_{k+1,j,i}-f_{k,j,i}}{r_{k+1}-r_k}
+ \right).
+ \label{eq:signed-flux}
+\end{equation}
+Here $f_{k+1/2,j,i}$ is the usual radial interpolation for advection.
+All values in this stencil refer to the same signed pitch $i$.
+The orbit used for the face metric and bounce averages is evaluated
+at $(r_{k+1/2},\xi_i)$. A pitch interval can overlap the trapped
+region while its midpoint is passing.
+
+The particle rate is $F^r_{k+1/2,j,i}\Delta p_j\Delta\xi_i$.
+In the divergence it enters
+row $a_k(i)$ with a plus sign and row $a_{k+1}(i)$ with a minus
+sign. The two rows can have different pitch indices. For example,
+at $i_1$ in figure~\ref{fig:trapped-grid}, the shared face connects
+the negative passing equation at $k_0$ to the reflected equation at
+$k_1$. For diffusion the difference is
+$f_{k_1,j,i_1}-f_{k_0,j,i_1}$. Only the first value is constrained.
+Reflecting both indices would sample the wrong passing population
+at $k_0$.
+
+To obtain the equation for an independent cell $(k,j,a)$, sum the
+contributions from all $i$ with $a_k(i)=a$ and divide by its inventory
+weight $\Vp_{kja}\Delta r_k\Delta p_j\Delta\xi_a$. This gives
+\begin{equation}
+ (L_r f)_{kja} =
+ \frac{1}{\Vp_{kja}\Delta r_k}
+ \sum_{i:\,a_k(i)=a}
+ \frac{\Delta\xi_i}{\Delta\xi_a}
+ \left(F^r_{k+1/2,j,i}-F^r_{k-1/2,j,i}\right).
+ \label{eq:radial-balance}
+\end{equation}
+The width ratio is unity for a symmetric pitch grid. In the code,
+\texttt{widthRatio} is the reciprocal $\Delta\xi_a/\Delta\xi_i$
+because it multiplies the denominator. On any shared grid,
+multiplying back by the inventory weight recovers the original
+face area $\Delta p_j\Delta\xi_i$. Each interior face then cancels
+exactly in the sum over all independent cells. At the wall the same
+rule leaves the prescribed boundary flux in the sum.
+
+In the matrix, $a_k(i)$ selects the \emph{row} and $i$ still selects
+the \emph{columns} in \eqref{eq:signed-flux}. The advection and diffusion
+terms therefore use their usual stencils on both radial faces, including
+the derivatives of the coefficients. The mirror constraint supplies the
+values of the dependent unknowns. This is why the trapping boundary
+condition needs no separate radial stencil.
+
+\paragraph{A check with Rechester--Rosenbluth transport.}
+The bounce average of the signed parallel motion vanishes for a
+trapped orbit. For passing orbits the radial diffusion coefficient
+and face metric are even in $\xi_i$. On a symmetric pitch grid,
+exchange the two passing populations
+at every radius and keep the trapped values fixed. This should
+exchange the two passing rates of change and preserve the rate
+of change of the trapped population.
+
+Consider $i_2$ at $k_0$ in figure~\ref{fig:trapped-grid}. The outer
+face carries no Rechester--Rosenbluth flux at this pitch. The cell
+still has its own kinetic equation, so any flux through its inner face
+belongs there. Moving that flux to the positive branch would conserve
+the total particle number while creating an artificial pitch asymmetry.
+Conversely, a mirrored cell may have a passing sample at either face,
+including the wall. Both contributions must enter its reflected row.
+
+This argument tests the symmetry of the midpoint rule. It does not
+estimate the flux through the passing fraction of a pitch interval
+whose midpoint is trapped. A model with finite radial transport of
+trapped particles also requires a choice of how a trapped flux feeds
+the two passing populations.
 
 \subsection*{Grid refinement}
-For accuracy, it is probably good if the $i_m$ cells have as small a volume as possible. This is because the distribution in these cells are not followed dynamically (only mirrored), yet still are partially in the passing region where we wish to evolve the distribution. Therefore, the grid can be \emph{refined} by adding additional pitch grid points that tightly straddle the trapped-passing boundary, such that the cell volume $\mathcal{V}'_{kji_m} \Delta r_k \Delta p_j \Delta \xi_{i_m}$ becomes much smaller than adjacent cells.  Since we wish to avoid having cell faces too close to the trapped-passing region because the fluxes diverge there, it is good to center these additional cells on the trapped passing boundary and having the width sufficiently large that the `entire' singularity is captured (typically there is a distinct peak that has a full-width of $\Delta \xi \sim 0.05$. See figure 2 of how $\mathcal{V}'$ depends on $\xi$ in a magnetic geometry with circular flux surfaces. 
+The first mirrored cell $i_m$ can extend into the passing region.
+Narrowing it reduces the range of passing pitches for which we
+impose the mirror constraint. This improves the resolution of the two
+passing populations. Conservation in \eqref{eq:radial-balance} holds
+at any width. Placing pitch faces on either side of the boundary
+also avoids evaluating the singular metric at the boundary itself
+(figure~2).
 
-
-\begin{figure}[H]
+\begin{figure}
 \begin{center}
-\includegraphics[width=1.02\textwidth,trim=0 0 0 20mm]{trappedbc_VpPlot}
+\includegraphics[width=\textwidth,trim=0 0 0 20mm]{trappedbc_VpPlot}
 \caption{Dependence of bounce averaged metric in a magnetic field with circular flux surfaces. The metric is normalized to the minor and major radius $R_0a$.}
 \end{center}
 \end{figure}
 
 \begin{figure}[H]
 \begin{center}
-\includegraphics[width=1.02\textwidth,trim=0 0mm 0 10mm]{trappedbc_IntegratedVpPlot}
+\includegraphics[width=\textwidth,trim=0 0mm 0 10mm]{trappedbc_IntegratedVpPlot}
 \caption{Radial dependence of $\mathcal{V}'$ when integrated over a narrow boundary layer cell with $\Delta \xi=0.05$ (compared with $\Delta\xi=0$ in red). Indicated with a dashed line is the radius where the trapped-passing boundary occurs in the cell center, at $\xi=0.5$. The metric is normalized to the minor and major radius $R_0a$.}
 \end{center}
 \end{figure}
@@ -192,15 +329,16 @@ For accuracy, it is probably good if the $i_m$ cells have as small a volume as p
 
 Figure 3 shows the radial dependence of $\mathcal{V}'$ when integrated over such a narrow cell; because the result is relatively smoothly varying after the pitch integration has resolved the singularity, this justifies evaluating the pitch-averaged $\mathcal{V}'$ in $r_k$ rather than also integrating carefully over radius.
 
-One way to construct a refined grid is therefore to:
+For example, one can construct a refined grid as follows.
 \begin{enumerate}
 \item Construct a regular grid with desired $\Delta \xi$ spacings according to the resolution needs of the problem.
-\item For each radial grid point $k$, create two new pitch cells by adding two additional flux grid points at $\xi_{i_p\pm1/2} = \xi_T(r_k) \pm 0.025$ (but never below 0). {\bf \emph{If there already exists a grid point in this interval, remove it.}}
+\item For each radial grid point $k$, create a cell around the positive boundary by adding two flux grid points at $\xi_{i_p\pm1/2} = \xi_T(r_k) \pm 0.025$ (but never below 0). {\bf \emph{If there already exists a grid point in this interval, remove it.}}
 \item Add a flux grid point at $\xi=0$.
 \item {\bf \emph{Redistribute all grid points in between the new boundary layer cells uniformly. (Optional) If the resulting grid spacing becomes smaller than half the original spacing, remove grid points.}}
 \item Mirror the trapping region (including the boundary layer cell which extends beyond the boundary): for all $0 < \xi_i \leq \xi_T(r_k)+0.025$, create flux grid points at $-\xi_i$ (removing all previous points in this interval).
 \end{enumerate}
-The choice of $\Delta \xi = 0.05$ is arbitrary and could be tweaked. We could try setting it to a fraction of the local grid spacing (ie say $\Delta \xi/5$ or similar).
+The width $\Delta \xi = 0.05$ is illustrative. It could also be set
+to a fraction of the local grid spacing.
 Figure 4 illustrates a refined version of the grid in figure 1.
 
 \begin{figure}
@@ -210,18 +348,22 @@ Figure 4 illustrates a refined version of the grid in figure 1.
 \end{center}
 \end{figure}
 
-\subsubsection*{Optional: refined radial grid}
-In order to better capture trapping-detrapping by radial transport, we could also refine the radial grid in order to reduce the volume of all $k_m$ cells. In that case, add:
-\begin{enumerate}
-\item[6.] For each cell center $\xi_i \neq \{0,\,\xi_T\}$, there exists a radius $r^\star_i$ such that $\xi_T(r^\star_i) = \xi_i$. Add radial flux grid points at $r_{k_m \pm 1/2} = r^\star_i \pm d$ (unless $r_{k_m+1/2}>r\sub{max}$), where $d$ is some small radius (say, a fraction of $\Delta r$). {\bf \emph{If there already exists a grid point in this interval, remove it.}}
-\end{enumerate} 
-We do not need to add new radial grid points for those $\xi$ in boundary layer cells at $\xi_T$ since these cells already have small volume.
+\subsubsection*{Optional radial refinement}
+At a fixed pitch $\xi_i$, one could refine the radial grid near each
+crossing $r_i^\star$ satisfying $\xi_T(r_i^\star)=|\xi_i|$. For instance,
+one could place radial faces a small distance on either side of the
+crossing, within the plasma. This would reduce the radial extent of
+cells in which the orbit changes character. Equation~\eqref{eq:radial-balance}
+applies without such refinement.
 
 This procedure will require a grid resolution $n_r \sim n_\xi$ which may or may not be feasible. It may be argued that the pitch-angle dynamics is the most important to capture, since pitch-angle scattering is always a dominant effect whereas the radial transport is typically applied ad-hoc and is not based on first principles. Therefore pitch refinement should probably be prioritized over radial grid refinement.
 
 
 
 \end{document}
+
+% Historical working notes below. The implemented radial balance is
+% described in the section on radial flux at fixed signed pitch above.
 
 
 \subsubsection*{Radial fluxes, and $V_p$ reconsidered}

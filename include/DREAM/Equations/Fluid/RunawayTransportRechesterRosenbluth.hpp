@@ -10,12 +10,13 @@ namespace DREAM {
 	class RunawayTransportRechesterRosenbluth : public FVM::DiffusionTerm {
 	protected:
 		FVM::Interpolator1D *dBB;
+		real_t qR0;
 
 		virtual const real_t *EvaluateDeltaBOverB(const real_t t) { return dBB->Eval(t); }
 
 	public:
 		RunawayTransportRechesterRosenbluth(
-			FVM::Grid*, FVM::Interpolator1D*
+			FVM::Grid*, FVM::Interpolator1D*, const real_t qR0=0
 		);
 		virtual ~RunawayTransportRechesterRosenbluth();
 
