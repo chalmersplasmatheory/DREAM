@@ -8,8 +8,14 @@
 namespace DREAM {
     class TimeStepperAdaptive : public TimeStepper {
     private:
-        real_t tMax, dt, oldDt;
-        real_t currentTime=0, initTime=0;
+        // Final time, and the time step to use for the next interval
+        real_t tMax, dt;
+        // Time of the most recently accepted solution
+        real_t tAccepted=0;
+        // Start time of the solve currently being taken
+        real_t currentTime=0;
+        // Length and end time of the current interval
+        real_t dtInterval=0, tIntervalEnd=0;
         len_t currentStep = 1;
 
         // List of non-trivial unknowns
@@ -21,16 +27,18 @@ namespace DREAM {
         // Number of time steps taken since last tolerance check
         len_t stepsSinceCheck;
         // Number of exceptions caught since the last accepted step
-        len_t stepsWithException = 0;
+        len_t nExceptions = 0;
         // True if the most recent solve threw an exception (and the
-        // solution has been rolled back)
+        // solution has been rolled back to the last accepted step)
         bool solveFailed = false;
+        // True before the first time step has been taken
+        bool firstStep = true;
 
         // The "step" stabilizer is an additional factor which can
         // help in stabilizing the adaptive time step evolution
         const bool INCLUDE_STEP_STABILIZER=false;
         // Maximum number of times the solver may throw an exception
-        // without us rethrowing it
+        // before a step is accepted, without us rethrowing it
         const len_t MAX_STEPS_WITH_EXCEPTION=5;
         // Factor by which the time step is reduced when an exception
         // is caught.
@@ -40,7 +48,7 @@ namespace DREAM {
         const real_t ERROR_ORDER=2.0;
 
         // Set to true if the most recently taken time step was
-        // successful (i.e. if the two half-steps + the full step
+        // accepted (i.e. if the two half-steps + the full step
         // resulted in an error which was smaller than the tolerance;
         // this flag is therefore always false if the stage is
         // 'FIRST_HALF' or 'SECOND_HALF'
@@ -81,6 +89,7 @@ namespace DREAM {
 
         // PRIVATE METHODS
         ts_stage AdvanceStage();
+        ts_stage BeginInterval(bool forceCheck);
         void AllocateSolutionFull(const len_t);
         void AllocateSolutions(const len_t);
         void CopySolution(real_t**);
