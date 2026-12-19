@@ -7,8 +7,10 @@
 #include <cmath>
 #include <iostream>
 #include <vector>
-#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
 #include "DREAM/Equations/TransportBC.hpp"
+#include "FVM/Grid/AnalyticBRadialGridGenerator.hpp"
+#include "FVM/Grid/EmptyMomentumGrid.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiInternalTrapping.hpp"
 #include "DREAM/Equations/Fluid/DensityFromBoundaryFluxPXI.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
@@ -21,6 +23,64 @@
 
 using namespace DREAMTESTS::_DREAM;
 using namespace std;
+
+
+/**
+ * A profile f = a-r has unit outward diffusive flux for D = 1.
+ * Check the prescribed slope at the edge independently of the width
+ * of the penultimate cell, including the case of just one cell.
+ */
+static bool CheckRadialBoundary(const vector<real_t>& faces) {
+    namespace FV = DREAM::FVM;
+    const len_t nr = faces.size()-1, ir = nr-1;
+    static const real_t r[] = {0,1}, one[] = {1,1}, zero[] = {0,0};
+    auto *profiles = new FV::AnalyticBRadialGridGenerator::shape_profiles{
+        2, 2, 2, 2, 2, one, r, zero, r, one, r, zero, r, zero, r
+    };
+    FV::RadialGrid rg(new FV::AnalyticBRadialGridGenerator(faces.data(),nr,1,32,profiles));
+    FV::Grid grid(&rg, new FV::EmptyMomentumGrid(&rg));
+    grid.Rebuild(0);
+    vector<real_t> x(nr), y(nr);
+    for (len_t i = 0; i < nr; i++)
+        x[i] = faces.back() - rg.GetR(i);
+
+    DREAMTESTS::FVM::GeneralDiffusionTerm diff(&grid);
+    diff.Drr(nr,0,0) = 1;
+    DREAM::TransportDiffusiveBC bc(&grid,&diff);
+    bc.AddToVectorElements(y.data(),x.data());
+    FV::Matrix jac(nr,nr,1);
+    bc.AddToJacobianBlock(0,0,&jac,x.data());
+    jac.Assemble();
+    const real_t area = grid.GetVp_fr(nr,0,0);
+    const real_t volume = grid.GetVp(ir)[0]*rg.GetDr(ir);
+    if (!(abs(y[ir]*volume/area-1)<1e-12 &&
+          abs(jac.GetElement(ir,ir)*x[ir]*volume/area-1)<1e-12))
+        return false;
+
+    // Advection still uses the interior upwind value on outflow.
+    DREAMTESTS::FVM::GeneralAdvectionTerm adv(&grid);
+    DREAM::TransportAdvectiveBC outflow(&grid,&adv);
+    for (real_t speed : {-2.0,2.0}) {
+        adv.Fr(nr,0,0) = speed;
+        y[ir] = 0;
+        outflow.AddToVectorElements(y.data(),x.data());
+        if (!(abs(y[ir]*volume/area-max(speed,real_t(0))*x[ir])<1e-12))
+            return false;
+    }
+
+    if (nr > 1) {
+        // A constant profile should give no diffusive loss with DF_CONST.
+        DREAM::TransportDiffusiveBC extrapolate(
+            &grid, &diff, DREAM::TransportDiffusiveBC::TRANSPORT_BC_DF_CONST
+        );
+        fill(x.begin(),x.end(),1);
+        y[ir] = 0;
+        extrapolate.AddToVectorElements(y.data(),x.data());
+        if (!(abs(y[ir]*volume/area)<1e-12))
+            return false;
+    }
+    return true;
+}
 
 
 /**
@@ -236,7 +296,10 @@ bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
 
     bool foldedInterior = false, foldedWall = false;
     for (len_t face = 1; face <= nr; face++) {
-        const real_t dr = rg->GetDr_f(face == nr ? nr-2 : face-1);
+        // The F0 boundary value lies on the outer face.
+        const real_t dr = face == nr
+            ? rg->GetR_f(nr) - rg->GetR(nr-1)
+            : rg->GetDr_f(face-1);
         for (len_t j = 0; j < nxi; j++) {
             const len_t jp = max(j, nxi-1-j);
             if (grid->IsTrapped_fr(face,0,jp))
@@ -282,6 +345,14 @@ bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
  */
 bool BoundaryFlux::Run(bool) {
     bool success = true;
+
+    if (CheckRadialBoundary({0,0.6}) && CheckRadialBoundary({0,0.2,0.4,0.6})
+            && CheckRadialBoundary({0,0.1,0.5,0.6}))
+        PrintOK("Radial transport uses the prescribed boundary at the plasma edge.");
+    else {
+        PrintError("Incorrect flux through the outer radial face.");
+        success = false;
+    }
 
     if (!CheckPXiToFluid()) {
         this->PrintError("p/xi -> fluid: Flux is not evaluated consistently");

@@ -170,17 +170,18 @@ void DREAM::TransportBC<T>::__SetElements(
         np2 = grid->GetNp2(ir),
         offset = grid->GetNCells() - np1*np2;
         
+    const auto *rg = grid->GetRadialGrid();
     const real_t
         *Vp_fr = this->grid->GetVp_fr(ir+1),
         *Vp    = this->grid->GetVp(ir),
         dr     = this->grid->GetRadialGrid()->GetDr(ir),
         *deltaRadialFlux = this->transportOperator->GetRadialJacobianInterpolationCoeffs();
 
-    real_t dr_f;
-    if (ir == 0)
-        dr_f = 1;
-    else
-        dr_f = this->grid->GetRadialGrid()->GetDr_f(ir-1);
+    // F0 prescribes the value on the outer face. Only DF_CONST uses
+    // the two outermost centres and requires at least two cells.
+    const real_t dr_f = type == TRANSPORT_BC_F0
+        ? rg->GetR_f(nr) - rg->GetR(ir)
+        : rg->GetDr_f(ir-1);
 
     // Iterate over every momentum cell...
     const len_t Nm = np1*np2;
