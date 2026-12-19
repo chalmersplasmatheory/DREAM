@@ -148,6 +148,10 @@ real_t SolverAvalanche::Normalize(Vector& x) const {
 }
 
 void SolverAvalanche::Evaluate(const Vector& x, Vector& result) {
+    // FieldColumn evaluates the same shape at several fields. Each
+    // residual must use the stencil of its own trial state, independent
+    // of earlier perturbations or the number of coefficient rebuilds.
+    unknowns->BeginNonlinearSolve();
     unknowns->Store(nontrivial_unknowns, x.data());
     if (!external)
         unknowns->Store(idR, &x[n]);
@@ -248,6 +252,13 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
     auto *op = unknown_equations->at(idF)->GetOperatorUnsafe(idF);
     auto *p = op->GetInterpolationCoeff1(), *xi = op->GetInterpolationCoeff2();
     const auto pMethod = p->GetInterpolationMethod(), xiMethod = xi->GetInterpolationMethod();
+    using Interp = FVM::AdvectionInterpolationCoefficient;
+    const auto piecewiseLinear = [](Interp::adv_interpolation method) {
+        return method == Interp::AD_INTERP_SMART || method == Interp::AD_INTERP_MUSCL;
+    };
+    // Relax the bordered correction when the limiter changes branches.
+    // Leave the upwind predictor and the physical residual unchanged.
+    const real_t relaxation = (piecewiseLinear(pMethod) || piecewiseLinear(xiMethod)) ? 0.5 : 1;
     const bool slow = !external && !marginal && scale == 1;
     real_t shift = scale*(slow ? 16 : 4);
     scalarChange = shapeChange = 1;
@@ -328,15 +339,15 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
                 throw SolverException("Singular avalanche normalization border.");
 
             const real_t delta = -Dot(normalization, u)/response;
-            real_t a = 1;
+            real_t a = relaxation;
             // With LOSS an unconstrained first Newton step can cross
             // several decay branches before the shape has equilibrated.
             if (!external && !marginal && std::abs(delta) > scale)
-                a = scale/std::abs(delta);
+                a = std::min(a, scale/std::abs(delta));
             if (external && delta < -0.75*gamma)
-                a = -0.75*gamma/delta;
+                a = std::min(a, -0.75*gamma/delta);
             if (marginal && std::abs(delta) > 0.2*field)
-                a = 0.2*field/std::abs(delta);
+                a = std::min(a, 0.2*field/std::abs(delta));
             if (external && x[n] > 0 && u[n]+delta*w[n] > 0)
                 a = std::min(a, 0.9*x[n]/(u[n]+delta*w[n]));
 
