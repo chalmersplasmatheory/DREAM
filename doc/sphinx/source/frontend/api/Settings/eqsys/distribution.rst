@@ -77,15 +77,11 @@ simplest choices imaginable is :math:`\delta^{(i)}_{-2} = \delta^{(i)}_{1} = 0`,
 strongly advective problems, however, it is usually desirable to choose these
 coefficients more carefully.
 
-Advective problems can famously yield unstable solutions containing spurious,
-unphysical oscillations. These oscillations result from the unphysical nature of
-the interpolation done with schemes such as the ``CENTRED`` described above and
-can in fact be avoided with other interpolation schemes. DREAM provides a number
-of such *positivity-preserving* interpolation schemes, which avoid oscillations
-and ensure that the resulting distribution function is everywhere positive. The
-simplest schemes are the linear first and second-order upwind schemes, which
-are computationally cheap but less accurate. For most cases, the non-linear
-*flux limiter* schemes are to be preferred.
+Centred interpolation can produce spurious oscillations when advection
+dominates. First-order upwind is more diffusive. Second-order upwind
+and QUICK can overshoot. Flux limiters reduce oscillations, but a
+local bound on the reconstructed face value does not guarantee a
+nonnegative solution of the coupled implicit equations.
 
 .. note::
 
@@ -128,18 +124,27 @@ and `Zhang et al (2015) <https://doi.org/10.1016/j.jcp.2015.08.042>`_.
    For most applications where flux limiters are desired, we recommend the TCDF
    flux limiter scheme.
 
-For flux limiter schemes, it is also possible to specify a *flux limiter
-damping* parameter. This parameter, here denoted :math:`\eta`, is used when
-updating the interpolation coefficients in the non-linear iteration process to
-under-relax the algorithm as this may accelerate convergence. In each iteration
-the new interpolation coefficient is set to
+On a stretched grid let :math:`\theta` be the distance from the donor
+centre to the face divided by the distance between the donor and
+receiver centres. In SMART and MUSCL the downstream branch uses
+:math:`\min(2,1/\theta)` instead of 2. This keeps the unrelaxed
+interior face between the two adjacent values. Relaxed stencils
+can still overshoot when applied to a different iterate.
+
+SMART and MUSCL accept a ``fluxlimiterdamping`` parameter. During a
+nonlinear solve each face relaxes its interpolation coefficients towards
+the newly calculated values,
 
 .. math::
 
-   \delta = \delta_{\rm prev} + \eta\left( \delta_{\rm calc} - \delta_{\rm prev} \right),
+   \delta = \delta_{\rm prev} + \eta\left(\delta_{\rm calc} - \delta_{\rm prev}\right).
 
-where :math:`\delta_{\rm prev}` is the old value of the interpolation
-coefficient and :math:`\delta_{\rm calc}` is the calculated new value.
+The previous coefficients belong to the same face and flow direction.
+A new solve, grid rebuild, zero velocity or flow reversal discards the
+old stencil. After the initial upwind evaluation, the first available
+limiter stencil is used without relaxation. The default weight is 1.
+After 30 rebuilds DREAM gradually reduces the weight by a factor that
+reaches 0.8 at 100 rebuilds. TCDF and OSPRE ignore coefficient damping.
 
 Advection jacobian mode
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -158,8 +163,10 @@ methods of treating the jacobian of the interpolation coefficients:
 +-------------------------------+--------------------------------------------------------------------------+
 
 .. note:: 
-   ``FULL`` is only active for the smooth ``TCDF`` and ``OSPRE`` flux limiter 
-   schemes, for all others it defaults to ``LINEAR``. 
+   ``FULL`` includes derivatives of the interpolation coefficients for
+   ``TCDF`` and ``OSPRE``. At :math:`r=0` the left and right derivatives
+   of the TCDF limiter are 1 and 2. DREAM uses the right derivative.
+   For other schemes ``FULL`` uses the same stencil as ``LINEAR``.
    ``UPWIND`` requires a non-linear solver as the jacobian does not match the
    function vector, and it will sometimes take many iterations to converge,
    but each iteration is faster due to fewer non-zero elements in the matrix. 
@@ -204,9 +211,9 @@ The other dimensions default to the ``AD_INTERP_CENTRED`` scheme.
    that the results you obtain are correct by varying the various resolution
    parameters of your simulation (usually ``nr``, ``np``, ``nxi`` and ``nt``).
    Convergence of the non-linear solver is not guaranteed with flux limiters,
-   as sometimes there may be two valid solutions that the system oscillates 
-   between. It can help to increase resolution, try ``fluxlimiterdamping``,
-   another jacobian mode or another flux limiter. 
+   since the nonlinear iteration can oscillate. Try refining the grid,
+   changing the Jacobian mode or, for SMART and MUSCL, adjusting
+   ``fluxlimiterdamping``.
 
 Boundary conditions at pMax
 ***************************

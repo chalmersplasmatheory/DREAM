@@ -48,7 +48,12 @@ namespace DREAM::FVM {
         // The following set of variables are used for dynamic damping of flux limiters
         bool withDynamicFluxLimiterDamping = true;
         real_t dampingWithIteration = 1.0, t_prev = -1.0, dt_prev = -1.0;
-        len_t iteration=0;
+        len_t iteration=0, lastSolveId=0;
+
+        // Always start a fresh attempt with the unrelaxed stencil.
+        real_t GetFluxLimiterDamping() const {
+            return iteration == 1 ? 1 : dampingWithIteration*fluxLimiterDampingFactor;
+        }
 
         // Memory allocation for various coefficients
         void AllocateCoefficients();
@@ -166,7 +171,7 @@ namespace DREAM::FVM {
         AdvectionInterpolationCoefficient *GetInterpolationCoeff1() { return this->delta1; }
         AdvectionInterpolationCoefficient *GetInterpolationCoeff2() { return this->delta2; }
 
-        void RebuildFluxLimiterDamping(const real_t, const real_t);
+        void RebuildFluxLimiterDamping(const real_t, const real_t, const UnknownQuantityHandler* = nullptr);
         void RebuildInterpolationCoefficients(UnknownQuantityHandler*, real_t**, real_t**, real_t**);
 
         virtual void SaveCoefficientsSFile(const std::string&);

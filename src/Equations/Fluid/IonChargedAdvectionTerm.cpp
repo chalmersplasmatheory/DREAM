@@ -39,7 +39,7 @@ void IonChargedAdvectionTerm::RebuildInterpolationCoefficients(FVM::UnknownQuant
     len_t Z0 = 1;
     for (auto it = deltars.begin(); it != deltars.end(); it++, Z0++){
         SetCoeffs(Z0);
-        (*it)->SetCoefficient(this->fr, drr, uqty,  dampingWithIteration*fluxLimiterDampingFactor);
+        (*it)->SetCoefficient(this->fr, drr, uqty,  GetFluxLimiterDamping());
     }
 }
 
@@ -59,7 +59,7 @@ void IonChargedAdvectionTerm::SetAdvectionInterpolationMethod(
 void IonChargedAdvectionTerm::Rebuild(const real_t t, const real_t dt , FVM::UnknownQuantityHandler* uqty){
     this->IonChargedAdvectionDiffusionTerm<FVM::AdvectionTerm>::Rebuild(t, dt, uqty);
     
-    this->FVM::AdvectionTerm::RebuildFluxLimiterDamping(t, dt);
+    this->FVM::AdvectionTerm::RebuildFluxLimiterDamping(t, dt, uqty);
     this->RebuildInterpolationCoefficients(uqty, nullptr, nullptr, nullptr);
 }
 

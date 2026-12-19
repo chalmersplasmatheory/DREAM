@@ -188,7 +188,7 @@ ERROR_OCCURED:
  * Run all tests for this module.
  */
 bool AdvectionTerm::Run(bool) {
-    bool success = true;
+    bool success = CheckInterpolation();
 
     // Check the conservativity of the operator on
     // ALL implemented grid combinations
