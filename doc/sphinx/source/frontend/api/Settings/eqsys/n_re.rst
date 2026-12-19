@@ -900,6 +900,14 @@ Transport
 DREAM allows the user to prescribe transport in a few different ways to the
 runaway density.
 
+.. note::
+
+   When ``f_re`` is solved kinetically, radial transport of runaway electrons
+   must be set for ``f_re``, and the corresponding transport of ``n_re`` (the
+   momentum integral of the ``f_re`` transport) is added automatically. DREAM
+   stops with an error if transport is set for ``n_re`` in this case. The
+   transport settings below apply when ``n_re`` is solved without ``f_re``.
+
 Arbitrary spatially varying advection/diffusion
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Arbitrary advection and diffusion coefficients :math:`A_{r}=A_{r}(t,r)` and
@@ -933,6 +941,28 @@ of the time and radius coordinates, or as functions of both coordinates.
 
    A list of available boundary conditions can be found on the page
    :ref:`ds-eqsys-distfunc`.
+
+Rechester-Rosenbluth diffusion
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The runaway density can be given a Rechester-Rosenbluth diffusion coefficient
+for electrons moving at the speed of light,
+
+.. math::
+
+   D_{rr} = \pi qR_0 c\left(\frac{\delta B}{B}\right)^2,
+
+where the magnetic perturbation level :math:`\delta B/B` is prescribed,
+:math:`q` is the safety factor and :math:`R_0` the major radius. DREAM does not
+calculate :math:`q` from the current profile. The product :math:`qR_0` can be
+given (in metres, constant) with the ``qR0`` argument of
+``setMagneticPerturbation()``. Otherwise DREAM uses :math:`q=1` and the major
+radius of the radial grid, or :math:`qR_0=1\,\mathrm{m}` in cylindrical
+geometry, where the grid has no major radius.
+
+.. code-block:: python
+
+   ds.eqsys.n_re.transport.setMagneticPerturbation(dBB=1e-3, qR0=6)
+   ds.eqsys.n_re.transport.setBoundaryCondition(Transport.BC_F_0)
 
 Momentum-dependent advection/diffusion (Svensson transport)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

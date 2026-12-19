@@ -73,6 +73,47 @@ void SimulationGenerator::DefineOptions_f_general(Settings *s, const string& mod
 }
 
 /**
+ * Construct a separate operator containing only the radial transport of
+ * the distribution function 'id_f', with the same radial interpolation as
+ * in its kinetic equation. Such an operator is integrated over momentum
+ * (with 'KineticEquationTermIntegratedOverMomentum', which takes ownership
+ * of it) to add the transport to fluid equations. Returns 'nullptr' if
+ * the distribution function has no radial transport.
+ *
+ * s:        Object to load settings from.
+ * mod:      Name of module to load settings from.
+ * eqsys:    Equation system of the simulation.
+ * id_f:     ID in the eqsys of the distribution function.
+ * grid:     Grid on which the distribution function lives.
+ * gridtype: Momentum coordinates used for the grid.
+ */
+FVM::Operator *SimulationGenerator::ConstructTransportOperator_f(
+    Settings *s, const string& mod, EquationSystem *eqsys, len_t id_f,
+    FVM::Grid *grid, enum OptionConstants::momentumgrid_type gridtype
+) {
+    FVM::Operator *transport = new FVM::Operator(grid);
+    bool hasTransport = ConstructTransportTerm(
+        transport, mod, grid,
+        gridtype, eqsys,
+        s, true, false
+    );
+
+    if (!hasTransport) {
+        delete transport;
+        return nullptr;
+    }
+
+    transport->SetAdvectionInterpolationMethod(
+        (enum FVM::AdvectionInterpolationCoefficient::adv_interpolation)s->GetInteger(mod + "/adv_interp/r"),
+        (OptionConstants::adv_jacobian_mode)s->GetInteger(mod + "/adv_interp/r_jac"),
+        FVM::FLUXGRIDTYPE_RADIAL, id_f,
+        (real_t)s->GetReal(mod + "/adv_interp/fluxlimiterdamping")
+    );
+
+    return transport;
+}
+
+/**
  * Construct the equation for a general distribution function.
  *
  * s:                 Object to load settings from.
@@ -183,14 +224,8 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
 
     // If a separate 'transport' operator is desired, repeat
     // for that operator...
-    if (hasTransport && transport != nullptr) {
-        *transport = new FVM::Operator(grid);
-        ConstructTransportTerm(
-            *transport, mod, grid,
-            gridtype, eqsys,
-            s, true, false
-        );
-    }
+    if (hasTransport && transport != nullptr)
+        *transport = ConstructTransportOperator_f(s, mod, eqsys, id_f, grid, gridtype);
 
     // EXTERNAL BOUNDARY CONDITIONS
     // Lose particles to n_re?
