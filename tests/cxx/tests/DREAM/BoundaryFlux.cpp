@@ -296,7 +296,10 @@ bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
 
     bool foldedInterior = false, foldedWall = false;
     for (len_t face = 1; face <= nr; face++) {
-        const real_t dr = rg->GetDr_f(face == nr ? nr-2 : face-1);
+        // The F0 boundary value lies on the outer face.
+        const real_t dr = face == nr
+            ? rg->GetR_f(nr) - rg->GetR(nr-1)
+            : rg->GetDr_f(face-1);
         for (len_t j = 0; j < nxi; j++) {
             const len_t jp = max(j, nxi-1-j);
             if (grid->IsTrapped_fr(face,0,jp))
