@@ -138,9 +138,11 @@ const real_t ConvergenceChecker::GetErrorScale(const len_t uqty) {
 
     len_t idx = std::distance(this->nontrivials.begin(), it);
 
+    // The tolerances are indexed by unknown quantity ID, while the
+    // norms are indexed by non-trivial quantity index
     return
-        this->absTols[idx] +
-        this->relTols[idx]*x_2norm[idx];
+        this->absTols[uqty] +
+        this->relTols[uqty]*x_2norm[idx];
 }
 
 /**
