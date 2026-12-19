@@ -62,6 +62,47 @@ The conductivity model can be controlled with the following settings:
     as this corresponds to the same approximations as used in the kinetic equation.  
 
 
+Experimental thermal response
+*****************************
+
+Two additional choices use the charge populations at the current iteration.
+They solve a pair of six-dimensional speed-space systems for a local Maxwellian
+bulk with stationary ions. The linearized electron collision operator conserves
+momentum in the auxiliary calculation only. The kinetic equation is unchanged.
+
+* ``CONDUCTIVITY_MODE_RESPONSE`` multiplies the Braams conductivity by the
+  ratio of the modified classical response to its thermal-log, point-ion limit.
+* ``CONDUCTIVITY_MODE_RESPONSE_REDL`` also includes DREAM's finite-collisionality
+  Redl factor. Its enclosed current is updated in the residual and held fixed
+  in local derivatives. The singular charge slope at pure hydrogen is capped
+  in the Jacobian only.
+
+.. code-block:: python
+
+    import DREAM.Settings.CollisionHandler as C
+    import DREAM.Settings.Equations.OhmicCurrent as J
+
+    ds.eqsys.j_ohm.setConductivityMode(J.CONDUCTIVITY_MODE_RESPONSE_REDL)
+    ds.eqsys.j_ohm.setBulkCoulombLog(C.LNLAMBDA_THERMAL)
+
+Omit the second call or call ``setBulkCoulombLog()`` to inherit
+``ds.collisions.lnlambda``. A bulk override affects only the target response.
+The options are thermal, constant (relativistic logarithm), and energy dependent.
+The latter uses a rank-one momentum-conserving completion of the extra electron
+term, one possible choice of field-particle response.
+
+For a fluid bulk or a SUPERTHERMAL tail the settings above suffice. A
+resolved bulk also needs the explicit correction described below.
+Complete screening with a thermal
+logarithm recovers the corresponding reference conductivity. Standard and
+Walkowiak partial screening require Maxwellian screened diffusion. The solver
+requires positive free density and logarithms and :math:`0<T_e\leq 2000` eV.
+This range is a numerical guard. The response is nonrelativistic and assumes a
+weak parallel field. Low-energy screening and stopping remain uncertain.
+The geometry factor is an approximation, particularly at intermediate
+collisionality.
+
+
 Corrected conductivity
 ----------------------
 
@@ -77,13 +118,13 @@ test-particle collision operator) to  **real** (as described by the Braams-Karne
 well described by
 
 .. math::
-    \frac{\sigma_\mathrm{numerical}}{\sigma} \approx 1 + \frac{1}{b+Z_\mathrm{eff}},
+    \frac{\sigma_\mathrm{numerical}}{\sigma} \approx 1 + \frac{a}{b+Z_\mathrm{eff}},
 
 where we numerically determined :math:`a=-1.406` and :math:`b=1.888`, yielding a 
 maximum relative error less than :math:`1\%` across a large range of plasma temperatures
 and charge.
 
-The conductivity corretion used in DREAM is controlled with the following settings:
+The conductivity correction used in DREAM is controlled with the following settings:
 
 +-------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Name                                | Description                                                                                                                                                                             |
@@ -96,8 +137,39 @@ The conductivity corretion used in DREAM is controlled with the following settin
 
 .. note::
     The conductivity correction is only active when the hot-tail grid is enabled,
-    when using ``COLLISION_FREQENCY_MODE_FULL`` and when resolving the pitch-angle distribution. 
+    when using ``COLLFREQ_MODE_FULL`` and when resolving the pitch-angle distribution.
 
+
+
+Experimental correction for a resolved thermal bulk
+****************************************************
+
+With a numerical, pitch-resolved ``p,xi`` hot grid and ``COLLFREQ_MODE_FULL``,
+explicitly request the following correction together with a RESPONSE target.
+Use Maxwellian screened diffusion for partial screening and disable
+bremsstrahlung drag. The distribution must resolve the thermal bulk.
+
+.. code-block:: python
+
+    ds.eqsys.j_ohm.setConductivityMode(J.CONDUCTIVITY_MODE_RESPONSE_REDL)
+    ds.eqsys.j_ohm.setCorrectedConductivity(J.CORRECTED_CONDUCTIVITY_RESPONSE)
+    ds.other.include('fluid/conductivity', 'fluid/conductivityRepresented')
+
+The first diagnostic is the target. The second estimates how much current the
+test-particle operator already carries per unit field. It uses the global
+kinetic logarithm even if the target has a bulk override. The extra current is
+
+.. math::
+    \Delta j_{\rm ohm}
+        = (\sigma_{\rm target}-\sigma_{\rm represented})
+          E_{\rm term}/\sqrt{\langle B^2/B_{\min}^2\rangle}.
+
+The subtraction uses a continuum, bounce-averaged weak-field calculation
+with passing particles and a Maxwellian background. It does not invert the
+finite-volume matrix. Check momentum extent, pitch resolution and sensitivity
+to the outer boundary. For transient or non-Maxwellian distributions the actual
+current can differ from the linear prediction. The correction leaves the
+kinetic equation unchanged at fixed plasma state and prescribed field.
 
 
 Example

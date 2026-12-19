@@ -12,8 +12,8 @@ class OtherQuantities:
     QUANTITIES = [
         'all',
         'fluid',
-        'fluid/conductivity',
-        'fluid/Eceff',
+        'fluid/conductivity', 'fluid/conductivityRepresented',
+        'fluid/Eceff', 'fluid/Ecfree',
         'fluid/GammaAva',
         'fluid/gammaCompton', 'fluid/gammaDreicer', 'fluid/gammaTritium', 'fluid/gammaHottail',
         'fluid/Lambda_hypres',

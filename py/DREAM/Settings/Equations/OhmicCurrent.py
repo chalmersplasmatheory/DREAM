@@ -1,4 +1,6 @@
 from ... helpers import scal
+from .. import CollisionHandler as Collisions
+from . EquationException import EquationException
 from . UnknownQuantity import UnknownQuantity
 from . PrescribedParameter import PrescribedParameter
 from . PrescribedInitialParameter import PrescribedInitialParameter
@@ -6,9 +8,15 @@ from . PrescribedInitialParameter import PrescribedInitialParameter
 CONDUCTIVITY_MODE_BRAAMS = 1
 CONDUCTIVITY_MODE_SAUTER_COLLISIONLESS = 2
 CONDUCTIVITY_MODE_SAUTER_COLLISIONAL = 3
+# Experimental thermal current response. Both modes use a Braams reference.
+CONDUCTIVITY_MODE_RESPONSE = 4
+CONDUCTIVITY_MODE_RESPONSE_REDL = 5
+
+BULK_LNLAMBDA_INHERIT = 0
 
 CORRECTED_CONDUCTIVITY_DISABLED = 1
 CORRECTED_CONDUCTIVITY_ENABLED  = 2
+CORRECTED_CONDUCTIVITY_RESPONSE = 3
 
 PROFILE_TYPE_J_PARALLEL = 1
 PROFILE_TYPE_J_DOT_GRADPHI = 2
@@ -27,6 +35,7 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         super().__init__(settings=settings)
 
         self.condMode     = condMode
+        self.bulkLnLambda = BULK_LNLAMBDA_INHERIT
         self.corrCond     = corrCond
 
         self.jpres        = None
@@ -44,7 +53,10 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
     def setCorrectedConductivity(self, mode):
         r"""
         Specifies whether to use a conductivity correction, which is added
-        to the cold current carried by the distribution function
+        to the cold current carried by the distribution function.
+        CORRECTED_CONDUCTIVITY_RESPONSE selects the experimental test-particle
+        subtraction with a RESPONSE target, FULL collisions and a resolved
+        p/xi hot grid. The global logarithm is used for the subtraction.
         
         :param int mode:    Type of conductivity correction to use
         """
@@ -56,7 +68,13 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
 
     def setConductivityMode(self, mode):
         r"""
-        Specifies the formula to use for the condictivity in the ohmic current. 
+        Specifies the formula to use for the conductivity in the ohmic current.
+        The experimental RESPONSE and RESPONSE_REDL modes adjust the classical
+        conductivity for the selected collision rates. RESPONSE_REDL also applies
+        the usual finite-collisionality correction. Both assume a cold
+        Maxwellian bulk, including with a SUPERTHERMAL tail. A numerical
+        FULL hot grid requires CORRECTED_CONDUCTIVITY_RESPONSE.
+
         The Sauter models are based on O Sauter, C Angioni, YR Lin-Liu, PoP (1999).
         The underlying base 'Spitzer' (slab) conductivity used is the relativistic
         BJ Braams, CFF Karney PoF (1989) formula, where we interpolate in the 
@@ -73,10 +91,28 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         +----------------------------------------+------------------------------------------------------------------------------------------+
         | CONDUCTIVITY_MODE_SAUTER_COLLISIONAL   | Uses the full Sauter model with collisional neoclassical corrections                     |
         +----------------------------------------+------------------------------------------------------------------------------------------+
+        | CONDUCTIVITY_MODE_RESPONSE             | Experimental cold classical response with a Braams reference.                            |
+        +----------------------------------------+------------------------------------------------------------------------------------------+
+        | CONDUCTIVITY_MODE_RESPONSE_REDL        | Experimental cold response with finite-collisionality Redl correction.                   |
+        +----------------------------------------+------------------------------------------------------------------------------------------+
 
         :param int mode:    Type of model to use for the plasma conductivity
         """
         self.condMode = int(mode)
+
+
+    def setBulkCoulombLog(self, mode=BULK_LNLAMBDA_INHERIT):
+        """
+        Select the bulk Coulomb logarithm for a RESPONSE mode only.
+        Accepts LNLAMBDA_THERMAL, LNLAMBDA_CONSTANT or LNLAMBDA_ENERGY_DEPENDENT
+        from DREAM.Settings.CollisionHandler. With no argument, inherit the
+        collision setting. This does not change any kinetic or runaway rates.
+        """
+        value = scal(mode)
+        if value not in (BULK_LNLAMBDA_INHERIT, Collisions.LNLAMBDA_THERMAL,
+                         Collisions.LNLAMBDA_CONSTANT, Collisions.LNLAMBDA_ENERGY_DEPENDENT):
+            raise EquationException("j_ohm: Invalid bulk Coulomb logarithm mode.")
+        self.bulkLnLambda = int(value)
 
 
     def setCurrentProfile(self, j, radius=0, times=0, Ip0=None, profile_type=PROFILE_TYPE_J_PARALLEL):
@@ -120,10 +156,11 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         """
         Set all options from a dictionary.
         """
+        self.setBulkCoulombLog(data.get('bulkLnLambda', BULK_LNLAMBDA_INHERIT))
         if 'conductivityMode' in data:
-            self.condMode = data['conductivityMode']
+            self.condMode = int(scal(data['conductivityMode']))
         if 'correctedConductivity' in data:
-            self.corrCond = data['correctedConductivity']
+            self.corrCond = int(scal(data['correctedConductivity']))
 
         if 'data' in data:
             self.jpres = data['data']['x']
@@ -156,6 +193,9 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
             'correctedConductivity': self.corrCond
         }
 
+        if self.bulkLnLambda != BULK_LNLAMBDA_INHERIT:
+            data['bulkLnLambda'] = self.bulkLnLambda
+
         if self.jpres is not None:
             data['data'] = {
                 'x': self.jpres,
@@ -184,6 +224,12 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         """
         Verify that the settings of this unknown are correctly set.
         """
+        if self.corrCond == CORRECTED_CONDUCTIVITY_RESPONSE and self.condMode not in (
+                CONDUCTIVITY_MODE_RESPONSE, CONDUCTIVITY_MODE_RESPONSE_REDL):
+            raise EquationException("j_ohm: A response correction requires a RESPONSE target.")
+        if self.bulkLnLambda != BULK_LNLAMBDA_INHERIT and self.condMode not in (
+                CONDUCTIVITY_MODE_RESPONSE, CONDUCTIVITY_MODE_RESPONSE_REDL):
+            raise EquationException("j_ohm: A bulk Coulomb log requires a RESPONSE mode.")
         if self.jpres is not None:
             self.verifySettingsPrescribedData()
         elif self.jpres0 is not None:

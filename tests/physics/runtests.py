@@ -30,6 +30,7 @@ from numericmag import numericmag
 from particle_balance import particle_balance
 from runaway_transport import runaway_transport
 from trapping_conductivity import trapping_conductivity
+from thermal_response import thermal_response
 from ts_adaptive import ts_adaptive
 from runiface_parallel import runiface_parallel
 
@@ -44,6 +45,7 @@ TESTS = [
     'particle_balance',
     'runaway_transport',
     'trapping_conductivity',
+    'thermal_response',
     'ts_adaptive',
     'runiface_parallel'
 ]

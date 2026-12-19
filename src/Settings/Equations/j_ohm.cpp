@@ -28,6 +28,7 @@ using namespace DREAM;
 
 void SimulationGenerator::DefineOptions_j_ohm(Settings *s){
     s->DefineSetting(MODULENAME "/correctedConductivity", "Determines whether to use f_hot's natural ohmic current or the corrected (~Spitzer) value", (int_t) OptionConstants::CORRECTED_CONDUCTIVITY_ENABLED);
+    s->DefineSetting(MODULENAME "/bulkLnLambda", "Coulomb logarithm for the bulk response (0 inherits collisions/lnlambda)", (int_t)0);
     s->DefineSetting(MODULENAME "/conductivityMode", "Determines which formula to use for the conductivity", (int_t) OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONLESS);
 
 	DefineDataRT(MODULENAME, s, "data");
@@ -53,6 +54,13 @@ void SimulationGenerator::ConstructEquation_j_ohm(
     enum OptionConstants::collqty_collfreq_mode collfreq_mode =
         (enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode");
         
+    const auto cm = s->GetInteger(MODULENAME "/conductivityMode");
+    const bool matched = eqsys->GetREFluid()->HasRepresentedConductivity();
+    if (!matched && eqsys->HasHotTailGrid() && collfreq_mode == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL
+        && (cm == OptionConstants::CONDUCTIVITY_MODE_RESPONSE || cm == OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL))
+        throw DREAMException("The thermal conductivity response requires an unresolved Maxwellian bulk "
+            "or an explicit CORRECTED_CONDUCTIVITY_RESPONSE on a resolved grid.");
+
     FVM::Operator *Op1 = new FVM::Operator(fluidGrid);
     Op1->AddTerm(new FVM::IdentityTerm(fluidGrid,-1.0));
     std::string desc = "j_ohm = ";
@@ -81,16 +89,21 @@ void SimulationGenerator::ConstructEquation_j_ohm(
         eqsys->SetOperator(id_j_ohm, id_j_hot, Op4);
         
         OptionConstants::corrected_conductivity corrCond = (enum OptionConstants::corrected_conductivity)s->GetInteger(MODULENAME "/correctedConductivity");
-        if(corrCond == OptionConstants::CORRECTED_CONDUCTIVITY_ENABLED){
+        if (matched || corrCond == OptionConstants::CORRECTED_CONDUCTIVITY_ENABLED) {
             FVM::Operator *Op2 = new FVM::Operator(fluidGrid);
             // add full ohmic current
             Op2->AddTerm(new CurrentFromConductivityTerm(
                             fluidGrid, eqsys->GetUnknownHandler(), eqsys->GetREFluid(), eqsys->GetIonHandler()
             ) );
-            // remove predicted numerical ohmic current (add with a scaleFactor of -1.0)
-            Op2->AddTerm(new PredictedOhmicCurrentFromDistributionTerm(
-                            fluidGrid, eqsys->GetUnknownHandler(), eqsys->GetREFluid(), eqsys->GetIonHandler(), -1.0
-            ) );
+            // Subtract exactly one estimate of the conductivity already carried by f_hot.
+            if (matched)
+                Op2->AddTerm(new CurrentFromConductivityTerm(
+                    fluidGrid, eqsys->GetUnknownHandler(), eqsys->GetREFluid(), eqsys->GetIonHandler(), true
+                ));
+            else
+                Op2->AddTerm(new PredictedOhmicCurrentFromDistributionTerm(
+                    fluidGrid, eqsys->GetUnknownHandler(), eqsys->GetREFluid(), eqsys->GetIonHandler(), -1.0
+                ));
             eqsys->SetOperator(id_j_ohm,id_E_field,Op2);
             desc += " + E*(sigma-sigma_num) [corrected]";
 

@@ -39,7 +39,8 @@ namespace DREAMTESTS::_DREAM {
         DREAM::RunawayFluid *ConstructRunawayFluid(    
             DREAM::FVM::Grid *grid, DREAM::FVM::UnknownQuantityHandler *unknowns, 
             DREAM::IonHandler *ionHandler, enum DREAM::OptionConstants::eqterm_dreicer_mode dreicer_mode,
-            enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode
+            enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode,
+            DREAM::OptionConstants::conductivity_mode conductivity = DREAM::OptionConstants::CONDUCTIVITY_MODE_BRAAMS
         );
 
         bool CheckConductivityIonPartials();

@@ -277,7 +277,11 @@ void OtherQuantityHandler::DefineQuantities() {
 		this->all_quantities.push_back(new OtherQuantity((NAME), (DESC), runawayGrid, (MUL), FVM::FLUXGRIDTYPE_DISTRIBUTION, [this,nr_re,n1_re,n2_re](const real_t, QuantityData *qd) {FUNC}));
 
     // fluid/...
-    DEF_FL("fluid/conductivity", "Electric conductivity in SI, Sauter formula (based on Braams)", qd->Store(this->REFluid->GetElectricConductivity()););
+    DEF_FL("fluid/conductivity", "Target electric conductivity (S/m)", qd->Store(this->REFluid->GetElectricConductivity()););
+    if (REFluid->HasRepresentedConductivity()) {
+        DEF_FL("fluid/conductivityRepresented", "Predicted test-particle conductivity of the bulk on the kinetic grid (S/m)",
+            qd->Store(this->REFluid->GetRepresentedConductivity()););
+    }
     DEF_FL("fluid/Eceff", "Effective critical electric field [V/m]", qd->Store(this->REFluid->GetEffectiveCriticalField()););
     DEF_FL("fluid/Ecfree", "Connor-Hastie threshold field (calculated with n=n_free) [V/m]", qd->Store(this->REFluid->GetConnorHastieField_COMPLETESCREENING()););
     DEF_FL("fluid/Ectot", "Connor-Hastie threshold field (calculated with n=n_tot) [V/m]", qd->Store(this->REFluid->GetConnorHastieField_NOSCREENING()););

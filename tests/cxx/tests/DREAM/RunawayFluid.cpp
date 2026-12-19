@@ -275,7 +275,8 @@ DREAM::RunawayFluid *RunawayFluid::GetRunawayFluidSingleImpuritySpecies(
 DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     DREAM::FVM::Grid *grid, DREAM::FVM::UnknownQuantityHandler *unknowns, 
     DREAM::IonHandler *ionHandler, enum DREAM::OptionConstants::eqterm_dreicer_mode dreicer_mode,
-    enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode
+    enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode,
+    DREAM::OptionConstants::conductivity_mode conductivity
 ) {
     DREAM::CollisionQuantity::collqty_settings
         *cqPc = new DREAM::CollisionQuantity::collqty_settings,
@@ -306,7 +307,7 @@ DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     bool extrapolateDreicer = true;
     DREAM::RunawayFluid *REFluid = new DREAM::RunawayFluid(
         grid, unknowns, nuS, nuD,lnLEE, extrapolateDreicer, lnLEI, ionHandler, distRE, cqPc, cqEc,
-        DREAM::OptionConstants::CONDUCTIVITY_MODE_BRAAMS, dreicer_mode, 
+        conductivity, dreicer_mode,
         eceff_mode, DREAM::OptionConstants::EQTERM_AVALANCHE_MODE_FLUID, 
         DREAM::OptionConstants::EQTERM_COMPTON_MODE_NEGLECT, comptonFlux_i,
         integratedComptonSpectrum, C1_Compton, C2_Compton, C3_Compton
@@ -672,7 +673,27 @@ bool RunawayFluid::CheckConductivityIonPartials() {
         u->SetInitialValue(OptionConstants::UQTY_J_TOT, current);
         ih->Rebuild();
         auto *rf = ConstructRunawayFluid(g, u, ih,
-            OptionConstants::EQTERM_DREICER_MODE_NONE, OptionConstants::COLLQTY_ECEFF_MODE_FULL);
+            OptionConstants::EQTERM_DREICER_MODE_NONE, OptionConstants::COLLQTY_ECEFF_MODE_FULL,
+            OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONAL);
+        // A j_tot-only update must change the stored value. Reversal at
+        // fixed magnitude should leave it invariant, including through zero.
+        for (auto name : {OptionConstants::UQTY_N_COLD, OptionConstants::UQTY_T_COLD,
+                OptionConstants::UQTY_ION_SPECIES, OptionConstants::UQTY_E_FIELD}) {
+            const len_t id = u->GetUnknownID(name);
+            u->Store(id, u->GetUnknownData(id), 0, true);
+        }
+        for (real_t factor : {0., -1., 2., 1.}) {
+            real_t changed[nr];
+            for (len_t i = 0; i < nr; i++)
+                changed[i] = factor*current[i];
+            u->Store(u->GetUnknownID(OptionConstants::UQTY_J_TOT), changed);
+            rf->Rebuild(0);
+            const real_t expected = rf->evaluateSauterElectricConductivity(ir, false);
+            if (!(abs(rf->GetElectricConductivity(ir)/expected - 1.) < 1.e-13)) {
+                this->PrintError("Stale collisional conductivity after a j_tot-only update.");
+                ok = false;
+            }
+        }
         const auto *initial = u->GetUnknownData(id_ions);
         vector<real_t> ni(initial, initial + nr*ih->GetNzs());
         const real_t ne = ih->GetFreeElectronDensityFromQuasiNeutrality(ir);
