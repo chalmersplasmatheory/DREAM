@@ -26,6 +26,20 @@
  * |                                                       |                                   |
  * |                                                        -> [not converged, decrease dt] -> |
  * |___________________________________________________________________________________________|
+ *
+ * Each "interval" starts from the most recently accepted solution, at time
+ * 'tAccepted', and ends at 'tIntervalEnd = tAccepted + dtInterval'. An
+ * interval is either a single NORMAL step, or a checked step consisting of
+ * the stages FIRST_HALF, SECOND_HALF and FULL. When an interval is accepted,
+ * 'tAccepted' is moved to 'tIntervalEnd'.
+ *
+ * The step-doubling error estimate of backward Euler scales as dt^2, so the
+ * time step proposed after a check is
+ *
+ *   dt_new = S * dt / err^(1/2),
+ *
+ * where 'err' is the largest error relative to the tolerance and 'S' is a
+ * safety factor.
  */
 
 #include <iostream>
@@ -96,69 +110,50 @@ TimeStepperAdaptive::~TimeStepperAdaptive() {
  * )
  */
 TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
-    ts_stage stg = this->currentStage;
+    ts_stage stg;
 
-    // If an exception occured, last we have rolled back the
-    // solution and should retry the step. That means we should
-    // behave as if the last step was 'NORMAL' (and we override
-    // the 'ShouldCheckError()' in this case)...
-    bool overrideCheckError = false;
-    if (this->solveFailed) {
-        stg = STAGE_NORMAL;
-        overrideCheckError = true;
-        this->currentTime = this->initTime;
+    if (this->firstStep) {
+        this->firstStep = false;
+        stg = BeginInterval(false);
+    } else if (this->solveFailed) {
+        // The previous solve threw an exception, and the solution has
+        // already been rolled back to the last accepted solution (in
+        // 'HandleException()'). Retry with a check.
         this->solveFailed = false;
-    }
-    
-    switch (stg) {
-        case STAGE_NORMAL:
-            if (ShouldCheckError() || overrideCheckError) {
-                this->stepsSinceCheck = 0;
-                stg = STAGE_FIRST_HALF;
-                this->unknowns->SaveStep(this->initTime, false);
-                this->initTime = this->currentTime;
-            } else {
-                // Keep taking normal steps
-                this->stepsSinceCheck++;
-                this->currentTime += this->dt;
-            }
-            break;
-
-        case STAGE_FIRST_HALF:
-            stg = STAGE_SECOND_HALF;
-            this->currentTime += 0.5*this->dt;
-            break;
-
-        case STAGE_SECOND_HALF:
-            stg = STAGE_FULL;
-            // Get solution due to two half steps
-            CopySolution(&this->sol_half);
-            RestoreInitialSolution(3);
-            this->currentTime = this->initTime;
-            break;
-
-        case STAGE_FULL: {
-            // This means that the previous step was the full step,
-            // so that we should now evaluate how successful the time
-            // stepping has been. We must also update the current time
-            // (and make sure it's done before modifying the time step dt)
-            if (this->stepSucceeded) {
-                stg = (checkEvery > 0) ? STAGE_NORMAL : STAGE_FIRST_HALF;
-                this->currentTime += this->oldDt;
+        stg = BeginInterval(true);
+    } else {
+        switch (this->currentStage) {
+            case STAGE_NORMAL:
                 this->currentStep++;
+                stg = BeginInterval(false);
+                break;
 
-                if (stg == STAGE_FIRST_HALF) {
-                    this->initTime = this->currentTime;
-                    this->unknowns->SaveStep(this->initTime, false);
+            case STAGE_FIRST_HALF:
+                stg = STAGE_SECOND_HALF;
+                this->currentTime = this->tAccepted + 0.5*this->dtInterval;
+                break;
+
+            case STAGE_SECOND_HALF:
+                stg = STAGE_FULL;
+                // Get solution due to two half steps
+                CopySolution(&this->sol_half);
+                RestoreInitialSolution(3);
+                this->currentTime = this->tAccepted;
+                break;
+
+            case STAGE_FULL:
+                if (this->stepSucceeded) {
+                    this->currentStep++;
+                    stg = BeginInterval(false);
+                } else {  // Error too large => redo step with new dt
+                    RestoreInitialSolution(2, false);
+                    stg = BeginInterval(true);
                 }
-            } else {  // Time-stepping failed => redo step
-                stg = STAGE_FIRST_HALF;
-                RestoreInitialSolution(2);
-            }
-        } break;
+                break;
 
-        default:
-            throw TimeStepperException("Unrecognized stage: %d.");
+            default:
+                throw TimeStepperException("Unrecognized stage: %d.", this->currentStage);
+        }
     }
 
     if (this->verbose)
@@ -170,6 +165,45 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
     this->currentStage = stg;
 
     return stg;
+}
+
+/**
+ * Begin a new interval, starting from the most recently
+ * accepted solution. The solution is pushed to the history
+ * of the unknowns, so that it can be restored if the
+ * interval is rejected or fails.
+ *
+ * forceCheck: If 'true', the interval is checked regardless
+ *             of the value of 'checkEvery'.
+ */
+TimeStepperAdaptive::ts_stage TimeStepperAdaptive::BeginInterval(bool forceCheck) {
+    this->dtInterval = this->dt;
+    this->tIntervalEnd = this->tAccepted + this->dtInterval;
+
+    // Adjust for final time point (and avoid a final step which is
+    // only a round-off error long)
+    const real_t remaining = this->tMax - this->tAccepted;
+    if (this->dtInterval >= remaining*(1-1e-10)) {
+        this->dtInterval = remaining;
+        this->tIntervalEnd = this->tMax;
+    }
+
+    if (this->tIntervalEnd <= this->tAccepted)
+        throw TimeStepperException(
+            "The time step (%e) is too short to advance the time %e.",
+            this->dtInterval, this->tAccepted
+        );
+
+    this->currentTime = this->tAccepted;
+    this->unknowns->SaveStep(this->tAccepted, false);
+
+    if (forceCheck || ShouldCheckError()) {
+        this->stepsSinceCheck = 0;
+        return STAGE_FIRST_HALF;
+    } else {
+        this->stepsSinceCheck++;
+        return STAGE_NORMAL;
+    }
 }
 
 /**
@@ -249,34 +283,26 @@ const char *TimeStepperAdaptive::GetStageName(ts_stage stg) {
 void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
     // Maximum number of exceptions thrown since the last
     // accepted step?
-    if (this->stepsWithException >= MAX_STEPS_WITH_EXCEPTION) {
+    if (this->nExceptions >= MAX_STEPS_WITH_EXCEPTION) {
         DREAM::IO::PrintError("TimeStepper: Caught exception for the last time. Rethrowing...");
         throw ex;
     }
 
     // Count the exception
-    this->stepsWithException++;
-    this->solveFailed = true;
+    this->nExceptions++;
 
-    // Determine how many steps to roll back...
+    // Determine how many steps to roll back (the solution at the
+    // start of the interval was pushed in 'BeginInterval()', or in
+    // 'RestoreInitialSolution()' before the full step)
     switch (this->currentStage) {
         case STAGE_NORMAL:
-            //RestoreInitialSolution(1);
-            // Cannot roll back from this state (and it's unlikely that we
-            // will ever end up here), so we rethrow instead...
-            DREAM::IO::PrintError("TimeStepper: Cannot roll back from stage 'NORMAL'. Rethrowing exception...");
-            throw ex;
-
         case STAGE_FIRST_HALF:
+        case STAGE_FULL:
             RestoreInitialSolution(1, false);
             break;
 
         case STAGE_SECOND_HALF:
             RestoreInitialSolution(2, false);
-            break;
-
-        case STAGE_FULL:
-            RestoreInitialSolution(1, false);
             break;
 
         default:
@@ -286,11 +312,14 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
             );
     }
 
+    this->solveFailed = true;
+    this->stepSucceeded = false;
+
     // Since we have no way of determining how small the time
     // step should be (we just know that the current time step
     // is too large and crashes the solver), we simply multiply  
     // it by some ad-hoc factor <1
-    this->dt *= STEP_REDUCTION_AT_EXCEPTION;
+    this->dt = this->dtInterval*STEP_REDUCTION_AT_EXCEPTION;
 
     if (this->verbose) {
         DREAM::IO::PrintInfo("Caught exception. Reducing time step to %e", this->dt);
@@ -302,7 +331,7 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
  * time. Returns 'false' otherwise.
  */
 bool TimeStepperAdaptive::IsFinished() {
-    bool v = (this->stepSucceeded && (this->currentTime+this->oldDt) >= this->tMax);
+    bool v = (this->tAccepted >= this->tMax);
 #ifdef DREAM_IS_PYTHON_LIBRARY
     return (v || this->PythonIsTerminate());
 #else
@@ -315,7 +344,7 @@ bool TimeStepperAdaptive::IsFinished() {
  * should be saved to the output.
  */
 bool TimeStepperAdaptive::IsSaveStep() {
-    return 
+    return
         (this->currentStage == STAGE_NORMAL || this->currentStage == STAGE_FULL) &&
         this->stepSucceeded;
 }
@@ -334,27 +363,17 @@ real_t TimeStepperAdaptive::MaxTime() const {
  */
 real_t TimeStepperAdaptive::NextTime() {
     ts_stage stg = AdvanceStage();
-    real_t newTime = this->initTime;
 
     switch (stg) {
-        case STAGE_NORMAL:
-            newTime += this->dt;
-            break;
-
         case STAGE_FIRST_HALF:
-            newTime += 0.5 * this->dt;
-            break;
+            return this->tAccepted + 0.5*this->dtInterval;
 
+        case STAGE_NORMAL:
         case STAGE_SECOND_HALF:
-            newTime += this->dt;
-            break;
-
         case STAGE_FULL:
-            newTime += this->dt;
-            break;
+        default:
+            return this->tIntervalEnd;
     }
-
-    return newTime;
 }
 
 /**
@@ -371,7 +390,7 @@ void TimeStepperAdaptive::PrintProgress() {
     const len_t PROG_LENGTH = PROGRESSBAR_LENGTH-2*EDGE_LENGTH - PERC_FMT_LENGTH - 1;
 
     cout << "\r[";
-    real_t perc     = (CurrentTime() + this->oldDt)/this->tMax;
+    real_t perc     = this->tAccepted/this->tMax;
     len_t threshold = static_cast<len_t>(perc * PROG_LENGTH);
     
     for (len_t i = 0; i < PROG_LENGTH; i++) {
@@ -385,7 +404,7 @@ void TimeStepperAdaptive::PrintProgress() {
     printf(
         "%*.*f%% (step " LEN_T_PRINTF_FMT ", dt = %.5e)",
         int(4+PERC_FMT_PREC), int(PERC_FMT_PREC),
-        perc*100.0, this->currentStep, this->dt
+        perc*100.0, this->currentStep, this->dtInterval
     );
 
     // Ensure that output is written right away (otherwise it may
@@ -406,8 +425,10 @@ void TimeStepperAdaptive::ValidateStep() {
     // The exception counter is only reset once a step has been
     // accepted, so that the retry budget covers the whole interval
     // (and not only the stage which failed)
-    if (this->stepSucceeded)
-        this->stepsWithException = 0;
+    if (this->stepSucceeded) {
+        this->tAccepted = this->tIntervalEnd;
+        this->nExceptions = 0;
+    }
 }
 
 /**
@@ -432,7 +453,7 @@ void TimeStepperAdaptive::RestoreInitialSolution(const len_t nSteps, bool pushin
 
     // Save current "initial" step
     if (pushinit)
-        this->unknowns->SaveStep(this->initTime, false);
+        this->unknowns->SaveStep(this->tAccepted, false);
 }
 
 /**
@@ -448,11 +469,10 @@ bool TimeStepperAdaptive::ShouldCheckError() {
 /**
  * Update the size of the time step 'dt' based on
  * the error due to the previous step.
+ *
+ * Returns 'true' if the step is accepted.
  */
 bool TimeStepperAdaptive::UpdateStep() {
-    // Store old dt for safekeeping
-    this->oldDt = this->dt;
-
     CopySolution(&this->sol_full);
 
     bool converged = this->convChecker->IsConverged(this->sol_full, this->sol_full, this->sol_half, this->currentStep);
@@ -471,40 +491,30 @@ bool TimeStepperAdaptive::UpdateStep() {
         }
     }
 
-    // Update time step. The step-doubling error estimate of backward
-    // Euler scales as dt^ERROR_ORDER, so that the optimal time step is
-    // S*dt/maxErr^(1/ERROR_ORDER)
-    const real_t S = 0.95;      // Safety factor
-    const real_t alpha = (this->INCLUDE_STEP_STABILIZER ? 0.7 : 1.0) / ERROR_ORDER;
-    const real_t beta  = 0.4 / ERROR_ORDER;
-
     real_t dt;
     if (this->constantStep) {      // "debug" mode
         dt = this->dt;
         converged = true;
     } else {
-        dt = S*this->dt /pow(maxErr, alpha);
+        // Optimal step for an error which scales as dt^ERROR_ORDER
+        const real_t S = 0.95;      // Safety factor
+        const real_t alpha = (this->INCLUDE_STEP_STABILIZER ? 0.7 : 1.0) / ERROR_ORDER;
+        const real_t beta  = 0.4 / ERROR_ORDER;
+
+        dt = S*this->dtInterval / pow(maxErr, alpha);
 
         if (this->INCLUDE_STEP_STABILIZER)
              dt *= pow(this->oldMaxErr, beta);
     }
 
-    // Adjust for final time point
-    real_t ctime = this->currentTime + this->oldDt;
-    if (converged && ctime + dt > this->tMax) {
-        dt = this->tMax - ctime;
-
-        // Prevent round-off erors
-        if (ctime+dt < this->tMax)
-            dt *= (1 + std::numeric_limits<real_t>::epsilon());
-    }
-
     if (this->verbose) {
         DREAM::IO::PrintInfo(
-            "[TimeStepper] max error:  %.6e  (for unknown #" LEN_T_PRINTF_FMT ")\n"
-            "[TimeStepper] step %s:  %.6e  ->  %.6e",
-            maxErr, this->nontrivials[maxErri], ((dt < this->dt)?"DECREASED":"INCREASED"),
-            this->dt, dt
+            "[TimeStepper] max error:  %.6e  (for unknown '%s')\n"
+            "[TimeStepper] step %s, dt %s:  %.6e  ->  %.6e",
+            maxErr, this->convChecker->GetNonTrivialName(maxErri).c_str(),
+            (converged?"ACCEPTED":"REJECTED"),
+            ((dt < this->dtInterval)?"DECREASED":"INCREASED"),
+            this->dtInterval, dt
         );
     }
 
