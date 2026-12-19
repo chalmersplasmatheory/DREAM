@@ -876,11 +876,12 @@ real_t RunawayFluid::evaluatePartialContributionSauterConductivity(len_t ir, len
             return 0;
         real_t nZ0Z0 = ions->GetNZ0Z0(ir);
         real_t h = 1e-6*Zeff;
-        real_t sigma = evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff+h,ncold[ir],collisionless);
-        real_t dsigma = Z0/nfree * (Z0 - nZ0Z0/nfree) * ( -sigma
-            + evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff-h,ncold[ir],collisionless) ) / (2*h);
-        real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
-        dsigma -= sigma/lnLT *  Z0/nfree; // d/dni lnLambda
+        const real_t dsigmaZ = (evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff+h,ncold[ir],collisionless)
+            - evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff-h,ncold[ir],collisionless)) / (2*h);
+        const real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
+        const real_t sigma = evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff,ncold[ir],collisionless);
+        // Keep n_cold fixed. n_free=sum(q*n_q) enters the Braams denominator via lnLambda_T.
+        const real_t dsigma = Z0/nfree * ((Z0 - nZ0Z0/nfree)*dsigmaZ + 0.5*sigma/lnLT);
         return dsigma;
     } else 
         return 0;
@@ -905,9 +906,11 @@ real_t RunawayFluid::evaluatePartialContributionBraamsConductivity(len_t ir, len
             return 0;
         real_t nZ0Z0 = ions->GetNZ0Z0(ir);
         real_t h = 1e-6*Zeff;
-        return Z0/nfree * (Z0 - nZ0Z0/nfree) * 
-            ( evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff+h)
-            - evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff-h) ) / (2*h);
+        const real_t dsigmaZ = (evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff+h)
+            - evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff-h)) / (2*h);
+        const real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
+        const real_t sigma = evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff);
+        return Z0/nfree * ((Z0 - nZ0Z0/nfree)*dsigmaZ + 0.5*sigma/lnLT);
     } else 
         return 0;
 }

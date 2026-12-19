@@ -42,6 +42,7 @@ namespace DREAMTESTS::_DREAM {
             enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode
         );
 
+        bool CheckConductivityIonPartials();
         bool CompareEceffWithTabulated();
         bool CompareGammaAvaWithTabulated();
         bool CompareConnorHastieRateWithTabulated();
