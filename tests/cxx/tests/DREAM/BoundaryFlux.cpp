@@ -10,6 +10,8 @@
 #include "DREAM/Equations/TransportBC.hpp"
 #include "FVM/Grid/AnalyticBRadialGridGenerator.hpp"
 #include "FVM/Grid/EmptyMomentumGrid.hpp"
+#include "DREAM/Equations/Kinetic/RechesterRosenbluthTransport.hpp"
+#include "FVM/Equation/BoundaryConditions/PXiInternalTrapping.hpp"
 #include "DREAM/Equations/Fluid/DensityFromBoundaryFluxPXI.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
 #include "FVM/Grid/Grid.hpp"
@@ -254,6 +256,88 @@ bool BoundaryFlux::VerifyVectorsAreOpposite(
 }
 
 /**
+ * Compare against a face-by-face RR balance. On a symmetric pitch grid
+ * the positive passing conductance applies to both signs. The two sides
+ * of a face can have different mirror constraints.
+ */
+bool BoundaryFlux::CheckRadialRR(DREAM::FVM::Grid *grid, bool open) {
+    const len_t nr = grid->GetNr(), np = grid->GetNp1(0), nxi = grid->GetNp2(0);
+    const len_t n = grid->GetNCells(), stride = np*nxi;
+    auto *rg = grid->GetRadialGrid();
+    real_t t = 0;
+    vector<real_t> dB(nr+1, 1e-4);
+    dB[0] = 0;
+    if (!open)
+        dB[nr] = 0;
+    auto *perturbation = new DREAM::FVM::Interpolator1D(
+        1, nr+1, &t, dB.data(), DREAM::FVM::Interpolator1D::INTERP_LINEAR, false
+    );
+    DREAM::FVM::Operator op(grid);
+    auto *rr = new DREAM::RechesterRosenbluthTransport(
+        grid, DREAM::OptionConstants::MOMENTUMGRID_TYPE_PXI, perturbation
+    );
+    op.AddTerm(rr);
+    op.AddBoundaryCondition(new DREAM::FVM::BC::PXiInternalTrapping(grid, &op));
+    if (open)
+        op.AddBoundaryCondition(new DREAM::TransportDiffusiveBC(grid, rr));
+    op.RebuildTerms(0, 0, nullptr);
+
+    // Independent passing data, with equal values in each trapped pair.
+    auto row = [=](len_t ir, len_t j, len_t i) {
+        if (grid->IsNegativePitchTrappedIgnorableCell(ir,j))
+            j = nxi-1-j;
+        return ir*stride+j*np+i;
+    };
+    vector<real_t> x(n), expected(n), residual(n);
+    for (len_t ir = 0; ir < nr; ir++)
+        for (len_t j = 0; j < nxi; j++)
+            for (len_t i = 0; i < np; i++)
+                x[ir*stride+j*np+i] = 1.2 + sin(0.7*row(ir,j,i));
+
+    bool foldedInterior = false, foldedWall = false;
+    for (len_t face = 1; face <= nr; face++) {
+        const real_t dr = rg->GetDr_f(face == nr ? nr-2 : face-1);
+        for (len_t j = 0; j < nxi; j++) {
+            const len_t jp = max(j, nxi-1-j);
+            if (grid->IsTrapped_fr(face,0,jp))
+                continue;
+            if (grid->IsNegativePitchTrappedIgnorableCell(face-1,j) &&
+                rr->GetDiffusionCoeffRR(face)[jp*np] > 0) {
+                if (face == nr)
+                    foldedWall = true;
+                else
+                    foldedInterior = true;
+            }
+            for (len_t i = 0; i < np; i++) {
+                const len_t left = row(face-1,j,i);
+                const real_t right = face == nr ? 0 : x[row(face,j,i)];
+                const real_t D = rr->GetDiffusionCoeffRR(face)[jp*np+i];
+                const real_t flux = grid->GetVp_fr(face,i,jp)*D*(x[left]-right)/dr;
+                expected[left] += flux;
+                if (face < nr)
+                    expected[row(face,j,i)] -= flux;
+            }
+        }
+    }
+
+    op.SetVectorElements(residual.data(), x.data());
+    for (len_t k = 0; k < n; k++) {
+        const len_t ir = k/stride;
+        const real_t actual = residual[k]*grid->GetVp(ir)[k%stride]*rg->GetDr(ir);
+        if (!isfinite(expected[k]) || !isfinite(actual) || abs(actual-expected[k]) > 1e-10*(1+abs(expected[k]))) {
+            PrintError("RR flux imbalance at row %zu (got %g, expected %g).",
+                (size_t)k, actual, expected[k]);
+            return false;
+        }
+    }
+    if (!foldedInterior || (open && !foldedWall)) {
+        PrintError("Missing passing face sample on a mirrored cell.");
+        return false;
+    }
+    return true;
+}
+
+/**
  * Run this test.
  */
 bool BoundaryFlux::Run(bool) {
@@ -272,6 +356,15 @@ bool BoundaryFlux::Run(bool) {
         success = false;
     } else
         this->PrintOK("p/xi -> fluid: Flux is evaluated consistently");
+
+    auto *grid = InitializeGridGeneralRPXi(8, 3, 16);
+    bool closed = CheckRadialRR(grid, false);
+    bool open = CheckRadialRR(grid, true);
+    delete grid;
+    if (closed && open)
+        PrintOK("Both passing signs contribute to the RR balance, including at the wall.");
+    else
+        success = false;
 
     return success;
 }

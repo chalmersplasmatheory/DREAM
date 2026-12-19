@@ -63,6 +63,12 @@ void SimulationGenerator::DefineOptions_Transport(
 
     // Rechester-Rosenbluth diffusion
     DefineDataRT(mod + "/" + subname, s, "dBB");
+	s->DefineSetting(
+		mod + "/" + subname + "/qR0",
+		"Safety factor times major radius (m) in the Rechester-Rosenbluth diffusion coefficient. "
+		"0: the major radius of the radial grid, or 1 m in cylindrical geometry.",
+		(real_t)0.0
+	);
 
 	// Adaptive MHD-like transport options
 	s->DefineSetting(
@@ -390,25 +396,31 @@ bool SimulationGenerator::ConstructTransportTerm(
             mod + "/" + subname, grid->GetRadialGrid(),
             s, "dBB", true      // true: dBB is defined on r flux grid
         );
+        real_t qR0 = s->GetReal(mod + "/" + subname + "/qR0");
+        if (qR0 < 0 || !std::isfinite(qR0))
+            throw SettingsException(
+                "%s: Rechester-Rosenbluth: qR0 must be finite and non-negative "
+                "(0: the default). qR0 = %e.", path.c_str(), qR0
+            );
 
         FVM::DiffusionTerm *dt;
         if (kinetic) { // Particle transport
             RechesterRosenbluthTransport *rrt = new RechesterRosenbluthTransport(
-                grid, momtype, dBB
+                grid, momtype, dBB, qR0
             );
             oprtr->AddTerm(rrt);
 
             dt = rrt;
         } else if (heat) {	// Heat transport
             HeatTransportRechesterRosenbluth *htrr = new HeatTransportRechesterRosenbluth(
-                grid, dBB, eqsys->GetUnknownHandler()
+                grid, dBB, eqsys->GetUnknownHandler(), qR0
             );
             oprtr->AddTerm(htrr);
 
             dt = htrr;
         } else {	// Fluid transport
 			RunawayTransportRechesterRosenbluth *rtrr = new RunawayTransportRechesterRosenbluth(
-				grid, dBB
+				grid, dBB, qR0
 			);
 			oprtr->AddTerm(rtrr);
 

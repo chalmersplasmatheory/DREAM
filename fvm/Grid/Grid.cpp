@@ -3,12 +3,30 @@
  */
 
 #include <algorithm>
+#include <functional>
 #include <vector>
 #include "FVM/Grid/Grid.hpp"
 
 
 using namespace std;
 using namespace DREAM::FVM;
+
+/**
+ * Index of the pitch cell containing the reflection of the centre of j.
+ * Use the same cell for the mirror constraint and the radial flux balance.
+ */
+len_t Grid::GetMirroredPitchIndex(len_t ir, len_t j) const {
+    const auto *mg = momentumGrids[ir];
+    const len_t nxi = mg->GetNp2();
+    const real_t *faces = mg->GetP2_f();
+    const real_t xi = -mg->GetP2(j);
+
+    // Search the interior faces so the result is in [0,nxi).
+    if (mg->GetDp2(0) > 0)
+        return upper_bound(faces+1, faces+nxi, xi) - (faces+1);
+    else
+        return upper_bound(faces+1, faces+nxi, xi, greater<real_t>()) - (faces+1);
+}
 
 /**
  * Constructor.

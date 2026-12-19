@@ -512,7 +512,7 @@ void AdvectionTerm::ResetJacobianColumn(){
 void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
     jacobian_interp_mode set = NO_JACOBIAN;
     mat->BeginBufferedSet(ADD_VALUES, (PetscInt)this->GetNumberOfNonZerosPerRow());
-    #define f(K,I,J,V) mat->SetElement(offset+j*np1+i, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V))
+    #define f(K,I,J,V) mat->SetElement(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V))
     #   include "AdvectionTerm.set.cpp"
     #undef f
     mat->EndBufferedSet();
@@ -534,7 +534,7 @@ void AdvectionTerm::SetVectorElements(
     const real_t *const* f2, const real_t *const* f1pSqAtZero, jacobian_interp_mode set
 ) {
     interp_mode = AdvectionInterpolationCoefficient::AD_INTERP_MODE_FULL;
-    #define f(K,I,J,V) vec[offset+j*np1+i] += (V)*x[offset+((K)-ir)*np2*np1 + (J)*np1 + (I)]
+    #define f(K,I,J,V) vec[row] += (V)*x[offset+((K)-ir)*np2*np1 + (J)*np1 + (I)]
     #   include "AdvectionTerm.set.cpp"
     #undef f
 }

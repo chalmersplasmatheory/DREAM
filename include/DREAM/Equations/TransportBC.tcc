@@ -174,7 +174,7 @@ void DREAM::TransportBC<T>::__SetElements(
     const real_t
         *Vp_fr = this->grid->GetVp_fr(ir+1),
         *Vp    = this->grid->GetVp(ir),
-        dr     = rg->GetDr(ir),
+        dr     = this->grid->GetRadialGrid()->GetDr(ir),
         *deltaRadialFlux = this->transportOperator->GetRadialJacobianInterpolationCoeffs();
 
     // F0 prescribes the value on the outer face. Only DF_CONST uses
@@ -184,21 +184,20 @@ void DREAM::TransportBC<T>::__SetElements(
         : rg->GetDr_f(ir-1);
 
     // Iterate over every momentum cell...
-    const real_t Nm = np1*np2;
-    //for (len_t idx = 0; idx < Nm; idx++) {
-	for (len_t j = 0, idx = 0; j < np2; j++) {
-		// If this cell lies in the negative trapped region, it should
-		// be mirrored (and Vp=0), and so we skip this cell.
-		if (this->grid->IsNegativePitchTrappedIgnorableCell(ir, j)) {
-			idx += np1;
+    const len_t Nm = np1*np2;
+    const auto *mg = grid->GetMomentumGrid(ir);
+	for (len_t j = 0; j < np2; j++) {
+		// A mirrored cell may still have a passing midpoint at the wall.
+		// Use its signed flux and deposit it in the same row as in the interior.
+		const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
+		if (mirrored && grid->IsTrapped_fr(nr,0,j))
 			continue;
-		}
+		const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
+		const real_t widthRatio = mirrored ? mg->GetDp2(jr)/mg->GetDp2(j) : 1;
 
-		for (len_t i = 0; i < np1; i++, idx++) {
-
-			// Flux (without advection/diffusion coefficient)
-			real_t S_wo_coeff =
-				Vp_fr[idx] / (Vp[idx] * dr);
+		for (len_t i = 0; i < np1; i++) {
+			const len_t idx = j*np1+i, row = jr*np1+i;
+			real_t S_wo_coeff = Vp_fr[idx] / (Vp[row] * widthRatio * dr);
 
 			real_t v = __GetSingleElement(coeff[idx], S_wo_coeff, dr_f);
 
@@ -213,17 +212,17 @@ void DREAM::TransportBC<T>::__SetElements(
 			// Select appropriate form for the boundary condition
 			switch (this->type) {
 				case TRANSPORT_BC_F0:
-					f(offset+idx, offset+idx, v);
+					f(offset+row, offset+idx, v);
 					break;
 
 				case TRANSPORT_BC_DF_CONST: {
-					f(offset+idx, offset+idx, v);
+					f(offset+row, offset+idx, v);
 
 					// Set T_{N+1} = T_N + dr_N * (T_N - T_{N-1}) / dr_{N-1}
 					//               = (1+delta)*T_N - delta*T_{N-1}
-					real_t delta = dr / rg->GetDr(ir-1);
-					f(offset+idx, offset+idx, -v*(1+delta));
-					f(offset+idx, offset-Nm+idx, v*delta);
+					real_t delta = dr / grid->GetRadialGrid()->GetDr(ir-1);
+					f(offset+row, offset+idx, -v*(1+delta));
+					f(offset+row, offset-Nm+idx, v*delta);
 				} break;
 
 				default:
