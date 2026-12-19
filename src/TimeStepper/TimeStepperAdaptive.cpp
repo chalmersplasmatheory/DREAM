@@ -103,10 +103,11 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
     // behave as if the last step was 'NORMAL' (and we override
     // the 'ShouldCheckError()' in this case)...
     bool overrideCheckError = false;
-    if (this->stepsWithException > 0) {
+    if (this->solveFailed) {
         stg = STAGE_NORMAL;
         overrideCheckError = true;
         this->currentTime = this->initTime;
+        this->solveFailed = false;
     }
     
     switch (stg) {
@@ -246,7 +247,8 @@ const char *TimeStepperAdaptive::GetStageName(ts_stage stg) {
  * ex: The exception that was caught.
  */
 void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
-    // Maximum number of exceptions thrown?
+    // Maximum number of exceptions thrown since the last
+    // accepted step?
     if (this->stepsWithException >= MAX_STEPS_WITH_EXCEPTION) {
         DREAM::IO::PrintError("TimeStepper: Caught exception for the last time. Rethrowing...");
         throw ex;
@@ -254,6 +256,7 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
 
     // Count the exception
     this->stepsWithException++;
+    this->solveFailed = true;
 
     // Determine how many steps to roll back...
     switch (this->currentStage) {
@@ -395,17 +398,16 @@ void TimeStepperAdaptive::PrintProgress() {
  * the desired tolerance.
  */
 void TimeStepperAdaptive::ValidateStep() {
-    // Reset exception counter (because this method is only called
-    // if the solver succeeded)
-    this->stepsWithException = 0;
-
-    if (this->currentStage == STAGE_FULL) {
-        if (UpdateStep())
-            this->stepSucceeded = true;
-        else
-            this->stepSucceeded = false;
-    } else
+    if (this->currentStage == STAGE_FULL)
+        this->stepSucceeded = UpdateStep();
+    else
         this->stepSucceeded = (this->currentStage == STAGE_NORMAL);
+
+    // The exception counter is only reset once a step has been
+    // accepted, so that the retry budget covers the whole interval
+    // (and not only the stage which failed)
+    if (this->stepSucceeded)
+        this->stepsWithException = 0;
 }
 
 /**
