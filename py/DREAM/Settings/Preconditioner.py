@@ -118,7 +118,7 @@ class Preconditioner:
 
         for i in range(len(self.overrides)):
             u = self.overrides[i]
-            if ('name' not in u) or ('equation_scales' not in u) or ('unknown_scales' not in u):
+            if ('name' not in u) or ('equation_scale' not in u) or ('unknown_scale' not in u):
                 raise DREAMException("Incomplete override at index {}.".format(i))
             elif type(u['equation_scale']) is not float:
                 raise DREAMException("Invalid type of equation scale for unknown '{}': {}. Expected float.".format(u['name'], type(u['equation_scale'])))

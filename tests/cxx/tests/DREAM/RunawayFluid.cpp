@@ -40,6 +40,11 @@ using namespace std;
 bool RunawayFluid::Run(bool) {
 
     bool success = true;
+    if (CheckConductivityIonPartials())
+        this->PrintOK("Braams and both Sauter conductivity ion derivatives agree with finite differences.");
+    else
+        success = false;
+
     if (CompareEceffWithTabulated())
         this->PrintOK("The calculation of Eceff agrees with tabulated values.");
     else {
@@ -270,7 +275,8 @@ DREAM::RunawayFluid *RunawayFluid::GetRunawayFluidSingleImpuritySpecies(
 DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     DREAM::FVM::Grid *grid, DREAM::FVM::UnknownQuantityHandler *unknowns, 
     DREAM::IonHandler *ionHandler, enum DREAM::OptionConstants::eqterm_dreicer_mode dreicer_mode,
-    enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode
+    enum DREAM::OptionConstants::collqty_Eceff_mode eceff_mode,
+    DREAM::OptionConstants::conductivity_mode conductivity
 ) {
     DREAM::CollisionQuantity::collqty_settings
         *cqPc = new DREAM::CollisionQuantity::collqty_settings,
@@ -301,7 +307,7 @@ DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     bool extrapolateDreicer = true;
     DREAM::RunawayFluid *REFluid = new DREAM::RunawayFluid(
         grid, unknowns, nuS, nuD,lnLEE, extrapolateDreicer, lnLEI, ionHandler, distRE, cqPc, cqEc,
-        DREAM::OptionConstants::CONDUCTIVITY_MODE_BRAAMS, dreicer_mode, 
+        conductivity, dreicer_mode,
         eceff_mode, DREAM::OptionConstants::EQTERM_AVALANCHE_MODE_FLUID, 
         DREAM::OptionConstants::EQTERM_COMPTON_MODE_NEGLECT, comptonFlux_i,
         integratedComptonSpectrum, C1_Compton, C2_Compton, C3_Compton
@@ -647,4 +653,88 @@ bool RunawayFluid::VerifyAnalyticalDistributionRE(){
      }
 
     return success;
+}
+
+/**
+ * Hold n_cold and j_tot fixed while varying a single ion population.
+ * Use the real ion moments and Coulomb logarithm in the finite difference.
+ * Pure hydrogen isolates the explicit density dependence at fixed Zeff.
+ */
+bool RunawayFluid::CheckConductivityIonPartials() {
+    using namespace DREAM;
+    bool ok = true;
+    const len_t nr = 3, ir = 1;
+    for (len_t ns : {1u, 2u}) {
+        const len_t *Z = new len_t[2]{1, 10};  // IonHandler takes ownership.
+        auto *g = InitializeGridGeneralFluid(nr);
+        auto *u = GetUnknownHandler(g, ns, Z, 2e17, 300.);
+        auto *ih = GetIonHandler(g, u, ns, Z);
+        real_t current[nr] = {1.5e6, 1.e6, 0.5e6};
+        u->SetInitialValue(OptionConstants::UQTY_J_TOT, current);
+        ih->Rebuild();
+        auto *rf = ConstructRunawayFluid(g, u, ih,
+            OptionConstants::EQTERM_DREICER_MODE_NONE, OptionConstants::COLLQTY_ECEFF_MODE_FULL,
+            OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONAL);
+        // A j_tot-only update must change the stored value. Reversal at
+        // fixed magnitude should leave it invariant, including through zero.
+        for (auto name : {OptionConstants::UQTY_N_COLD, OptionConstants::UQTY_T_COLD,
+                OptionConstants::UQTY_ION_SPECIES, OptionConstants::UQTY_E_FIELD}) {
+            const len_t id = u->GetUnknownID(name);
+            u->Store(id, u->GetUnknownData(id), 0, true);
+        }
+        for (real_t factor : {0., -1., 2., 1.}) {
+            real_t changed[nr];
+            for (len_t i = 0; i < nr; i++)
+                changed[i] = factor*current[i];
+            u->Store(u->GetUnknownID(OptionConstants::UQTY_J_TOT), changed);
+            rf->Rebuild(0);
+            const real_t expected = rf->evaluateSauterElectricConductivity(ir, false);
+            if (!(abs(rf->GetElectricConductivity(ir)/expected - 1.) < 1.e-13)) {
+                this->PrintError("Stale collisional conductivity after a j_tot-only update.");
+                ok = false;
+            }
+        }
+        const auto *initial = u->GetUnknownData(id_ions);
+        vector<real_t> ni(initial, initial + nr*ih->GetNzs());
+        const real_t ne = ih->GetFreeElectronDensityFromQuasiNeutrality(ir);
+        const real_t h = 1.e-7*ne;
+        for (auto mode : {OptionConstants::CONDUCTIVITY_MODE_BRAAMS,
+                OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONLESS,
+                OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONAL}) {
+            const bool slab = mode == OptionConstants::CONDUCTIVITY_MODE_BRAAMS;
+            const bool banana = mode == OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONLESS;
+            auto sigma = [&]() {
+                u->Store(id_ions, ni.data());
+                ih->Rebuild();
+                return slab ? rf->evaluateBraamsElectricConductivity(ir)
+                            : rf->evaluateSauterElectricConductivity(ir, banana);
+            };
+            for (len_t k = 0; k < ih->GetNzs(); k++) {
+                real_t &density = ni[k*nr+ir];
+                const real_t original = density;
+                density = original + h;
+                const real_t plus = sigma();
+                density = original - h;
+                const real_t minus = sigma();
+                density = original;
+                const real_t scale = ne/sigma();
+                const real_t expected = scale*(plus-minus)/(2*h);
+                const real_t actual = scale*(slab ?
+                    rf->evaluatePartialContributionBraamsConductivity(ir, id_ions, k) :
+                    rf->evaluatePartialContributionSauterConductivity(ir, id_ions, k, banana));
+                if (!(abs(actual-expected) < 1.e-6*(1+abs(expected)))) {
+                    this->PrintError("Conductivity mode %d, stage %zu: scaled derivative %.9g, expected %.9g.",
+                        static_cast<int>(mode), k, actual, expected);
+                    ok = false;
+                }
+            }
+        }
+        auto *dist = rf->GetAnalyticDistributionRE();
+        delete rf;
+        delete dist;
+        delete ih;
+        delete u;
+        delete g;
+    }
+    return ok;
 }

@@ -4,6 +4,8 @@
 namespace DREAM { class RunawayFluid; }
 
 #include <algorithm>
+#include <vector>
+#include <utility>
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_roots.h>
 #include <gsl/gsl_errno.h>
@@ -22,6 +24,17 @@ namespace DREAM { class RunawayFluid; }
 namespace DREAM {
     class RunawayFluid {
     private:
+        bool useThermalResponse() const {
+            return cond_mode == OptionConstants::CONDUCTIVITY_MODE_RESPONSE ||
+                   cond_mode == OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL;
+        }
+        // Per-instance arrays. The ion species list is fixed within a run.
+        std::vector<double> responseData, responseDensities, responsePartials;
+        real_t evaluateThermalResponse(len_t ir);
+        const bool matchedResponse;
+        std::vector<double> representedConductivity, representedPartials;
+        // Pairs of angular eigenvalue and drive weight, one spectrum per radius.
+        std::vector<std::vector<std::pair<double,double>>> pitchSpectra;
         const real_t constPreFactor = 
             4*M_PI*Constants::r0*Constants::r0*Constants::c;
         static const real_t tritiumHalfLife;
@@ -50,6 +63,7 @@ namespace DREAM {
         gsl_min_fminimizer *fmin;
 
         OptionConstants::conductivity_mode cond_mode;
+        const OptionConstants::collqty_lnLambda_type bulkLnLambda;
         OptionConstants::eqterm_dreicer_mode dreicer_mode;
         OptionConstants::collqty_Eceff_mode Eceff_mode;
         OptionConstants::eqterm_avalanche_mode ava_mode;
@@ -146,7 +160,7 @@ namespace DREAM {
             OptionConstants::eqterm_avalanche_mode,
             OptionConstants::eqterm_compton_mode,
             FVM::Interpolator1D *compton_flux, 
-            real_t, real_t, real_t, real_t
+            real_t, real_t, real_t, real_t, int_t bulkLog=0, bool matched=false
         );
         ~RunawayFluid();
 
@@ -172,6 +186,11 @@ namespace DREAM {
         const real_t* GetEffectiveCriticalField() const
             {return effectiveCriticalField;}
         
+        bool HasRepresentedConductivity() const { return matchedResponse; }
+        const real_t *GetRepresentedConductivity() const { return representedConductivity.data(); }
+        real_t GetRepresentedConductivity(len_t ir) const { return representedConductivity.at(ir); }
+        real_t evaluatePartialContributionRepresented(len_t ir, len_t derivId, len_t n) const;
+
         const real_t GetElectricConductivity(len_t ir) const
             {return electricConductivity[ir];}
         const real_t* GetElectricConductivity() const

@@ -30,6 +30,10 @@ namespace DREAM {
                 CoulombLogarithm *lnLei,CoulombLogarithm *lnLee,
                 enum OptionConstants::momentumgrid_type mgtype,  struct collqty_settings *cqset);
         ~PitchScatterFrequency();
+        // Single-ion contribution, before the dimensional frequency prefactor.
+        real_t GetScreenedIncrement(len_t iz, len_t q, real_t p, OptionConstants::collqty_collfreq_type mode) {
+            return evaluateScreenedTermAtP(iz,q,p,mode);
+        }
 
         real_t GetIonEffectiveSizeAj(len_t iz, len_t Z0)
             {len_t ind = ionIndex[iz][Z0]; return atomicParameter[ind];}
