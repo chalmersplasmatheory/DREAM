@@ -1,4 +1,5 @@
 #include "DREAM/Equations/Fluid/RadiatedPowerTerm.hpp"
+#include <algorithm>
 
 
 /**
@@ -21,17 +22,17 @@ using namespace DREAM;
  */
 RadiatedPowerTerm::RadiatedPowerTerm(
     FVM::Grid* g, FVM::UnknownQuantityHandler *u, IonHandler *ionHandler, 
-	ADAS *adas, NIST *nist, AMJUEL* amjuel,
+	RateHandler *rateHandler, NIST *nist, AMJUEL* amjuel,
     enum OptionConstants::ion_opacity_mode *opacity_modes, bool includePRB
 ) : FVM::DiagonalComplexTerm(g,u), includePRB(includePRB) {
 
     SetName("RadiatedPowerTerm");
 
-    this->adas = adas;
     this->nist = nist;
     this->amjuel = amjuel;
     this->ionHandler = ionHandler;
     
+    this->rateHandler = rateHandler;
     this->opacity_modes = new enum OptionConstants::ion_opacity_mode[ionHandler->GetNZ()];
     for(len_t iz=0;iz<ionHandler->GetNZ();iz++)
     	this->opacity_modes[iz] = opacity_modes[iz];
@@ -100,10 +101,13 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
 	}
 
     for(len_t iz = 0; iz<nZ; iz++){
-        ADASRateInterpolator *PLT_interper = adas->GetPLT(Zs[iz]);
-        ADASRateInterpolator *PRB_interper = adas->GetPRB(Zs[iz]);
-        ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
-        ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
+        // Molecules are added separately below (molecular reactions).
+        if (ionHandler->IsMolecule(iz))
+            continue;
+        ADASRateInterpolator *PLT_interper = rateHandler->GetPLT(iz);
+        ADASRateInterpolator *PRB_interper = rateHandler->GetPRB(iz);
+        ADASRateInterpolator *ACD_interper = rateHandler->GetACD(iz);
+        ADASRateInterpolator *SCD_interper = rateHandler->GetSCD(iz);
         real_t dWi = 0;
         real_t Li = 0;
         real_t Bi = 0;
@@ -172,6 +176,49 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
     }
 
     /**
+     * Molecules, written as for the atoms above (L = L_line + energy per reaction):
+     *  - line radiation (molecular counterpart of PLT), e.g. AMJUEL H.10 2.2.h2r
+     *    for D2 (see MOLECULAR_LINE_RADIATION). D2+ and D3+ have none,
+     *  - energy per electron-impact reaction event (see GetMolecularElectronEnergyLoss).
+     */
+    for (const auto& radiation : rateHandler->GetMolecularLineRadiation()) {
+        len_t indZ = ionHandler->GetIndex(radiation.iz, radiation.Z0);
+        for (len_t i = 0; i < NCells; i++) {
+            real_t Li = Constants::ec * radiation.rate->Eval(n_cold[i], T_cold[i]);   // W m^3
+            real_t nij = n_i[indZ*NCells + i];
+            real_t s = (ionScaleFactor != nullptr ? ionScaleFactor[indZ] : 1);
+
+            weights[i] += s * nij * Li;
+            Prad[i] += s * n_cold[i] * nij * Li;
+        }
+    }
+    for (len_t k = 0; k < rateHandler->GetMolecularReactions().size(); k++) {
+        const MolecularReaction& reaction = rateHandler->GetMolecularReactions()[k];
+        // Only electron-impact reactions cost the cold electrons energy.
+        // b is the index of the heavy reactant (the one that is not the electron).
+        const bool firstIsElectron = reaction.reactantIz[0] == ionHandler->GetNZ();
+        const bool secondIsElectron = reaction.reactantIz[1] == ionHandler->GetNZ();
+        if (!firstIsElectron && !secondIsElectron)
+            continue;
+        const len_t b = firstIsElectron ? 1 : 0;
+
+        // Same rate coefficient as in the ion density and heavy-particle energy equations
+        const real_t *K = rateHandler->GetRateCoefficient(k);   // m^3/s
+        len_t indZ = ionHandler->GetIndex(reaction.reactantIz[b], reaction.reactants[b].Z0);
+        for (len_t i = 0; i < NCells; i++) {
+            real_t dW = Constants::ec * GetMolecularElectronEnergyLoss(reaction, T_cold[i]);   // J
+            if (dW == 0)
+                continue;
+
+            real_t nij = n_i[indZ*NCells + i];
+            real_t s = (ionScaleFactor != nullptr ? ionScaleFactor[indZ] : 1);
+
+            weights[i] += s * nij * dW * K[i];
+            Pion[i] += s * n_cold[i] * nij * dW * K[i];
+        }
+    }
+
+    /**
      * If neglecting the recombination radiation, explicitly add the
      * bremsstrahlung loss which is otherwise included in 'PRB'.
      * Using the R J Gould, The Astrophysical Journal 238 (1980)
@@ -181,12 +228,53 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
      */
     if(!includePRB) 
         for(len_t i=0; i<NCells; i++){
-            real_t ionTerm = ionHandler->GetZeff(i)*ionHandler->GetFreeElectronDensityFromQuasiNeutrality(i);
+            real_t ionTerm = GetIonTerm(i);
             real_t relativisticCorrection = bremsRel1*ionTerm + bremsRel2*n_cold[i];
             real_t L = bremsPrefactor*sqrt(T_cold[i])*(ionTerm + relativisticCorrection*T_cold[i]/Constants::mc2inEV);
 			weights[i] += L;
 			Prad[i] += L * n_cold[i];
         }
+}
+
+/**
+ * Ion contribution to bremsstrahlung, sum(n_i * Z0^2), in m^-3. Charged
+ * molecules are included, since bremsstrahlung only depends on the net charge
+ * Z0. Electron-electron bremsstrahlung is handled separately.
+ */
+real_t RadiatedPowerTerm::GetIonTerm(len_t ir
+) const {
+    real_t ionTerm = 0;
+    for (len_t iz = 0; iz < ionHandler->GetNZ(); iz++) {
+        for (len_t Z0 = 1; Z0 <= ionHandler->GetZ(iz); Z0++) {
+            ionTerm +=  ionHandler->GetIonDensity(ir, iz, Z0) * Z0 * Z0;
+        }
+    }
+    return ionTerm;
+}
+
+/**
+ * Energy [eV] that the cold electrons lose per electron-impact molecular reaction:
+ *  - the missing potential energy (-Delta E, if endothermic), which is stored as
+ *    potential energy in the products,
+ *  - the Franck-Condon energy E_FC, when the electron breaks a molecule apart.
+ *    It becomes kinetic energy of the fragments (ReactionEnergyTransferTerm),
+ *  - the thermal energy 1.5*Te of every electron that is consumed (recombination),
+ *    which goes to the heavy particles in ReactionEnergyTransferTerm.
+ * E.g. e + D2 -> e + 2D: 4.56 + 5.38 eV; e + D3+ -> D2 + D: 1.5*Te.
+ * Electrons produced by ionization get their energy from the ionizing electron,
+ * so nothing is added for them.
+ */
+real_t RadiatedPowerTerm::GetMolecularElectronEnergyLoss(
+    const MolecularReaction& reaction, const real_t Te
+) const {
+    if (reaction.reactantIz[0] != ionHandler->GetNZ() &&
+        reaction.reactantIz[1] != ionHandler->GetNZ())
+        return 0;
+
+    real_t dW = std::max(-reaction.energyReleased, 0.0) + reaction.franckCondonEnergy;
+    if (reaction.electronsConsumed > 0)
+        dW += reaction.electronsConsumed * 1.5 * Te;
+    return dW;
 }
 
 void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t indZs){
@@ -204,10 +292,13 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
     
     if(derivId == id_ni){
         for(len_t iz = 0; iz<nZ; iz++){
-            ADASRateInterpolator *PLT_interper = adas->GetPLT(Zs[iz]);
-            ADASRateInterpolator *PRB_interper = adas->GetPRB(Zs[iz]);
-            ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
-            ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
+            // Molecules are added separately below (molecular reactions).
+            if (ionHandler->IsMolecule(iz))
+                continue;
+            ADASRateInterpolator *PLT_interper = rateHandler->GetPLT(iz);
+            ADASRateInterpolator *PRB_interper = rateHandler->GetPRB(iz);
+            ADASRateInterpolator *ACD_interper = rateHandler->GetACD(iz);
+            ADASRateInterpolator *SCD_interper = rateHandler->GetSCD(iz);
             
             real_t dWi = 0;
             real_t Li = 0;
@@ -260,7 +351,8 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
         }
         if(!includePRB){ //bremsstrahlung contribution
             for(len_t i=0; i<NCells; i++){
-                for(len_t iz = 0; iz<nZ; iz++)
+                for(len_t iz = 0; iz<nZ; iz++) {
+                    // Molecules are included (bremsstrahlung depends on the net charge Z0)
                     for(len_t Z0=0; Z0<=Zs[iz]; Z0++){
                         len_t indZ = ionHandler->GetIndex(iz,Z0);
                         real_t dIonTerm = Z0*Z0;
@@ -272,15 +364,19 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
                         else
                             diffWeights[NCells*indZ + i] += bremsPrefactor*sqrt(T_cold[i])*(dIonTerm + dRelativisticCorrection*T_cold[i]/Constants::mc2inEV);
                     }
+                }
             }
         }
     } else if(derivId == id_ncold){
         for(len_t iz = 0; iz<nZ; iz++){
-            ADASRateInterpolator *PLT_interper = adas->GetPLT(Zs[iz]);
-            ADASRateInterpolator *PRB_interper = adas->GetPRB(Zs[iz]);
-            ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
-            ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
-            
+            // Molecules are added separately below (molecular reactions).
+            if (ionHandler->IsMolecule(iz))
+                continue;
+            ADASRateInterpolator *PLT_interper = rateHandler->GetPLT(iz);
+            ADASRateInterpolator *PRB_interper = rateHandler->GetPRB(iz);
+            ADASRateInterpolator *ACD_interper = rateHandler->GetACD(iz);
+            ADASRateInterpolator *SCD_interper = rateHandler->GetSCD(iz);
+
             real_t dWi = 0;
             real_t dLi = 0;
             real_t dBi = 0;
@@ -337,10 +433,13 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
                 diffWeights[i] += bremsPrefactor*sqrt(T_cold[i])*bremsRel2*T_cold[i]/Constants::mc2inEV;
     } else if (derivId == id_Tcold){
         for(len_t iz = 0; iz<nZ; iz++){
-            ADASRateInterpolator *PLT_interper = adas->GetPLT(Zs[iz]);
-            ADASRateInterpolator *PRB_interper = adas->GetPRB(Zs[iz]);
-            ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
-            ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
+            // Molecules are added separately below (molecular reactions).
+            if (ionHandler->IsMolecule(iz))
+                continue;
+            ADASRateInterpolator *PLT_interper = rateHandler->GetPLT(iz);
+            ADASRateInterpolator *PRB_interper = rateHandler->GetPRB(iz);
+            ADASRateInterpolator *ACD_interper = rateHandler->GetACD(iz);
+            ADASRateInterpolator *SCD_interper = rateHandler->GetSCD(iz);
             
             real_t dWi = 0;
             real_t dLi = 0;
@@ -398,11 +497,63 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
         }
         if(!includePRB){ //bremsstrahlung contribution
             for(len_t i=0; i<NCells; i++){
-                real_t ionTerm = ionHandler->GetZeff(i)*ionHandler->GetFreeElectronDensityFromQuasiNeutrality(i);
+                real_t ionTerm = GetIonTerm(i);
                 real_t relativisticCorrection = bremsRel1*ionTerm + bremsRel2*n_cold[i]; 
                 diffWeights[i] += 0.5*bremsPrefactor/sqrt(T_cold[i])*(ionTerm + 3.0*relativisticCorrection*T_cold[i]/Constants::mc2inEV);
             }
         }
     }
-}
 
+    // Molecules (see SetWeights): line radiation
+    for (const auto& radiation : rateHandler->GetMolecularLineRadiation()) {
+        len_t indZ = ionHandler->GetIndex(radiation.iz, radiation.Z0);
+        for (len_t i = 0; i < NCells; i++) {
+            real_t nij = n_i[indZ*NCells + i];
+            real_t s = (ionScaleFactor != nullptr ? ionScaleFactor[indZ] : 1);
+
+            if (derivId == id_ni)
+                diffWeights[NCells*indZ + i] += s * Constants::ec * radiation.rate->Eval(n_cold[i], T_cold[i]);
+            else if (derivId == id_ncold)
+                diffWeights[i] += s * nij * Constants::ec * radiation.rate->Eval_deriv_n(n_cold[i], T_cold[i]);
+            else if (derivId == id_Tcold)
+                diffWeights[i] += s * nij * Constants::ec * radiation.rate->Eval_deriv_T(n_cold[i], T_cold[i]);
+        }
+    }
+
+    // Molecules: energy per electron-impact reaction event
+    for (len_t k = 0; k < rateHandler->GetMolecularReactions().size(); k++) {
+        const MolecularReaction& reaction = rateHandler->GetMolecularReactions()[k];
+        // Electron-impact reactions only; b is the heavy reactant (as in SetWeights)
+        const bool firstIsElectron = reaction.reactantIz[0] == ionHandler->GetNZ();
+        const bool secondIsElectron = reaction.reactantIz[1] == ionHandler->GetNZ();
+        if (!firstIsElectron && !secondIsElectron)
+            continue;
+        const len_t b = firstIsElectron ? 1 : 0;
+
+        // d(dW)/dTe [J/eV]: only the thermal energy of consumed electrons depends on Te
+        real_t dWdT = (reaction.electronsConsumed > 0 ? Constants::ec * reaction.electronsConsumed * 1.5 : 0);
+
+        // Rate coefficient and its derivatives, from RateHandler
+        const real_t *K   = rateHandler->GetRateCoefficient(k);
+        const real_t *K_n = rateHandler->GetRateCoefficient_n(k);
+        const real_t *K_T = rateHandler->GetRateCoefficient_T(k);
+        const bool dependsOnTe = (reaction.temperatureInput.kind == MolecularInputKind::ELECTRON);
+
+        len_t indZ = ionHandler->GetIndex(reaction.reactantIz[b], reaction.reactants[b].Z0);
+        for (len_t i = 0; i < NCells; i++) {
+            real_t dW = Constants::ec * GetMolecularElectronEnergyLoss(reaction, T_cold[i]);
+            if (dW == 0)
+                continue;
+
+            real_t nij = n_i[indZ*NCells + i];
+            real_t s = (ionScaleFactor != nullptr ? ionScaleFactor[indZ] : 1);
+
+            if (derivId == id_ni)
+                diffWeights[NCells*indZ + i] += s * dW * K[i];
+            else if (derivId == id_ncold && reaction.densityInput.kind == MolecularInputKind::ELECTRON)
+                diffWeights[i] += s * nij * dW * K_n[i];
+            else if (derivId == id_Tcold)
+                diffWeights[i] += s * nij * ((dependsOnTe ? dW * K_T[i] : 0) + dWdT * K[i]);
+        }
+    }
+}

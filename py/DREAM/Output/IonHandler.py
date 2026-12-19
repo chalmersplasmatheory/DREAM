@@ -1,10 +1,14 @@
 # Object for handling the ion density 'n_i'
 
 import matplotlib.pyplot as plt
+import numpy as np
+import re
 
 from .IonSpecies import IonSpecies
 from .OutputException import OutputException
 from .UnknownQuantity import UnknownQuantity
+from ..Settings import MolecularReactionData as reaction_data
+from ..Settings.MolecularSpecies import ELECTRON, RUNAWAY
 
 
 class IonHandler(UnknownQuantity):
@@ -187,3 +191,112 @@ class IonHandler(UnknownQuantity):
         return ax
 
 
+    def plotRates(self, r=None, ax=None, show=None, log=False, decades=15, important=None, reactant=None, product=None, **kwargs):
+        """
+        Plot the rate of each enabled molecular reaction vs time.
+
+        :param r:         Radial grid index (0, 1, ...). If None, plot the volume average over radius.
+        :param log:       If True, use a logarithmic y-axis.
+        :param decades:   With log=True, number of decades shown below the largest rate.
+        :param important: If given, only plot this number of reactions with the largest maximum rate during the simulation.
+        :param reactant:  If given, only plot reactions with this ion species (name as in the simulation) as a reactant.
+        :param product:   If given, only plot reactions with this ion species (name as in the simulation) as a product.
+        """
+        genax = ax is None
+        if genax:
+            ax = plt.axes()
+            if show is None:
+                show = True
+
+        R = self.output.other.fluid['molecularReactionRates'].data[:]   # (nt, nReactions, nr)
+        if R.ndim == 2:
+            R = R[:, None, :]
+        names = self.output.settings.eqsys.n_i.enabled_reaction_names
+        t = self.grid.t[1:]
+        reactions = {reaction["name"]: reaction for reaction in reaction_data.MOLECULAR_REACTIONS}
+
+        # Species of the ion species given as 'reactant' and 'product'
+        wanted = {}
+        for side, name in (("reactants", reactant), ("products", product)):
+            if name is None:
+                continue
+
+            species = None
+            for ion in self.output.settings.eqsys.n_i.ions:
+                if ion.name == name:
+                    species = ion.species
+            if species is None:
+                raise OutputException(f"plotRates: No ion species named '{name}' takes part in the molecular reactions.")
+            wanted[side] = species
+
+        # Rate of each selected reaction vs time
+        rates = []
+        for k, name in enumerate(names):
+            selected = True
+            for side, species in wanted.items():
+                found = False
+                for s, Z0, coefficient in reactions[name][side]:
+                    if s == species:
+                        found = True
+                if not found:
+                    selected = False
+
+            if not selected:
+                continue
+
+            if r is None:
+                y = self.grid.integrate(R[:, k, :]) / self.grid.integrate(np.ones(R.shape[2]))
+            else:
+                y = R[:, k, r]
+            rates.append((name, y))
+
+        # Keep the reactions with the largest maximum rate
+        if important is not None:
+            rates.sort(key=lambda rate: np.max(rate[1]), reverse=True)
+            rates = rates[:important]
+
+        # One distinct colour per reaction (the default cycle repeats after 10)
+        colors = plt.cm.turbo(np.linspace(0, 1, max(len(rates), 1)))
+
+        ymax = 0
+        for k, (name, y) in enumerate(rates):
+            # Legend: the reaction in mathtext, e.g. e⁻ + D₂ → 2 e⁻ + D₂⁺
+            sides = []
+            for side in ("reactants", "products"):
+                terms = []
+                for species, Z0, coefficient in reactions[name][side]:
+                    if species is ELECTRON:
+                        term = r"\mathrm{e}^{-}"
+                    elif species is RUNAWAY:
+                        term = r"\mathrm{e}^{-}_{\mathrm{RE}}"
+                    else:
+                        # Formula with the number of atoms as subscripts, e.g. D_2
+                        term = re.sub(r"([A-Za-z]+)(\d+)", r"\\mathrm{\1}_{\2}", str(species))
+                        if term == str(species):
+                            term = r"\mathrm{" + term + "}"
+                        if Z0 == 1:
+                            term += "^{+}"
+                        elif Z0 > 1:
+                            term += "^{" + str(Z0) + "+}"
+                    if coefficient > 1:
+                        term = str(coefficient) + r"\," + term
+                    terms.append(term)
+                sides.append(" + ".join(terms))
+            label = "$" + r" \rightarrow ".join(sides) + "$"
+
+            ax.plot(t, y, label=label, color=colors[k], **kwargs)
+            ymax = max(ymax, np.max(y))
+
+        ax.set_xlabel(r'Time $t$ (s)')
+        ax.set_ylabel(r'Reaction rate (m$^{-3}$ s$^{-1}$)')
+        if log:
+            ax.set_yscale('log')
+            # Rates far below the largest one would otherwise squash the plot
+            if ymax > 0:
+                ax.set_ylim(bottom=ymax * 10**(-decades), top=ymax * 10)
+        ax.legend()
+
+        if show:
+            plt.show(block=False)
+
+        return ax

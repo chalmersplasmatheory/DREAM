@@ -30,6 +30,8 @@ namespace DREAM {
         static const real_t atomicMassInMu[nIonMass];
 
         std::vector<std::string> ionNames;
+        real_t *moleculeMasses;   // mass of each molecule [kg] (0 for atoms)
+        real_t *scatteringRadii;  // momentum scattering radius of each species [Å]
         std::vector<std::string> tritiumNames, hydrogenNames;
         len_t nTritium=0, nHydrogen=0;
         len_t *tritiumIndices, *hydrogenIndices;
@@ -60,7 +62,9 @@ namespace DREAM {
 			FVM::RadialGrid *rg, FVM::UnknownQuantityHandler *u,
 			const len_t *Z, len_t NZ, std::vector<std::string>& ionNames,
 			std::vector<std::string>& tritiumNames,
-			std::vector<std::string>& hydrogenNames
+			std::vector<std::string>& hydrogenNames,
+			const real_t *moleculeMasses = nullptr,
+			const real_t *scatteringRadii = nullptr
 		);
         virtual ~IonHandler();
 
@@ -73,10 +77,11 @@ namespace DREAM {
 
         const len_t  GetZ(const len_t iZ) const { return Zs[iZ]; }
         const len_t* GetZs() const {return Zs;}
-        
+
         const len_t GetIndex(len_t iz, len_t Z0) const{return ZOffsets[iz]+Z0;}
         void GetIonIndices(len_t, len_t&, len_t&);
 
+        bool IsMolecule(const len_t iZ) const { return moleculeMasses[iZ] > 0; }
 
         const std::string& GetName(const len_t iZ) { return this->ionNames[iZ]; }
         const std::vector<std::string>& GetNameList() { return this->ionNames; }
@@ -87,7 +92,6 @@ namespace DREAM {
         bool IsTritium(const len_t) const;
 		bool IsHydrogen(const len_t) const;
 
-        const real_t GetIonDensityAtZ(len_t ir, len_t Z, len_t Z0) const;
         const real_t GetIonDensity(len_t ir, len_t iz, len_t Z0) const;
         const real_t* GetIonDensity(len_t ir, len_t iZ) const;
         const real_t GetTotalIonDensity(len_t ir, len_t iZ) const;
@@ -138,8 +142,10 @@ namespace DREAM {
         
         const real_t* GetIonSpeciesMass() const 
             {return mi;}
-        const real_t GetIonSpeciesMass(len_t iz) const 
+        const real_t GetIonSpeciesMass(len_t iz) const
             {return mi[iz];}
+        const real_t GetMomentumScatteringRadius(len_t iz) const
+            {return scatteringRadii[iz];}
         
 
         // DERIVED QUANTITY EVALUATORS

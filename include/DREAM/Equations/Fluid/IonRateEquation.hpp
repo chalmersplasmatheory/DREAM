@@ -1,9 +1,9 @@
 #ifndef _DREAM_EQUATION_ION_RATE_EQUATION_HPP
 #define _DREAM_EQUATION_ION_RATE_EQUATION_HPP
 
-#include "DREAM/ADAS.hpp"
 #include "DREAM/Equations/Fluid/IonEquationTerm.hpp"
 #include "DREAM/IonHandler.hpp"
+#include "DREAM/Equations/Fluid/RateHandler.hpp"
 #include "FVM/Grid/Grid.hpp"
 #include "FVM/UnknownQuantityHandler.hpp"
 
@@ -11,8 +11,8 @@ namespace DREAM {
     class IonRateEquation : public IonEquationTerm<FVM::EquationTerm> {
     protected:
         enum SetMode {MATRIX, JACOBIAN};
-        ADAS *adas;
         FVM::UnknownQuantityHandler *unknowns;
+        RateHandler *ratehandler;
         len_t id_ions, id_n_cold, id_n_tot, id_T_cold;
         bool addFluidIonization; // the full ADAS ionization rate is added in this equation term
         bool addFluidJacobian;   // only the jacobian of the ionization is set with this term
@@ -33,8 +33,8 @@ namespace DREAM {
             **negRecTerm;
     public:
         IonRateEquation(
-            FVM::Grid*, IonHandler*, const len_t, ADAS*, 
-            FVM::UnknownQuantityHandler*,bool,bool,bool
+            FVM::Grid*, IonHandler*, const len_t,
+            FVM::UnknownQuantityHandler*, RateHandler*, bool,bool,bool
         );
         virtual ~IonRateEquation();
 

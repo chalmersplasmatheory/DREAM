@@ -84,11 +84,15 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/KineticEnergyFromDistributionFunction.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/HeatFluxFromDistributionFunction.cpp"
-    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonisationHeatingTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonKineticIonizationTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonFluidRunawayIonizationTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonPrescribedParameter.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonRateEquation.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/MoleculeRateReaction.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/RateHandler.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/RateData.cpp"
+    "${PROJECT_SOURCE_DIR}/src/MolecularRateData.cpp"
+    "${PROJECT_SOURCE_DIR}/src/MolecularRateInterpolator.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonSourceTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonSPIDepositionTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/SPIAblationTerm.cpp"
@@ -98,6 +102,9 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/KiramovBoundaryHeatTransport.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/MaxwellianCollisionalEnergyTransferTerm.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/NeutralCollisionalEnergyTransferTerm.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/ReactionEnergyTransferTerm.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/NeutralIonizationEnergyTransferTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/MollerProductionRateTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/NBIElectronTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/NBIIonTerm.cpp"
@@ -105,7 +112,6 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/RunawayTransportRechesterRosenbluth.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/RunawayTransportRRAdaptiveMHDLike.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/HaloRegionHeatLossTerm.cpp"
-    "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/IonisationHeatingTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/CollisionalEnergyTransferKineticTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/SvenssonTransport.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/TotalElectronDensityTerm.cpp"
@@ -242,6 +248,22 @@ endif ()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 if (Python3_FOUND)
     add_custom_command(OUTPUT "${PROJECT_SOURCE_DIR}/src/Atomics/adasdata.cpp" COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/get_adas.py" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tools" DEPENDS "${PROJECT_SOURCE_DIR}/tools/elements.json")
+    add_custom_command(
+        OUTPUT
+            "${PROJECT_SOURCE_DIR}/src/MolecularRateData.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Equations/Fluid/RateData.cpp"
+        COMMAND
+            "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tools/MolecularRates/generate_molecular_rates.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tools/MolecularRates"
+        DEPENDS
+            "${PROJECT_SOURCE_DIR}/tools/MolecularRates/generate_molecular_rates.py"
+            "${PROJECT_SOURCE_DIR}/py/DREAM/Settings/MolecularReactionData.py"
+            "${PROJECT_SOURCE_DIR}/py/DREAM/Settings/MolecularReactionDataCoefficients.py"
+            "${PROJECT_SOURCE_DIR}/py/DREAM/Settings/MolecularSpecies.py"
+        COMMENT "Generating molecular reaction rates"
+        VERBATIM
+    )
 endif ()
 
 ######################

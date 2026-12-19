@@ -21,6 +21,7 @@ class OtherQuantities:
         'Ti_NBI': OtherIonSpeciesFluidQuantity,
         'Ti_Qij': OtherIonSpeciesFluidQuantity,
         'Ti_Qie': OtherIonSpeciesFluidQuantity,
+        'molecularReactionRates': OtherQuantity,   # (nt, nReactions, nr), not per ion species
         'GammaAva': AvalancheGrowthRate,
         'gammaLCFSLoss': LCFSLoss,
         'nu_D_f1': OtherKineticQuantity,

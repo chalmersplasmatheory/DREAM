@@ -75,7 +75,7 @@ class IonSpecies:
         charged_advection_mode=ION_CHARGED_ADVECTION_MODE_NONE, charged_prescribed_advection=None, rChargedPrescribedAdvection=None, tChargedPrescribedAdvection=None,
         neutral_advection_mode=ION_NEUTRAL_ADVECTION_MODE_NONE, neutral_prescribed_advection=None, rNeutralPrescribedAdvection=None, tNeutralPrescribedAdvection=None,
         t_transp_expdecay_all_cs = None, t_transp_start_expdecay_all_cs = 0, diffusion_initial_all_cs = None, diffusion_final_all_cs = 0, diffusion_offset_all_cs = 0, advection_initial_all_cs = None, advection_final_all_cs = 0, advection_offset_all_cs = 0, r_expdecay_all_cs = None, t_expdecay_all_cs = None,
-        init_equil=False, T=None, n=None, r=None, t=None, interpr=None, interpt=None, tritium=False, hydrogen=False):
+        init_equil=False, T=None, n=None, r=None, t=None, interpr=None, interpt=None, tritium=False, hydrogen=False, Tn = None):
         """
         Constructor.
 
@@ -88,6 +88,7 @@ class IonSpecies:
         :param float n:                Ion density (can be either a scalar, 1D array or 2D array, depending on the other input parameters)
         :param float SPIMolarFraction: Molar fraction of the SPI injection (if any). A negative value means that this species is not part of the SPI injection
         :param bool init_equil:        Initialize ion species in coronal equilibrium.
+        :param float Tn:               Ion initial neutral temperature (can be scalar for uniform temperature, otherwise 1D array matching `r` in size)
         :param float T:                Ion initial temperature (can be scalar for uniform temperature, otherwise 1D array matching `r` in size)
         :param numpy.ndarray r:        Radial grid on which the input density is defined.
         :param numpy.ndarray t:        Time grid on which the input density is defined.
@@ -101,6 +102,8 @@ class IonSpecies:
 
         self.settings = settings
         self.name     = name
+        self.molecule_mass = 0  # [kg], set by Ions.addMolecule() (0 for atoms)
+        self.species  = None    # MolecularSpecies.Species in the molecular reactions (None: not in any reaction), set by Ions.addIon()
         self.Z        = int(Z)
         self.isotope  = int(isotope)
         self.ttype    = None
@@ -185,6 +188,7 @@ class IonSpecies:
             raise EquationException("ion_species: '{}': Unrecognized ion type: {}.".format(self.name, ttype))
 
         self.setTemperature(T)
+        self.setTemperature(Tn, neutral=True)
 
         # Initialize diffusion
         self.setChargedDiffusion(
@@ -237,9 +241,10 @@ class IonSpecies:
         )
 
 
-    def setTemperature(self, T):
+    def setTemperature(self, T, neutral=False):
         """
-        Sets the ion temperature from an input value `T`.
+        Sets the ion temperature (or the neutral temperature, if
+        ``neutral=True``) from an input value `T`.
         For scalar T, sets a uniform radial profile,
         otherwise requires the T profile to be given on the
         `r` grid which is provided to the IonSpecies constructor.
@@ -255,7 +260,11 @@ class IonSpecies:
         elif T.shape[1] != np.size(self.r):
              raise EquationException("ion_species: '{}': Invalid dimensions of initial ion temperature T: {}x{}. Expected {}x{}."
                 .format(self.name, T.shape[0], T.shape[1], 1, np.size(self.r)))
-        self.T = T
+
+        if neutral:
+            self.Tn = T
+        else:
+            self.T = T
 
 
 
@@ -462,6 +471,10 @@ class IonSpecies:
         the ion heat of this species
         """
         return self.T
+
+    def getNeutralTemperature(self):
+        """Return the initial neutral temperature profile in eV."""
+        return self.Tn
 
 
     def getZ(self):

@@ -176,6 +176,9 @@ static PyObject *dreampy_setup_simulation(
     else
         return NULL;
 }
+void sig_fpe(int) {
+    throw DREAM::FVM::FVMException("Floating-point error.");
+}
 
 /**
  * Handle a 'SIGQUIT' signal.
