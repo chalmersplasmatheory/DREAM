@@ -1023,7 +1023,7 @@ void RunawayFluid::SaveTimings(SFile *sf, const std::string& path) {
 /**
  * Conductivity of a Maxwellian bulk, separate from the kinetic tail.
  * The reference is the existing thermal-log Braams table. Apply the ratio
- * of two nonrelativistic responses and optionally the finite-nu Redl fit.
+ * of two Maxwell-Juttner responses and optionally the finite-nu Redl fit.
  */
 real_t RunawayFluid::evaluateThermalResponse(len_t ir) {
     namespace TR = ThermalResponse;
@@ -1071,8 +1071,8 @@ real_t RunawayFluid::evaluateThermalResponse(len_t ir) {
         responseDensities[j]=ions->GetIonDensity(ir,iz,q);
     }
     const double T=Tcold[ir], ne=ions->GetFreeElectronDensityFromQuasiNeutrality(ir), Z=ions->GetZeff(ir);
-    if (!(T>0 && T<=2000. && ne>0 && Z>=1 && std::isfinite(ne) && std::isfinite(Z)))
-        throw DREAMException("Thermal response needs positive free density, Zeff >= 1 and 0 < T <= 2000 eV.");
+    if (!(T>0 && T<=TR::maxTemperature() && ne>0 && Z>=1 && std::isfinite(ne) && std::isfinite(Z)))
+        throw DREAMException("Thermal response needs positive free density, Zeff >= 1 and 0 < T/(m_e c^2) <= 0.1.");
     const double L=lnLambdaEE->evaluateLnLambdaT(T,ne);
     const double L0=constant?lnLambdaEE->evaluateLnLambdaC(ir):L;
     if (!(L>0 && L0>0)) throw DREAMException("Invalid thermal Coulomb logarithm.");
@@ -1090,7 +1090,8 @@ real_t RunawayFluid::evaluateThermalResponse(len_t ir) {
             const double qR=std::abs(rGrid->SafetyFactorNormalized(ir,muI));
             TR::redl(ref,T,ncold[ir],Z,1.-rGrid->GetEffPassFrac(ir),rGrid->GetR(ir)/rGrid->GetR0(),qR);
         }
-        TR::AtomicProjection atoms(T,ne,screened,nz,responseDensities.data(),responseData.data());
+        const TR::SpeedIntegrals speed(T);
+        TR::AtomicProjection atoms(speed,T,ne,screened,nz,responseDensities.data(),responseData.data());
         if (matchedResponse) {
             // The test-particle response must use the kinetic log even when
             // the target bulk has an independent override.

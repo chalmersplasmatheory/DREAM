@@ -1,5 +1,5 @@
 // Steady, weak-field test-particle conductivity of a bounce-averaged
-// Maxwellian. This estimates the resolved continuum limit, not a particular
+// Maxwell-Juttner distribution. This estimates the resolved continuum limit, not a particular
 // advection stencil. Do not apply a Redl factor to this subtraction.
 #pragma once
 
@@ -103,25 +103,31 @@ inline double represented(double T,double nc,double ne,double Z,double L,double 
     if (!(f>0 && base>0) || (!constant && !energy && mode!=OptionConstants::COLLQTY_LNLAMBDA_THERMAL))
         throw std::runtime_error("Invalid cold fraction or kinetic Coulomb logarithm.");
 
-    double q=0., slopeLog=0., slopeZ=0., electron=0.;
+    const auto &m=atoms.speed.value, &dm=atoms.speed.slope;
+    double q=0., slopeLog=0., slopeZ=0., electron=0., temp=0.;
     AtomicProjection::Sensitivities s;
     for (const auto &[lambda, weight] : modes) {
         double A[N*N], y[N];
         for (int ij=0;ij<N*N;ij++) {
-            const double ee=base*(lambda*testPitch[ij]+testRadial[ij])
-                +(energy ? lambda*logPitch[ij]+logRadial[ij] : 0.);
-            const double ei=lambda*(base*lorentz[ij]+(energy?deltaEI[ij]:0.));
+            const double ee=base*(lambda*m.testPitch[ij]+m.testRadial[ij])
+                +(energy ? lambda*m.logPitch[ij]+m.logRadial[ij] : 0.);
+            const double ei=lambda*(base*m.lorentz[ij]+(energy?m.deltaEI[ij]:0.));
             A[ij]=f*ee+Z*ei+lambda*atoms.angular[ij]+atoms.energy[ij];
         }
-        q+=weight*solve(A,y);
+        q+=weight*solve(A,y,m.drive);
+        temp+=weight*dm.driveTerm(y);
         atoms.addMode(s,y,weight,lambda);
         for (int i=0;i<N;i++) for (int j=0;j<N;j++) {
             const int ij=i*N+j;
             const double pair=weight*y[i]*y[j];
-            const double test=lambda*testPitch[ij]+testRadial[ij];
-            slopeLog+=pair*(f*test+Z*lambda*lorentz[ij]);
-            slopeZ+=pair*lambda*(base*lorentz[ij]+(energy?deltaEI[ij]:0.));
-            electron+=pair*f*(base*test+(energy?lambda*logPitch[ij]+logRadial[ij]:0.));
+            const double test=lambda*m.testPitch[ij]+m.testRadial[ij];
+            const double dee=base*(lambda*dm.testPitch[ij]+dm.testRadial[ij])
+                +(energy ? lambda*dm.logPitch[ij]+dm.logRadial[ij] : 0.);
+            const double dei=lambda*(base*dm.lorentz[ij]+(energy?dm.deltaEI[ij]:0.));
+            temp-=pair*(f*dee+Z*dei);
+            slopeLog+=pair*(f*test+Z*lambda*m.lorentz[ij]);
+            slopeZ+=pair*lambda*(base*m.lorentz[ij]+(energy?m.deltaEI[ij]:0.));
+            electron+=pair*f*(base*test+(energy?lambda*m.logPitch[ij]+m.logRadial[ij]:0.));
         }
     }
     const double scale=4*M_PI*Constants::eps0*Constants::eps0*
@@ -131,7 +137,7 @@ inline double represented(double T,double nc,double ne,double Z,double L,double 
         throw std::runtime_error("Invalid represented conductivity.");
     const double dFree=-1.+(.5*slopeLog+electron+s.avg)/q;
     atoms.ionDerivatives(s,sigma,ne,Z,dFree,-slopeZ/q,q,deriv);
-    deriv[atoms.nz]=sigma/T*(1.5-((constant?.5:1.)*slopeLog+s.dtemp)/q);
+    deriv[atoms.nz]=sigma/T*(1.5+(temp-(constant?.5:1.)*slopeLog-s.dtemp)/q);
     deriv[atoms.nz+1]=sigma/nc*(1.-electron/q);
     return sigma;
 }

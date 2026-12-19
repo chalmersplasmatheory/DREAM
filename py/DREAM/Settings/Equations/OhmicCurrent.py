@@ -71,8 +71,9 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         Specifies the formula to use for the conductivity in the ohmic current.
         The experimental RESPONSE and RESPONSE_REDL modes adjust the classical
         conductivity for the selected collision rates. RESPONSE_REDL also applies
-        the usual finite-collisionality correction. Both assume a cold
-        Maxwellian bulk, including with a SUPERTHERMAL tail. A numerical
+        the usual finite-collisionality correction. Both assume a local
+        Maxwell-Jüttner bulk with 0 < T/(m_e c^2) <= 0.1 (about 51.1 keV),
+        including with a SUPERTHERMAL tail. A numerical
         FULL hot grid requires CORRECTED_CONDUCTIVITY_RESPONSE.
 
         The Sauter models are based on O Sauter, C Angioni, YR Lin-Liu, PoP (1999).
@@ -91,9 +92,9 @@ class OhmicCurrent(PrescribedParameter,PrescribedInitialParameter,UnknownQuantit
         +----------------------------------------+------------------------------------------------------------------------------------------+
         | CONDUCTIVITY_MODE_SAUTER_COLLISIONAL   | Uses the full Sauter model with collisional neoclassical corrections                     |
         +----------------------------------------+------------------------------------------------------------------------------------------+
-        | CONDUCTIVITY_MODE_RESPONSE             | Experimental cold classical response with a Braams reference.                            |
+        | CONDUCTIVITY_MODE_RESPONSE             | Experimental relativistic thermal response with a Braams reference.                      |
         +----------------------------------------+------------------------------------------------------------------------------------------+
-        | CONDUCTIVITY_MODE_RESPONSE_REDL        | Experimental cold response with finite-collisionality Redl correction.                   |
+        | CONDUCTIVITY_MODE_RESPONSE_REDL        | Experimental thermal response with finite-collisionality Redl correction.                |
         +----------------------------------------+------------------------------------------------------------------------------------------+
 
         :param int mode:    Type of model to use for the plasma conductivity

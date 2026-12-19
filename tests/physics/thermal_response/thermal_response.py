@@ -1,4 +1,4 @@
-"""Cold conductivity in a frozen, nonequilibrium D-Ne-Ar mixture."""
+"""Test thermal conductivity in a frozen mixture and at flattop temperatures."""
 import numpy as np
 from DREAM import DREAMSettings, runiface, Formulas
 import DREAM.Settings.Equations.HotElectronDistribution as H
@@ -45,25 +45,28 @@ def evaluate(*args, **kwargs):
     return sigma, ec
 
 
-def resolved(shaped, corrected):
+def resolved(shaped, corrected, temp=20.):
     # The field is prescribed, so the two runs should evolve the same f_hot.
     mode = J.CONDUCTIVITY_MODE_RESPONSE_REDL if corrected else J.CONDUCTIVITY_MODE_SAUTER_COLLISIONAL
     log = C.LNLAMBDA_THERMAL if corrected else J.BULK_LNLAMBDA_INHERIT
-    ds = settings(mode, C.LNLAMBDA_ENERGY_DEPENDENT, log, field=1.e-3, shaped=shaped)
+    hot = temp >= 2.e3
+    field = 1.e-6*Formulas.getED(temp, 1.2e20) if hot else 1.e-3
+    ds = settings(mode, C.LNLAMBDA_ENERGY_DEPENDENT, log, field=field, temp=temp, shaped=shaped)
     ds.collisions.collfreq_mode = C.COLLFREQ_MODE_FULL
     ds.hottailgrid.setEnabled(True)
-    ds.hottailgrid.setNp(80)
-    ds.hottailgrid.setPmax(8.*Formulas.getNormalizedThermalSpeed(20.))
+    # Move the zero boundary out to accommodate the broader relativistic tail.
+    ds.hottailgrid.setNp(120 if hot else 80)
+    ds.hottailgrid.setPmax((10. if hot else 8.)*Formulas.getNormalizedThermalSpeed(temp))
     if shaped:
         ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax=.05, boundaryLayerWidth=1.e-4)
     else:
         ds.hottailgrid.setNxi(24)
-    ds.eqsys.f_hot.setInitialProfiles(n0=1.2e20, T0=20.)
+    ds.eqsys.f_hot.setInitialProfiles(n0=1.2e20, T0=temp)
     ds.eqsys.f_hot.setBoundaryCondition(H.BC_F_0)
     ds.eqsys.j_ohm.setCorrectedConductivity(J.CORRECTED_CONDUCTIVITY_RESPONSE if corrected else False)
     if corrected:
         ds.other.include('fluid/conductivityRepresented')
-    ds.timestep.setTmax(8.e-6)
+    ds.timestep.setTmax(8.e-6*(temp/20.)**1.5)
     ds.timestep.setNt(6)
     do = runiface(ds, quiet=True)
     try:
@@ -93,12 +96,18 @@ def run(args):
     assert np.all(ec_energy > ec_thermal)
     reverse, _ = evaluate(mode, energy, thermal, field=-5.)
     np.testing.assert_allclose(reverse, separate, rtol=2.e-10)
-    for shaped in (False, True):
-        raw, _, _ = resolved(shaped, False)
-        corrected, target, predicted = resolved(shaped, True)
+    # The uncorrected moment is a direct check on the relativistic subtraction.
+    # A cold extrapolation would miss it by much more than the mesh error.
+    for temp, shaped in [(20., False), (20., True), (2.e4, False), (5.e4, True)]:
+        raw, _, _ = resolved(shaped, False, temp)
+        corrected, target, predicted = resolved(shaped, True, temp)
         np.testing.assert_allclose(predicted, raw, rtol=0.015)
         np.testing.assert_allclose(corrected, raw+target-predicted, rtol=1.e-7)
         np.testing.assert_allclose(corrected, target, rtol=0.01)
+    for temp in (2.e3, 2.e4, 5.e4):
+        baseline, _ = evaluate(J.CONDUCTIVITY_MODE_BRAAMS, thermal, screen=point, temp=temp, shaped=False)
+        value, _ = evaluate(J.CONDUCTIVITY_MODE_RESPONSE, thermal, screen=point, temp=temp, shaped=False)
+        np.testing.assert_allclose(value, baseline, rtol=2.e-10)
     return True
 
 

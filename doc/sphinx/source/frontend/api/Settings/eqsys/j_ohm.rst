@@ -66,8 +66,9 @@ Experimental thermal response
 *****************************
 
 Two additional choices use the charge populations at the current iteration.
-They solve a pair of six-dimensional speed-space systems for a local Maxwellian
-bulk with stationary ions. The linearized electron collision operator conserves
+They solve a pair of six-dimensional momentum-space systems for a local
+Maxwell--Jüttner bulk with stationary ions. The linearized relativistic
+electron collision operator conserves
 momentum in the auxiliary calculation only. The kinetic equation is unchanged.
 
 * ``CONDUCTIVITY_MODE_RESPONSE`` multiplies the Braams conductivity by the
@@ -96,9 +97,11 @@ resolved bulk also needs the explicit correction described below.
 Complete screening with a thermal
 logarithm recovers the corresponding reference conductivity. Standard and
 Walkowiak partial screening require Maxwellian screened diffusion. The solver
-requires positive free density and logarithms and :math:`0<T_e\leq 2000` eV.
-This range is a numerical guard. The response is nonrelativistic and assumes a
-weak parallel field. Low-energy screening and stopping remain uncertain.
+requires positive free density and logarithms and
+:math:`0<T_e/(m_e c^2)\leq 0.1` (about 51.1 keV). The same response is
+used continuously from the flattop through the former 2 keV limit.
+The speed integrals are interpolated in temperature. The response assumes
+a weak parallel field. Low-energy screening and stopping remain uncertain.
 The geometry factor is an approximation, particularly at intermediate
 collisionality.
 
@@ -165,9 +168,15 @@ kinetic logarithm even if the target has a bulk override. The extra current is
           E_{\rm term}/\sqrt{\langle B^2/B_{\min}^2\rangle}.
 
 The subtraction uses a continuum, bounce-averaged weak-field calculation
-with passing particles and a Maxwellian background. It does not invert the
-finite-volume matrix. Check momentum extent, pitch resolution and sensitivity
-to the outer boundary. For transient or non-Maxwellian distributions the actual
+with passing particles, Maxwell--Jüttner weights, relativistic velocities
+and FULL test-particle rates. It does not invert the finite-volume matrix.
+Check momentum extent, pitch resolution and sensitivity to the outer boundary.
+For example, the 20--50 keV weak-field checks used 160 momentum cells
+out to :math:`10\sqrt{2 T_e/(m_e c^2)}` with a zero outer boundary.
+Moving the boundary outward can reduce artificial runaway flux from the
+thermal tail. For a cooling calculation also resolve the final cold core,
+for example with a stretched momentum grid. For transient or strongly
+nonthermal distributions the actual
 current can differ from the linear prediction. The correction leaves the
 kinetic equation unchanged at fixed plasma state and prescribed field.
 
