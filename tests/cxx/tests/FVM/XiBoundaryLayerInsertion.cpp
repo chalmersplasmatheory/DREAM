@@ -409,6 +409,8 @@ bool XiBoundaryLayerInsertion::TestBoundaryLayerCheck() {
         u.push_back(-1 + 0.1*i);
     // The same grid with inserted boundary layers
     const vector<real_t> bl = BL::Insert(u, xT, 2, 1e-3);
+    // Manually refined cells with narrow neighbours
+    const real_t manual[] = {-1, -0.5003, -0.5002, -0.4999, 0, 0.4999, 0.5002, 0.5003, 1};
     // Boundary layers too wide, compared with the neighbouring cells
     const real_t wide[] = {-1, -0.6, -0.45, -0.4, 0, 0.4, 0.45, 0.6, 1};
     // The boundaries lie on faces
@@ -416,6 +418,7 @@ bool XiBoundaryLayerInsertion::TestBoundaryLayerCheck() {
 
     if (BL::HasBoundaryLayers(u.data(), u.size()-1, xT, 2) ||
         !BL::HasBoundaryLayers(bl.data(), bl.size()-1, xT, 2) ||
+        !BL::HasBoundaryLayers(manual, 8, xT, 2) ||
         BL::HasBoundaryLayers(wide, 8, xT, 2) ||
         BL::HasBoundaryLayers(onFace, 4, xT, 2) ||
         !BL::HasBoundaryLayers(u.data(), u.size()-1, none, 2)) {
