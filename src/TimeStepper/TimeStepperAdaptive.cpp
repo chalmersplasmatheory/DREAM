@@ -469,10 +469,12 @@ bool TimeStepperAdaptive::UpdateStep() {
         }
     }
 
-    // Update time step
+    // Update time step. The step-doubling error estimate of backward
+    // Euler scales as dt^ERROR_ORDER, so that the optimal time step is
+    // S*dt/maxErr^(1/ERROR_ORDER)
     const real_t S = 0.95;      // Safety factor
-    const real_t alpha = (this->INCLUDE_STEP_STABILIZER ? 0.7 : 1.0);
-    const real_t beta  = 0.4;
+    const real_t alpha = (this->INCLUDE_STEP_STABILIZER ? 0.7 : 1.0) / ERROR_ORDER;
+    const real_t beta  = 0.4 / ERROR_ORDER;
 
     real_t dt;
     if (this->constantStep) {      // "debug" mode

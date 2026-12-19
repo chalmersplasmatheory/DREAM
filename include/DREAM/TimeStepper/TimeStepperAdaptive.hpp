@@ -32,6 +32,9 @@ namespace DREAM {
         // Factor by which the time step is reduced when an exception
         // is caught.
         const real_t STEP_REDUCTION_AT_EXCEPTION=0.2;
+        // Order of the local truncation error of the time discretization
+        // (backward Euler: error ~ dt^2)
+        const real_t ERROR_ORDER=2.0;
 
         // Set to true if the most recently taken time step was
         // successful (i.e. if the two half-steps + the full step
