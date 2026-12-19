@@ -31,7 +31,7 @@ namespace {
 
 /**
  * For R = (D-K)x = 0, D includes the mass shift Gamma M and K is the
- * knock-on gain. Factor only D^T. Apply K^T directly from the CDF tables,
+ * knock-on gain. Solve with D^T and apply K^T directly from the CDF tables,
  * including both branches of the external RP source when present.
  */
 void SolverAvalanche::SolveAdjoint(const Vector& x) {
@@ -55,17 +55,27 @@ void SolverAvalanche::SolveAdjoint(const Vector& x) {
         m[i] *= mass[i];
     FieldColumn(x, column);  // Restores x and E before assembly.
     AssembleShifted(gamma);
+    // On fine kinetic grids, factoring the explicit transpose with
+    // PARDISO can give a large residual in the left mode. Use the
+    // forward matrix ordering for the loss boundary. Keep the existing
+    // factorization for the reservoir and its optional Schur block.
+    const bool solveTranspose = !external && (
+        linearSolver == OptionConstants::LINEAR_SOLVER_MKL ||
+        linearSolver == OptionConstants::LINEAR_SOLVER_MKL_SCHUR
+    );
     Transpose dt;
-    KineticFactor::Check(MatTranspose(jacobian.mat(), MAT_INITIAL_MATRIX, &dt.mat));
+    if (!solveTranspose)
+        KineticFactor::Check(MatTranspose(jacobian.mat(), MAT_INITIAL_MATRIX, &dt.mat));
     KineticFactor factor;
-    factor.Factor(dt.mat, linearSolver, external ? static_cast<PetscInt>(n) : -1);
+    factor.Factor(solveTranspose ? jacobian.mat() : dt.mat, linearSolver,
+        external ? static_cast<PetscInt>(n) : -1);
 
     // Keep z^T M x equal to the inventory. Algebraic multipliers are
     // needed in the solve but have no per-particle interpretation.
     real_t change = 1, rho = 0;
     for (len_t k = 0; k < 80 && change >= 1e-9; k++) {
         applyTranspose(z, b);
-        factor.Solve(b, y);
+        factor.Solve(b, y, solveTranspose);
         rho = std::inner_product(y.begin(), y.end(), m.begin(), real_t(0))/total;
         if (!(rho > 0) || !std::isfinite(rho))
             throw SolverException("Avalanche left mode lost its normalization.");
@@ -85,7 +95,7 @@ void SolverAvalanche::SolveAdjoint(const Vector& x) {
     // Test the unscaled equation, independently of the iteration change.
     applyTranspose(z, b);
     View in(matrix_size, z.data()), out(matrix_size, y.data());
-    KineticFactor::Check(MatMult(dt.mat, in.vec, out.vec));
+    KineticFactor::Check(MatMultTranspose(jacobian.mat(), in.vec, out.vec));
     real_t defect = 0, source = 0;
     for (len_t i = 0; i < matrix_size; i++) {
         defect += std::abs((y[i]-b[i])*x[i]);
