@@ -164,12 +164,7 @@ namespace DREAM::FVM {
         const bool IsNegativePitchTrappedIgnorableCell(const len_t ir, const len_t j) const
         { return IsTrapped_f2(ir, 0, j+1) && (momentumGrids[ir]->GetP2_f(j+1) <= 100*realeps);}
 
-        /**
-         * Returns true if the radial flux into this cell should be added
-         * into the cell containing -xi0 instead, because of trapping.
-         */
-        const bool IsNegativePitchTrappedIgnorableRadialFluxCell(const len_t ir, const len_t j) const 
-        { return (IsTrapped_fr(ir+1,0,j) && momentumGrids[ir]->GetP2_f(j+1) <= 100*realeps) || IsNegativePitchTrappedIgnorableCell(ir,j);}
+        len_t GetMirroredPitchIndex(len_t ir, len_t j) const;
 
         /**
          * Getters of lower poloidal-angle bounce points
