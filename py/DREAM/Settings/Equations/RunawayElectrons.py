@@ -9,7 +9,7 @@ from . PrescribedInitialParameter import PrescribedInitialParameter
 from .. import AdvectionInterpolation
 from .. TransportSettings import TransportSettings
 from ... helpers import scal
-from . DistributionFunction import DISTRIBUTION_MODE_NUMERICAL
+from . DistributionFunction import DISTRIBUTION_MODE_NUMERICAL, DISTRIBUTION_MODE_PRESCRIBED
 
 
 
@@ -534,6 +534,23 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
 
         self.advectionInterpolation.verifySettings()
         self.transport.verifySettings()
+        self.verifySettingsTransport()
+
+
+    def verifySettingsTransport(self):
+        """
+        Verify that 'n_re' has no transport of its own when 'f_re' is
+        solved kinetically (same conditions as in the kernel). The
+        runaways must then be transported through 'f_re', whose transport
+        is added to 'n_re' automatically.
+        """
+        if self.settings.runawaygrid.enabled and self.settings.eqsys.f_re.mode != DISTRIBUTION_MODE_PRESCRIBED \
+           and self.transport.hasTransport():
+            raise EquationException(
+                "n_re: Transport is set for 'n_re' while 'f_re' is solved "
+                "kinetically. Set the transport for 'f_re' instead; the "
+                "corresponding transport of 'n_re' is then added automatically."
+            )
 
 
     def verifySettingsPrescribedInitialData(self):
