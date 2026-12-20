@@ -79,6 +79,46 @@ Setting :math:`\boldsymbol{F}(\boldsymbol{x})` and solving for
 where :math:`\boldsymbol{x}^{(l+1)}_i` denotes the :math:`i` th approximation
 to the solution :math:`\boldsymbol{x}(t_{l+1})`.
 
+Experimental robust mode
+************************
+
+For difficult nonlinear solves, enable the following option.
+
+.. code-block:: python
+
+   ds.solver.setRobustMode(True)
+
+The option defaults to off. It enables two automatic interventions within
+the configured Newton iteration budget. They require a positive time step.
+
+* After two consecutive Newton updates limited to less than one percent
+  of the proposed step, the solver can restart from the previous physical
+  state. This requires both dynamic ion charge states and the self-consistent
+  cold electron energy equation, and enough iterations left to correct the
+  prediction. Twelve Newton updates use progressively longer intervals
+  from :math:`\Delta t/4096` to :math:`\Delta t/2`, doubling on each update.
+  Only the backward Euler terms for ion densities and cold electron energy
+  use these intervals, in both the residual and Jacobian. Every update uses
+  the same previous state. No intermediate time level is saved. The solver
+  then restores the requested equations for the final Newton solve.
+* For stalled hot or runaway electron distributions with full TCDF momentum
+  Jacobians, the solver can temporarily average the TCDF and first-order
+  upwind coefficients in those Jacobians. The residual still uses TCDF.
+  The earliest intervention is halfway through the iteration budget, with
+  a minimum of 12 updates. It requires five successive unrestricted updates
+  with a normalized kinetic correction still above tolerance and at least
+  half as large as four updates earlier. The configured Jacobian is restored
+  for the final convergence check.
+
+With solver statistics enabled, ``do.solver.continuationiterations`` and
+``do.solver.kineticrecovery`` count the two kinds of modified Newton
+attempts in each recorded solve. The usual tolerances and residual warning
+policy still apply. A predictor cannot terminate a solve.
+
+This option may change which solution is reached and which steps an adaptive
+simulation accepts. Check important results for sensitivity to the time step
+and grid, and check the distributions for negative values.
+
 Tolerance settings
 ******************
 As explained above, the non-linear solver uses a Newton method to iteratively

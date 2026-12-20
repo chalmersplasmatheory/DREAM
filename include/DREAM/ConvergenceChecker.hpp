@@ -56,6 +56,11 @@ namespace DREAM {
 
 		bool IsResidualConverged(const len_t, const real_t, const real_t*, bool);
 
+        // Block index in the most recent IsConverged() call.
+        real_t GetCorrectionTolerance(len_t index) const {
+            const auto id = nontrivials.at(index);
+            return absTols.at(id) + relTols.at(id)*x_2norm[index];
+        }
         const real_t *GetErrorNorms() { return this->dx_2norm; }
         const real_t GetErrorScale(const len_t);
 
