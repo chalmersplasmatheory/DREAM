@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include "ADASRates.hpp"
 #include "DREAM/ADAS.hpp"
 
@@ -44,10 +45,10 @@ bool ADASRates::CheckContinuityAtEdges() {
         if (!adas->HasElement(Z))
             continue;
 
-        const len_t NRATES = 4;
-        const char *names[NRATES] = {"ACD", "SCD", "PLT", "PRB"};
+        const len_t NRATES = 5;
+        const char *names[NRATES] = {"ACD", "CCD", "SCD", "PLT", "PRB"};
         DREAM::ADASRateInterpolator *rates[NRATES] = {
-            adas->GetACD(Z), adas->GetSCD(Z), adas->GetPLT(Z), adas->GetPRB(Z)
+            adas->GetACD(Z), adas->GetCCD(Z), adas->GetSCD(Z), adas->GetPLT(Z), adas->GetPRB(Z)
         };
 
         for (len_t ir = 0; ir < NRATES; ir++) {
@@ -74,7 +75,8 @@ bool ADASRates::CheckContinuityAtEdges() {
 
 /**
  * Returns the largest relative change of the coefficient for charge state
- * 'Z0' across any of the four table edges.
+ * 'Z0' across any of the four table edges (infinity if a value is not
+ * finite).
  */
 real_t ADASRates::MaxJumpAtEdges(
     DREAM::ADASRateInterpolator *ari, const len_t Z0
@@ -89,6 +91,9 @@ real_t ADASRates::MaxJumpAtEdges(
     auto relchange = [&ari,&Z0](real_t ln1, real_t lT1, real_t ln2, real_t lT2) {
         real_t c1 = ari->Eval(Z0, pow(10, ln1), pow(10, lT1));
         real_t c2 = ari->Eval(Z0, pow(10, ln2), pow(10, lT2));
+        // Make non-finite values fail (std::max and '>' would drop a NaN)
+        if (!std::isfinite(c1) || !std::isfinite(c2))
+            return std::numeric_limits<real_t>::infinity();
         if (c1 == 0 && c2 == 0)
             return (real_t)0;
         return std::abs(c2/c1 - 1);
