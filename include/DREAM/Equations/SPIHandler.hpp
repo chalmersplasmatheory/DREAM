@@ -139,6 +139,8 @@ namespace DREAM{
         // and the end time of the step, so that a time step which is retried
         // (as with the adaptive time stepper) uses the same values.
         static const len_t N_STEP_STARTS = 4;
+        // Number of per-shard arrays kept for each step
+        static const len_t N_STEP_VALUES = 9;
         bool stepStartValid[N_STEP_STARTS] = {false};
         real_t stepStartTime[N_STEP_STARTS] = {0};
         real_t stepEndTime[N_STEP_STARTS] = {0};

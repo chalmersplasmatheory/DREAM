@@ -297,11 +297,11 @@ void SPIHandler::AllocateQuantities(){
     EeffStart  = startProfiles + 4*nr;
 
     // Quantities evaluated once per time step: copy of the solution the
-    // step starts from, followed by nine arrays of length nShard and the
-    // plasma quantities at the solution the step starts from
+    // step starts from, followed by N_STEP_VALUES arrays of length nShard
+    // and the plasma quantities at the solution the step starts from
     for (len_t k = 0; k < N_STEP_STARTS; k++) {
         stepStartValid[k] = false;
-        stepStartData[k] = new real_t[StepStartFingerprintSize() + 9*nShard + N_START_PROFILES*nr];
+        stepStartData[k] = new real_t[StepStartFingerprintSize() + N_STEP_VALUES*nShard + N_START_PROFILES*nr];
         stepStartShift[k] = new int_t[nShard];
         stepStartCarriedShift[k] = new int_t[nShard];
     }
@@ -423,7 +423,7 @@ bool SPIHandler::RestoreStepStart(const real_t tStart, const real_t tEnd) {
         for (len_t ip = 0; ip < nShard; ip++)
             carriedShift[ip] = stepStartCarriedShift[k][ip];
 
-        v += 9*nShard;
+        v += N_STEP_VALUES*nShard;
         for (len_t i = 0; i < N_START_PROFILES*nr; i++)
             startProfiles[i] = v[i];
 
@@ -449,7 +449,7 @@ bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
             stepEndTime[k] == tStart || !IsSameStepStart(stepStartData[k]))
             continue;
 
-        const real_t *v = stepStartData[k] + nf + 9*nShard;
+        const real_t *v = stepStartData[k] + nf + N_STEP_VALUES*nShard;
         for (len_t i = 0; i < N_START_PROFILES*nr; i++)
             startProfiles[i] = v[i];
         for (len_t ip = 0; ip < nShard; ip++)
@@ -597,7 +597,7 @@ void SPIHandler::StoreStepStart(const real_t tStart, const real_t tEnd) {
         stepStartShift[k][ip] = nbrShiftGridCell[ip];
         stepStartCarriedShift[k][ip] = carriedShift[ip];
     }
-    v += 9*nShard;
+    v += N_STEP_VALUES*nShard;
     for (len_t i = 0; i < N_START_PROFILES*nr; i++)
         v[i] = startProfiles[i];
 
