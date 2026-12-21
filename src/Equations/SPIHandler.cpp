@@ -1052,18 +1052,19 @@ bool SPIHandler::setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scal
  * scaleFactor: Used to move terms between LHS and RHS
  */
 bool SPIHandler::setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor){
+    // The ablation rate is proportional to qtot^(1/3) with qtot = qcold + qhot/4
     bool jacIsSet=false;
     if(derivId==id_Tcold){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){        		
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*3.0/2.0*(qtot[irp[ip]]-qhot[irp[ip]])/Tcold[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*3.0/2.0*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/Tcold[irp[ip]]);
                 jacIsSet=true;
             }
         }
     }else if(derivId==id_ncold){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*(qtot[irp[ip]]-qhot[irp[ip]])/ncold[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/ncold[irp[ip]]);
                 jacIsSet=true;
             }
         }
@@ -1077,7 +1078,7 @@ bool SPIHandler::setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real
     }else if(derivId==id_qhot){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]/4.0);
                 jacIsSet=true;
             }
         }
