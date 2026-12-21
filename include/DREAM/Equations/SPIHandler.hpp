@@ -41,7 +41,6 @@ namespace DREAM{
         real_t VpVolNormFactor;
         real_t rclPrescribedConstant;
 
-        real_t *gradRCartesian=nullptr;
         real_t *gradRCartesianPrevious=nullptr;
 
         len_t id_ncold;
@@ -74,6 +73,13 @@ namespace DREAM{
         real_t *rCld=nullptr;
         real_t *depositionRate=nullptr;
         real_t *depositionProfilesAllShards=nullptr;
+        // Fraction of the time step that each shard spends in each radial cell
+        real_t *pathTimeFractions=nullptr;
+        // Weights of the radial cells in the ablation rate (equal to
+        // pathTimeFractions, except with LOCAL_LAST_FLUX_TUBE deposition)
+        real_t *ablationRateWeights=nullptr;
+        // Mean radial coordinate of the path of each shard in each radial cell
+        real_t *pathCentres=nullptr;
         real_t *heatAbsorbtionProfilesAllShards=nullptr;
         // Derivatives of the gaussian deposition and heat absorption profiles
         // with respect to the cloud radius (with a self-consistent cloud radius)
@@ -137,6 +143,9 @@ namespace DREAM{
         void CalculateYpdotNGSParksTSDW();
         void CalculateYpdotNGSParksTSDWKinetic();
         real_t CalculateBFieldDampingJOREK(len_t ir);
+        real_t BFieldDamping(len_t ir);
+        real_t NGSRateInCell(len_t ip, len_t ir);
+        real_t NGSKineticRateInCell(len_t ip, len_t ir);
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
@@ -147,6 +156,7 @@ namespace DREAM{
         real_t CalculateRDotDepositionLocal(len_t ir);
 
         void CalculateIrp();
+        void CalculatePathTimeFractions();
         int_t CalculateDriftIrp(len_t ip, real_t shift);
         void CalculateRCld();
         real_t CalculateLambda(real_t X);
@@ -209,6 +219,7 @@ namespace DREAM{
         real_t *GetHeatAbsorbtionRate() {return this->heatAbsorbtionRate;}
         
         len_t GetNShard(){return this->nShard;}
+        len_t GetNr(){return this->nr;}
 
 
     };

@@ -44,6 +44,8 @@ The available ablation modes are
 |                               | somewhat approximate.                                                                                                                             |
 +-------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
 
+The ablation rate of a shard is averaged over its path during the time step: the rate in each radial cell it passes is weighted by the fraction of the time step spent there, and time spent outside the plasma does not contribute. With ``DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE``, the rate is instead evaluated in the cell where the shard ends the time step.
+
 .. _ds-eqsys-spi-velocity:
 
 Velocity Modes
@@ -83,11 +85,8 @@ The available deposition modes are
 |                                          | is returned to the plasma together with the material             |
 +------------------------------------------+------------------------------------------------------------------+ 
 | ``DEPOSITION_MODE_LOCAL_GAUSSIAN``       | Gaussian deposition kernel in the radial coordinate, with        | 
-|                                          | 1/e-length scale equal to the radius of the neutral cloud.       |
-|                                          | NOTE: This kernel is not averaged over the time step, so it      | 
-|                                          | should be used with caution if the shards travel a longer        |
-|                                          | distance than the radius of the neutral cloud during a single    |
-|                                          | time step!                                                       |
+|                                          | 1/e-length scale equal to the radius of the neutral cloud,       |
+|                                          | averaged over the shard path during the time step                |
 +------------------------------------------+------------------------------------------------------------------+ 
 
 .. _ds-eqsys-spi-shift:

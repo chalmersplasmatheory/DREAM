@@ -249,6 +249,9 @@ void SPIHandler::AllocateQuantities(){
     depositionRate = new real_t[nr];
     depositionProfilesAllShards = new real_t[nr*nShard];
     depositionProfilesWidthDerivative = new real_t[nr*nShard];
+    pathTimeFractions = new real_t[nr*nShard];
+    ablationRateWeights = new real_t[nr*nShard];
+    pathCentres = new real_t[nr*nShard];
     heatAbsorbtionRate = new real_t[nr];
     heatAbsorbtionProfilesAllShards = new real_t[nr*nShard];
     heatAbsorbtionProfilesWidthDerivative = new real_t[nr*nShard];
@@ -259,7 +262,6 @@ void SPIHandler::AllocateQuantities(){
     thetaCoordPNext = new real_t[nShard];
     phiCoordPNext = new real_t[nShard];
     irp = new len_t[nShard];
-    gradRCartesian = new real_t[3];
     gradRCartesianPrevious = new real_t[3];
     qtot = new real_t[nr];
     Eeff = new real_t[nr];
@@ -301,6 +303,9 @@ void SPIHandler::DeallocateQuantities(){
     delete [] depositionRate;
     delete [] depositionProfilesAllShards;
     delete [] depositionProfilesWidthDerivative;
+    delete [] pathTimeFractions;
+    delete [] ablationRateWeights;
+    delete [] pathCentres;
     delete [] heatAbsorbtionRate;
     delete [] heatAbsorbtionProfilesAllShards;
     delete [] heatAbsorbtionProfilesWidthDerivative;
@@ -311,7 +316,6 @@ void SPIHandler::DeallocateQuantities(){
     delete [] thetaCoordPNext;
     delete [] phiCoordPNext;
     delete [] irp;
-    delete [] gradRCartesian;
     delete [] gradRCartesianPrevious;
     delete [] qtot;
     delete [] Eeff;
@@ -589,8 +593,10 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         }
     }else {throw DREAMException("SPIHandler: unrecognized SPI shard velocity mode");}
     
-    // Calculate the radial index of each shard
+    // Calculate the radial index of each shard, and the fraction of the
+    // time step it spends in each radial cell
     CalculateIrp();
+    CalculatePathTimeFractions();
     
     // Calculate ablation rate (if any)
     if(spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_FLUID_NGS){
@@ -621,13 +627,6 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         throw NotImplementedException("SPIHandler: NGPS ablation is not yet supported");
     }else {throw DREAMException("SPIHandler: unrecognized SPI shard ablation mode");}
     
-    // Calculate magnetic field damping (if any)
-    if(spi_magnetic_field_dependence_mode==OptionConstants::EQTERM_SPI_MAGNETIC_FIELD_DEPENDENCE_MODE_JOREK)
-        for(len_t ip = 0; ip<nShard; ip++){
-            Ypdot[ip]*=CalculateBFieldDampingJOREK(irp[ip]);
-            if(t!=t_old)
-                YpdotPrevious[ip]*=CalculateBFieldDampingJOREK(irp[ip]);
-        }
     // Calculate radius of the neutral cloud (if any)
     if(spi_cloud_radius_mode!=OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_NEGLECT)
         CalculateRCld();
@@ -740,20 +739,44 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
 }
 
 /**
- * Deposition rate according to NGS formula from Parks TSDW presentation 2017
+ * Ablation rate of shard ip in radial cell ir (without the minus sign),
+ * according to the NGS formula from Parks TSDW presentation 2017.
+ */
+real_t SPIHandler::NGSRateInCell(len_t ip, len_t ir){
+    return BFieldDamping(ir)*NGSConstantFactor[ip]*pow(Tcold[ir],5.0/3.0)*cbrt(ncold[ir]);
+}
+
+/**
+ * Ablation rate of shard ip in radial cell ir (without the minus sign),
+ * according to the NGS formula expressed in terms of the heat flux and
+ * effective energy of the hot and cold electrons combined.
+ */
+real_t SPIHandler::NGSKineticRateInCell(len_t ip, len_t ir){
+    return BFieldDamping(ir)*NGSConstantFactor[ip]*pow(qtot[ir],1.0/3.0)*pow(Eeff[ir],7.0/6.0);
+}
+
+/**
+ * Ablation rate according to NGS formula from Parks TSDW presentation 2017.
+ * The rate is averaged over the radial cells that the shard passes during the
+ * time step, weighted by the fraction of the step spent in each cell (see
+ * CalculatePathTimeFractions).
  */
 void SPIHandler::CalculateYpdotNGSParksTSDW(){
     for(len_t ip=0;ip<nShard;ip++){
-        if(YpPrevious[ip]>0 && irp[ip]<nr){
-            Ypdot[ip]=-NGSConstantFactor[ip]*pow(Tcold[irp[ip]],5.0/3.0)*cbrt(ncold[irp[ip]]);
-        }else
-            Ypdot[ip]=0;
+        Ypdot[ip]=0;
+        if(!(YpPrevious[ip]>0))
+            continue;
+        for(len_t ir=0;ir<nr;ir++){
+            const real_t w=ablationRateWeights[ir*nShard+ip];
+            if(w>0)
+                Ypdot[ip]-=w*NGSRateInCell(ip, ir);
+        }
     }
 }
 
 
 /**
- * Deposition rate according to NGS formula from Parks TSDW presentation 2017,
+ * Ablation rate according to NGS formula from Parks TSDW presentation 2017,
  * including contribution from a kinetically treated species. The kinetically treated
  * species is taken into account by expressing the NGS formula in terms of the
  * heat flux and effective energy of the incomming electrons, and then calculating the
@@ -761,13 +784,16 @@ void SPIHandler::CalculateYpdotNGSParksTSDW(){
  */
 void SPIHandler::CalculateYpdotNGSParksTSDWKinetic(){
     for(len_t ip=0;ip<nShard;ip++){
-        if(YpPrevious[ip]>0 && irp[ip]<nr){
-            Ypdot[ip]=-NGSConstantFactor[ip]*pow(qtot[irp[ip]],1.0/3.0)*pow(Eeff[irp[ip]],7.0/6.0);
-        }else
-            Ypdot[ip]=0;
+        Ypdot[ip]=0;
+        if(!(YpPrevious[ip]>0))
+            continue;
+        for(len_t ir=0;ir<nr;ir++){
+            const real_t w=ablationRateWeights[ir*nShard+ip];
+            if(w>0)
+                Ypdot[ip]-=w*NGSKineticRateInCell(ip, ir);
+        }
     }
 }
-
 
 real_t SPIHandler::CalculateBFieldDampingJOREK(len_t ir){
     if(ir<rGrid->GetNr()){
@@ -778,6 +804,17 @@ real_t SPIHandler::CalculateBFieldDampingJOREK(len_t ir){
     }else{
         return 0.0;
     }
+}
+
+/**
+ * Damping factor of the ablation rate due to the magnetic field in radial
+ * cell ir (1 unless the JOREK model is used).
+ */
+real_t SPIHandler::BFieldDamping(len_t ir){
+    if(spi_magnetic_field_dependence_mode==OptionConstants::EQTERM_SPI_MAGNETIC_FIELD_DEPENDENCE_MODE_JOREK)
+        return CalculateBFieldDampingJOREK(ir);
+    else
+        return 1.0;
 }
 
 /**
@@ -833,74 +870,26 @@ void SPIHandler::CalculateAdiabaticHeatAbsorbtionRateMaxwellian(){
 }
 
 /**
- * Calculate a delta function averaged over the current time step (which gives a "box"-function) 
- * and grid cell volume (splits the "box" between the cells passed during the time step
+ * Calculate a delta function averaged over the current time step (which gives a "box"-function)
+ * and grid cell volume (splits the "box" between the cells passed during the time step).
  * Derivation available on github in SPIDeltaSoure.pdf
+ * The fraction of the time step that the shard spends in each cell is given
+ * by pathTimeFractions (CalculatePathTimeFractions).
  */
 void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource){
-    for(len_t ip=0;ip<nShard;ip++){
-
-        // Reset the deposition profile
+    for(len_t ip=0;ip<nShard;ip++)
         for(len_t ir=0;ir<nr;ir++)
-            timeAveragedDeltaSource[ir*nShard+ip]=0.0;
-
-        if(irp[ip] < nr){
-            // Find out if the shard has passed its turning point (where the radial coordinate goes from decreasing to increasing)
-            // If so, we split the averaging in two segments, before and after the turning point (where the analythical expression used for the averaging breaks down)
-            // We determine wether the turning point has been passed by checking if there is a sign change of the 
-            // projection of the direction vector for the shard motion on the gradient of the radial coordinate before and after the time step
-            rGrid->GetGradRCartesian(gradRCartesian,rCoordPNext[ip],thetaCoordPNext[ip],phiCoordPNext[ip]);
-            rGrid->GetGradRCartesian(gradRCartesianPrevious,rCoordPPrevious[ip],thetaCoordPPrevious[ip],phiCoordPPrevious[ip]);
-            bool turningPointPassed=((gradRCartesian[0]*(xp[3*ip]-xpPrevious[3*ip])+
-                gradRCartesian[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
-                gradRCartesian[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])) *
-                (gradRCartesianPrevious[0]*(xp[3*ip]-xpPrevious[3*ip])+
-                gradRCartesianPrevious[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
-                gradRCartesianPrevious[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])))<0;
-
-            // Radial intervals passed by the shard during the time step
-            real_t rSourceMin[2], rSourceMax[2];
-            len_t nSplit=1;
-            if(turningPointPassed){
-                real_t rCoordPClosestApproach=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
-                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPClosestApproach);
-                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPClosestApproach);
-                rSourceMin[1]=min(rCoordPClosestApproach,rCoordPNext[ip]);
-                rSourceMax[1]=max(rCoordPClosestApproach,rCoordPNext[ip]);
-                nSplit=2;
-            }else{
-                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPNext[ip]);
-                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPNext[ip]);
-            }
-
-            // Each segment contributes in proportion to its length, so that
-            // the profile is normalised over the whole path
-            real_t pathLength=0;
-            for(len_t iSplit=0;iSplit<nSplit;iSplit++)
-                pathLength+=rSourceMax[iSplit]-rSourceMin[iSplit];
-
-            if(pathLength>0){
-                for(len_t iSplit=0;iSplit<nSplit;iSplit++){
-                    for(len_t ir=0;ir<nr;ir++){
-                        if(!(rGrid->GetR_f(ir)>rSourceMax[iSplit] || rGrid->GetR_f(ir+1)<rSourceMin[iSplit])){
-                            timeAveragedDeltaSource[ir*nShard+ip]+=1.0/(rGrid->GetVpVol(ir)*VpVolNormFactor*pathLength)*
-                                                                 (min(rGrid->GetR_f(ir+1),rSourceMax[iSplit])-max(rGrid->GetR_f(ir),rSourceMin[iSplit]))/rGrid->GetDr(ir);
-                        }
-                    }
-                }
-            }else{
-                // No radial motion: the whole time step in the cell of the shard
-                timeAveragedDeltaSource[irp[ip]*nShard+ip]=1.0/(rGrid->GetVpVol(irp[ip])*VpVolNormFactor*rGrid->GetDr(irp[ip]));
-            }
-        }
-    }
+            timeAveragedDeltaSource[ir*nShard+ip]=pathTimeFractions[ir*nShard+ip]/
+                (rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir));
 }
 
 /**
- * Calculates a gaussian deposition profile with 1/e length scale equal to the shards' cloud radii
- * NOTE: not time averaged, so be careful with using time steps long enough to allow the shards 
- * to travel lengths comparable to the cloud radius! The fraction of the gaussian in each radial cell
- * is divided by the volume of the cell. Also, this profile is gaussian in the radial coordinate,
+ * Calculates a gaussian deposition profile with 1/e length scale equal to the shards' cloud radii.
+ * The profile is averaged over the path of the shard during the time step: it is a sum of
+ * gaussians centred on the mean radial coordinate of the path in each radial cell passed,
+ * weighted by the fraction of the time step spent in each cell (normalised to the time spent
+ * inside the plasma). The fraction of each gaussian in a radial cell is divided by
+ * the volume of the cell. NOTE: this profile is gaussian in the radial coordinate,
  * not a 2D-gaussian in the poloidal plane!
  */
 void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative){
@@ -914,15 +903,32 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *wi
         return -u*exp(-u*u)/(sqrt(M_PI)*w);
     };
     for(len_t ip=0;ip<nShard;ip++){
-        const real_t rc=rCoordPNext[ip];
         for(len_t ir=0;ir<nr;ir++){
-            const real_t a=rGrid->GetR_f(ir), b=rGrid->GetR_f(ir+1);
-            const real_t V=rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir);
-            gaussianSource[ir*nShard+ip]=((erf((b-rc)/rCld[ip])-erf((a-rc)/rCld[ip]))/2+
-                                          (erf((-a-rc)/rCld[ip])-erf((-b-rc)/rCld[ip]))/2)/V;  //second term: contribution on the "other" side of the magnetic axis
+            gaussianSource[ir*nShard+ip]=0;
             if(widthDerivative!=nullptr)
-                widthDerivative[ir*nShard+ip]=(dErfdw(b,rc,rCld[ip])-dErfdw(a,rc,rCld[ip])+
-                                               dErfdw(-a,rc,rCld[ip])-dErfdw(-b,rc,rCld[ip]))/V;
+                widthDerivative[ir*nShard+ip]=0;
+        }
+
+        real_t wTot=0;
+        for(len_t ic=0;ic<nr;ic++)
+            wTot+=pathTimeFractions[ic*nShard+ip];
+        if(wTot<=0)
+            continue;
+
+        for(len_t ic=0;ic<nr;ic++){
+            const real_t w=pathTimeFractions[ic*nShard+ip]/wTot;
+            if(w<=0)
+                continue;
+            const real_t rc=pathCentres[ic*nShard+ip];
+            for(len_t ir=0;ir<nr;ir++){
+                const real_t a=rGrid->GetR_f(ir), b=rGrid->GetR_f(ir+1);
+                const real_t V=rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir);
+                gaussianSource[ir*nShard+ip]+=w*((erf((b-rc)/rCld[ip])-erf((a-rc)/rCld[ip]))/2+
+                                              (erf((-a-rc)/rCld[ip])-erf((-b-rc)/rCld[ip]))/2)/V;  //second term: contribution on the "other" side of the magnetic axis
+                if(widthDerivative!=nullptr)
+                    widthDerivative[ir*nShard+ip]+=w*(dErfdw(b,rc,rCld[ip])-dErfdw(a,rc,rCld[ip])+
+                                                    dErfdw(-a,rc,rCld[ip])-dErfdw(-b,rc,rCld[ip]))/V;
+            }
         }
     }
 }
@@ -953,6 +959,86 @@ void SPIHandler::CalculateIrp(){
             }
             irp[ip]=nr;
         }
+    }
+}
+
+/**
+ * Calculate the fraction of the time step that each shard spends in each
+ * radial cell, assuming that the shard moves through the radial coordinate at
+ * a constant rate (as for the time averaged delta function deposition). If the
+ * shard passes its point of closest approach to the magnetic axis during the
+ * step, the path is split there. The time spent outside the plasma has no
+ * weight. As for the deposition, the shards only ablate in a time step if they
+ * end it inside the plasma. The mean radial coordinate of the path in each
+ * cell (pathCentres) is used to centre the gaussian deposition kernels.
+ *
+ * With LOCAL_LAST_FLUX_TUBE deposition, the material ablated in a time step
+ * is deposited in the cell behind the shard, and the shard is assumed to
+ * ablate in plasma not yet reached by its own material: the ablation rate is
+ * then evaluated in the cell in which the shard ends the time step
+ * (ablationRateWeights), while the deposition is distributed over the path.
+ */
+void SPIHandler::CalculatePathTimeFractions(){
+    for(len_t ip=0;ip<nShard;ip++){
+        for(len_t ir=0;ir<nr;ir++){
+            pathTimeFractions[ir*nShard+ip]=0;
+            ablationRateWeights[ir*nShard+ip]=0;
+            pathCentres[ir*nShard+ip]=rCoordPNext[ip];
+        }
+        if(irp[ip]>=nr)
+            continue;
+        if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE)
+            ablationRateWeights[irp[ip]*nShard+ip]=1;
+
+        const real_t r0=rCoordPPrevious[ip], r1=rCoordPNext[ip];
+
+        // Has the shard passed its turning point, where the radial coordinate
+        // goes from decreasing to increasing? This is the case if the projection
+        // of the direction of motion on the gradient of the radial coordinate
+        // changes sign during the step.
+        real_t g0[3], g1[3], d0=0, d1=0;
+        rGrid->GetGradRCartesian(g1,rCoordPNext[ip],thetaCoordPNext[ip],phiCoordPNext[ip]);
+        rGrid->GetGradRCartesian(g0,rCoordPPrevious[ip],thetaCoordPPrevious[ip],phiCoordPPrevious[ip]);
+        for(len_t k=0;k<3;k++){
+            d0+=g0[k]*(xp[3*ip+k]-xpPrevious[3*ip+k]);
+            d1+=g1[k]*(xp[3*ip+k]-xpPrevious[3*ip+k]);
+        }
+        real_t seg[2][2];
+        len_t nSeg=1;
+        if(d0*d1<0){
+            const real_t rm=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
+            seg[0][0]=min(r0,rm); seg[0][1]=max(r0,rm);
+            seg[1][0]=min(rm,r1); seg[1][1]=max(rm,r1);
+            nSeg=2;
+        }else{
+            seg[0][0]=min(r0,r1); seg[0][1]=max(r0,r1);
+        }
+        real_t L=0;
+        for(len_t k=0;k<nSeg;k++)
+            L+=seg[k][1]-seg[k][0];
+
+        // No radial motion: the whole step in the cell of the shard
+        if(L<=0)
+            pathTimeFractions[irp[ip]*nShard+ip]=1;
+        else
+            for(len_t ir=0;ir<nr;ir++){
+                const real_t a=rGrid->GetR_f(ir), b=rGrid->GetR_f(ir+1);
+                real_t len=0, moment=0;
+                for(len_t k=0;k<nSeg;k++){
+                    const real_t lo=max(a,seg[k][0]), hi=min(b,seg[k][1]);
+                    if(hi>lo){
+                        len+=hi-lo;
+                        moment+=(hi-lo)*(hi+lo)/2;
+                    }
+                }
+                pathTimeFractions[ir*nShard+ip]=len/L;
+                if(len>0)
+                    pathCentres[ir*nShard+ip]=moment/len;
+            }
+
+        if(spi_deposition_mode!=OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE)
+            for(len_t ir=0;ir<nr;ir++)
+                ablationRateWeights[ir*nShard+ip]=pathTimeFractions[ir*nShard+ip];
     }
 }
 
@@ -1082,20 +1168,24 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRate(FVM::Matrix *jac, len_t 
  * scaleFactor: Used to move terms between LHS and RHS
  */
 bool SPIHandler::setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scaleFactor){
+    if(derivId!=id_Tcold && derivId!=id_ncold)
+        return false;
+
     bool jacIsSet=false;
-    if(derivId==id_Tcold){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*5.0/3.0*Ypdot[ip]/Tcold[irp[ip]]);
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_ncold){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/ncold[irp[ip]]);
-                jacIsSet=true;
-            }
+    for(len_t ip=0;ip<nShard;ip++){
+        if(!(YpPrevious[ip]>0))
+            continue;
+        for(len_t ir=0;ir<nr;ir++){
+            const real_t w=ablationRateWeights[ir*nShard+ip];
+            if(w<=0)
+                continue;
+            // Contribution from radial cell ir to the ablation rate
+            const real_t term=-w*NGSRateInCell(ip, ir);
+            if(derivId==id_Tcold)
+                jac->SetElement(ip,ir, scaleFactor*5.0/3.0*term/Tcold[ir]);
+            else
+                jac->SetElement(ip,ir, scaleFactor*1.0/3.0*term/ncold[ir]);
+            jacIsSet=true;
         }
     }
     return jacIsSet;
@@ -1111,49 +1201,36 @@ bool SPIHandler::setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scal
  * scaleFactor: Used to move terms between LHS and RHS
  */
 bool SPIHandler::setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor){
-    // The ablation rate is proportional to qtot^(1/3) with qtot = qcold + qhot/4
+    if(derivId!=id_Tcold && derivId!=id_ncold && derivId!=id_Whot && derivId!=id_qhot &&
+       derivId!=id_ntot && derivId!=id_Wcold)
+        return false;
+
     bool jacIsSet=false;
-    if(derivId==id_Tcold){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){        		
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*3.0/2.0*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/Tcold[irp[ip]]);
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_ncold){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/ncold[irp[ip]]);
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_Whot){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*7.0/6.0*Ypdot[ip]/(Whot[irp[ip]]+Wcold[irp[ip]]));
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_qhot){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]/4.0);
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_ntot){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], -scaleFactor*7.0/6.0*Ypdot[ip]/ntot[irp[ip]]);
-                jacIsSet=true;
-            }
-        }
-    }else if(derivId==id_Wcold){
-        for(len_t ip=0;ip<nShard;ip++){
-            if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*7.0/6.0*Ypdot[ip]/(Whot[irp[ip]]+Wcold[irp[ip]]));
-                jacIsSet=true;
-            }
+    for(len_t ip=0;ip<nShard;ip++){
+        if(!(YpPrevious[ip]>0))
+            continue;
+        for(len_t ir=0;ir<nr;ir++){
+            const real_t w=ablationRateWeights[ir*nShard+ip];
+            if(w<=0)
+                continue;
+            // Contribution from radial cell ir to the ablation rate, which is
+            // proportional to qtot^(1/3) Eeff^(7/6), with qtot = qcold + qhot/4
+            // and Eeff = 4/3 (Wcold+Whot)/ntot
+            const real_t term=-w*NGSKineticRateInCell(ip, ir);
+            const real_t qcold=qtot[ir]-qhot[ir]/4.0;
+            real_t d;
+            if(derivId==id_Tcold)
+                d=1.0/3.0*term/qtot[ir]*3.0/2.0*qcold/Tcold[ir];
+            else if(derivId==id_ncold)
+                d=1.0/3.0*term/qtot[ir]*qcold/ncold[ir];
+            else if(derivId==id_qhot)
+                d=1.0/3.0*term/qtot[ir]/4.0;
+            else if(derivId==id_ntot)
+                d=-7.0/6.0*term/ntot[ir];
+            else    // Whot or Wcold
+                d=7.0/6.0*term/(Whot[ir]+Wcold[ir]);
+            jac->SetElement(ip,ir, scaleFactor*d);
+            jacIsSet=true;
         }
     }
     return jacIsSet;

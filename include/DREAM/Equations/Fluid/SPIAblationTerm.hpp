@@ -25,7 +25,10 @@ namespace DREAM {
         ~SPIAblationTerm(){}
         
         virtual len_t GetNumberOfNonZerosPerRow() const { return 1; }
-        virtual len_t GetNumberOfNonZerosPerRow_jac() const { return 3; }   /* One each for Tcold, ncold and rp */
+        // The ablation rate depends on the plasma in every radial cell that the
+        // shard crosses during the time step (up to six unknowns per cell with
+        // the kinetic ablation), and on the shard size
+        virtual len_t GetNumberOfNonZerosPerRow_jac() const { return 6*SPI->GetNr()+1; }
         virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override;
 
         virtual bool SetJacobianBlock(const len_t, const len_t, FVM::Matrix*, const real_t*) override;
