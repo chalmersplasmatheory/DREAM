@@ -852,10 +852,12 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
                        (xp[3*ip+1]-xpPrevious[3*ip+1])*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                        (xp[3*ip+2]-xpPrevious[3*ip+2])*(xp[3*ip+2]-xpPrevious[3*ip+2]));
                        
-            // If distP is zero (or at least very small), perhaps because some shards have not started to move yet
-            // it is not suitable to use as a length scale to set the tolerance
+            // If distP is zero (or at least very small), perhaps because some shards have not started to move yet,
+            // or because the positions differ only by round-off (e.g. after two half time steps instead of one),
+            // it is not suitable to use as a length scale to set the tolerance (which could then be below
+            // round-off, so that the coordinate transformation never converges)
             // Here we instead use a hardcoded length scale of 1 cm
-            if(distP<1e-20)
+            if(distP<1e-6)
             	distP=0.01;
             	
             if(newStep)
