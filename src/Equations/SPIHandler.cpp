@@ -303,7 +303,11 @@ void SPIHandler::AllocateQuantities(){
         stepStartValid[k] = false;
         stepStartData[k] = new real_t[StepStartFingerprintSize() + 9*nShard + N_START_PROFILES*nr];
         stepStartShift[k] = new int_t[nShard];
+        stepStartCarriedShift[k] = new int_t[nShard];
     }
+    carriedShift = new int_t[nShard];
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = 0;
     stepStartNext = 0;
 }
 
@@ -354,8 +358,10 @@ void SPIHandler::DeallocateQuantities(){
     for (len_t k = 0; k < N_STEP_STARTS; k++) {
         delete [] stepStartData[k];
         delete [] stepStartShift[k];
+        delete [] stepStartCarriedShift[k];
         stepStartData[k] = nullptr;
         stepStartShift[k] = nullptr;
+        stepStartCarriedShift[k] = nullptr;
         stepStartValid[k] = false;
     }
 }
@@ -414,6 +420,8 @@ bool SPIHandler::RestoreStepStart(const real_t tStart, const real_t tEnd) {
         if (spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_ANALYTICAL)
             for (len_t ip = 0; ip < nShard; ip++)
                 nbrShiftGridCell[ip] = stepStartShift[k][ip];
+        for (len_t ip = 0; ip < nShard; ip++)
+            carriedShift[ip] = stepStartCarriedShift[k][ip];
 
         v += 9*nShard;
         for (len_t i = 0; i < N_START_PROFILES*nr; i++)
@@ -444,6 +452,8 @@ bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
         const real_t *v = stepStartData[k] + nf + 9*nShard;
         for (len_t i = 0; i < N_START_PROFILES*nr; i++)
             startProfiles[i] = v[i];
+        for (len_t ip = 0; ip < nShard; ip++)
+            carriedShift[ip] = stepStartCarriedShift[k][ip];
 
         return true;
     }
@@ -452,11 +462,43 @@ bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
 }
 
 /**
+ * Use the drift of the step from time tStart to tEnd, if it is kept, in
+ * the output and as the shift carried to the next step. The adaptive time
+ * stepper calls this after accepting a solution. When it keeps the
+ * solution after two half steps (or the extrapolated solution), whose last
+ * step is the second half step, the terms have been rebuilt with the kept
+ * solution, which restores the values of the single step over the same
+ * interval.
+ *
+ * tStart: Time of the solution which the step starts from.
+ * tEnd:   Time at the end of the step.
+ */
+void SPIHandler::UseStepState(const real_t tStart, const real_t tEnd) {
+    for (len_t k = 0; k < N_STEP_STARTS; k++) {
+        if (!stepStartValid[k] || stepStartTime[k] != tStart || stepEndTime[k] != tEnd)
+            continue;
+
+        const real_t *v = stepStartData[k] + StepStartFingerprintSize();
+        for (len_t ip = 0; ip < nShard; ip++) {
+            shift_store[ip]              = v[6*nShard+ip];
+            shift_store_major_radius[ip] = v[7*nShard+ip];
+            nbrShiftGridCell[ip]         = stepStartShift[k][ip];
+        }
+        return;
+    }
+}
+
+/**
  * Evaluate the plasma quantities at the solution the current time step
  * starts from. This is done in the first iteration of the first step from
  * that solution, where the unknowns still hold it.
  */
 void SPIHandler::EvaluateStartProfiles() {
+    // The drift shift at this point is that of the step which ended at
+    // the solution the current step starts from
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = nbrShiftGridCell[ip];
+
     for (len_t ir = 0; ir < nr; ir++) {
         sigmaStart[ir] = rf->GetElectricConductivity(ir);
         tauEEStart[ir] = rf->GetElectronCollisionTimeThermal(ir);
@@ -528,6 +570,7 @@ void SPIHandler::StoreStepStart(const real_t tStart, const real_t tEnd) {
         v[7*nShard+ip] = shift_store_major_radius[ip];
         v[8*nShard+ip] = plasmoidAbsorbtionFactor[ip];
         stepStartShift[k][ip] = nbrShiftGridCell[ip];
+        stepStartCarriedShift[k][ip] = carriedShift[ip];
     }
     v += 9*nShard;
     for (len_t i = 0; i < N_START_PROFILES*nr; i++)
@@ -913,6 +956,9 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
             // should be negative if the shift is towards smaller radii, while nbrShiftGridCellPrescribed 
             // is always positive
             for(len_t ip=0;ip<nShard;ip++){
+                // A shard moving outwards keeps the shift it had after the
+                // previous step
+                nbrShiftGridCell[ip] = carriedShift[ip];
                 if(cosThetaDrift[ip]<0){// Is the radial projection of the drift negative?
                     nbrShiftGridCell[ip] = std::abs((int_t)irp[ip]-nbrShiftGridCellPrescribed[ip])-(int_t)irp[ip];
                     
