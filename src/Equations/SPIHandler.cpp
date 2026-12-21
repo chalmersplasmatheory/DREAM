@@ -284,6 +284,9 @@ void SPIHandler::AllocateQuantities(){
 	for (len_t ip = 0; ip < nShard; ip++) {
 		nbrShiftGridCell[ip] = 0;
 		shift_store[ip] = 0;
+		// All heat flowing into the cloud is absorbed, unless the
+		// analytical drift model gives the fraction absorbed by the plasmoid
+		plasmoidAbsorbtionFactor[ip] = 1;
 	}
 }
 
