@@ -909,7 +909,8 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
 void SPIHandler::CalculateIrp(){
     for(len_t ip=0;ip<nShard;ip++){
         for(len_t ir=0; ir<nr;ir++){
-            if(rCoordPNext[ip]<rGrid->GetR_f(ir+1) && rCoordPNext[ip]>rGrid->GetR_f(ir)){
+            // A shard on a cell face belongs to the outer cell (on the axis, to the innermost)
+            if(rCoordPNext[ip]<rGrid->GetR_f(ir+1) && rCoordPNext[ip]>=rGrid->GetR_f(ir)){
                 irp[ip]=ir;
                 break;
             }
@@ -926,7 +927,7 @@ void SPIHandler::CalculateIrp(){
 */
 int_t SPIHandler::CalculateDriftIrp(len_t ip, real_t radius) {
     for(len_t ir=0; ir<nr;ir++)
-        if ((std::abs(radius) < rGrid->GetR_f(ir+1)) && (std::abs(radius) > rGrid->GetR_f(ir)))
+        if ((std::abs(radius) < rGrid->GetR_f(ir+1)) && (std::abs(radius) >= rGrid->GetR_f(ir)))
             return (int_t)ir - (int_t)this->irp[ip];
 
     return nr;
