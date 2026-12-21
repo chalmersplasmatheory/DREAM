@@ -43,10 +43,6 @@ namespace DREAM{
 
         real_t *gradRCartesian=nullptr;
         real_t *gradRCartesianPrevious=nullptr;
-        real_t rCoordPClosestApproach;
-        len_t nSplit=1;
-        len_t iSplit=0;
-        bool turningPointPassed;
 
         len_t id_ncold;
         len_t id_ni;
@@ -139,8 +135,6 @@ namespace DREAM{
         real_t CalculateBFieldDampingJOREK(len_t ir);
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
-        real_t rSourceMax; 
-        real_t rSourceMin;
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
         void CalculateGaussianSourceLocal(real_t *gaussianSource);
         real_t CalculateRDotDepositionLocal(len_t ir);

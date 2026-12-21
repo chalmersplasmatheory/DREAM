@@ -840,47 +840,48 @@ void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDelta
 
         if(irp[ip] < nr){
             // Find out if the shard has passed its turning point (where the radial coordinate goes from decreasing to increasing)
-            // If so, we split the averaging in two steps, before and after the turning point (where the analythical expression used for the averaging breaks down)
+            // If so, we split the averaging in two segments, before and after the turning point (where the analythical expression used for the averaging breaks down)
             // We determine wether the turning point has been passed by checking if there is a sign change of the 
             // projection of the direction vector for the shard motion on the gradient of the radial coordinate before and after the time step
-            nSplit=1;
-            iSplit=0;
-            turningPointPassed=false;
             rGrid->GetGradRCartesian(gradRCartesian,rCoordPNext[ip],thetaCoordPNext[ip],phiCoordPNext[ip]);
             rGrid->GetGradRCartesian(gradRCartesianPrevious,rCoordPPrevious[ip],thetaCoordPPrevious[ip],phiCoordPPrevious[ip]);
-            turningPointPassed=((gradRCartesian[0]*(xp[3*ip]-xpPrevious[3*ip])+
+            bool turningPointPassed=((gradRCartesian[0]*(xp[3*ip]-xpPrevious[3*ip])+
                 gradRCartesian[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                 gradRCartesian[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])) *
                 (gradRCartesianPrevious[0]*(xp[3*ip]-xpPrevious[3*ip])+
                 gradRCartesianPrevious[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                 gradRCartesianPrevious[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])))<0;
 
-            while(iSplit<nSplit){
-                if(turningPointPassed){
-                    if(iSplit==1){
-                        nSplit=2;
-                        rCoordPClosestApproach=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
-                        rSourceMax=max(rCoordPPrevious[ip],rCoordPClosestApproach); 
-                        rSourceMin=min(rCoordPPrevious[ip],rCoordPClosestApproach);
-                    }else{
-                        rSourceMax=max(rCoordPClosestApproach,rCoordPNext[ip]); 
-                        rSourceMin=min(rCoordPClosestApproach,rCoordPNext[ip]);
+            // Radial intervals passed by the shard during the time step
+            real_t rSourceMin[2], rSourceMax[2];
+            len_t nSplit=1;
+            if(turningPointPassed){
+                real_t rCoordPClosestApproach=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
+                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPClosestApproach);
+                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPClosestApproach);
+                rSourceMin[1]=min(rCoordPClosestApproach,rCoordPNext[ip]);
+                rSourceMax[1]=max(rCoordPClosestApproach,rCoordPNext[ip]);
+                nSplit=2;
+            }else{
+                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPNext[ip]);
+                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPNext[ip]);
+            }
+
+            // Each segment contributes in proportion to its length, so that
+            // the profile is normalised over the whole path
+            real_t pathLength=0;
+            for(len_t iSplit=0;iSplit<nSplit;iSplit++)
+                pathLength+=rSourceMax[iSplit]-rSourceMin[iSplit];
+
+            if(pathLength>0){
+                for(len_t iSplit=0;iSplit<nSplit;iSplit++){
+                    for(len_t ir=0;ir<nr;ir++){
+                        if(!(rGrid->GetR_f(ir)>rSourceMax[iSplit] || rGrid->GetR_f(ir+1)<rSourceMin[iSplit])){
+                            timeAveragedDeltaSource[ir*nShard+ip]+=1.0/(rGrid->GetVpVol(ir)*VpVolNormFactor*pathLength)*
+                                                                 (min(rGrid->GetR_f(ir+1),rSourceMax[iSplit])-max(rGrid->GetR_f(ir),rSourceMin[iSplit]))/rGrid->GetDr(ir);
+                        }
                     }
-                }else{
-                    rSourceMax=max(rCoordPPrevious[ip],rCoordPNext[ip]); 
-                    rSourceMin=min(rCoordPPrevious[ip],rCoordPNext[ip]);
                 }
-		        if(rSourceMax!=rSourceMin){
-                	for(len_t ir=0;ir<nr;ir++){
-      
-                    	if(!(rGrid->GetR_f(ir)>rSourceMax || rGrid->GetR_f(ir+1)<rSourceMin)){
-		                    timeAveragedDeltaSource[ir*nShard+ip]+=1.0/(rGrid->GetVpVol(ir)*VpVolNormFactor*(rSourceMax-rSourceMin))*
-		                                                         (min(rGrid->GetR_f(ir+1),rSourceMax)-max(rGrid->GetR_f(ir),rSourceMin))/rGrid->GetDr(ir); 
-                                              
-		                }
-		            }
-                }
-                iSplit++;
             }
         }
     }
