@@ -882,6 +882,9 @@ void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDelta
                         }
                     }
                 }
+            }else{
+                // No radial motion: the whole time step in the cell of the shard
+                timeAveragedDeltaSource[irp[ip]*nShard+ip]=1.0/(rGrid->GetVpVol(irp[ip])*VpVolNormFactor*rGrid->GetDr(irp[ip]));
             }
         }
     }
