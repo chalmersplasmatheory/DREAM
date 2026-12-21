@@ -1145,7 +1145,7 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
                         // Account for shifted re-deposition
                         if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
                             jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                        else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
+                        else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
                             jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                     
                         jac->SetElement(ir,ip,jacEl);
@@ -1164,7 +1164,7 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
                     // Account for shifted re-deposition
                     if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
                         jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
+                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
                         jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                 
                     jac->SetElement(ir,irp[ip],jacEl);
@@ -1182,7 +1182,7 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
                     // Account for shifted re-deposition
                     if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
                         jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
+                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
                         jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                 
                     jac->SetElement(ir,irp[ip],jacEl);
