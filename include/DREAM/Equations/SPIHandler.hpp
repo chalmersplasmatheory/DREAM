@@ -150,6 +150,23 @@ namespace DREAM{
         bool RestoreStepStart(const real_t, const real_t);
         void StoreStepStart(const real_t, const real_t);
 
+        // Plasma quantities at the solution a time step starts from, which
+        // the quantities evaluated once per time step depend on: electric
+        // conductivity, thermal electron collision time, total ion density,
+        // and (with kinetic ablation) total heat flux and effective energy
+        // of the incoming electrons. They are evaluated in the first
+        // iteration of the first step from a solution, and kept with the
+        // quantities above. A later step from the same solution (e.g. the
+        // full step of the adaptive time stepper, whose iterations start
+        // from another estimate of the solution) uses the same values.
+        static const len_t N_START_PROFILES = 5;
+        real_t *startProfiles=nullptr;
+        real_t *sigmaStart=nullptr, *tauEEStart=nullptr, *niTotStart=nullptr;
+        real_t *qtotStart=nullptr, *EeffStart=nullptr;
+        bool RestoreStartProfiles(const real_t);
+        void EvaluateStartProfiles();
+        void CalculateYpdotPrevious();
+
         void CalculateYpdotNGSParksTSDW();
         void CalculateYpdotNGSParksTSDWKinetic();
         real_t CalculateBFieldDampingJOREK(len_t ir);
