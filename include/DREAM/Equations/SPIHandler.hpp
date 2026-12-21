@@ -101,6 +101,13 @@ namespace DREAM{
         real_t *lambda=nullptr;
         real_t *NGSConstantFactor=nullptr;
         int_t *nbrShiftGridCell=nullptr;
+        // Heat absorbed by one shard in each radial cell before the shift (work array)
+        real_t *heatAbsorbedShard=nullptr;
+        // Work arrays for the jacobian of the heat absorption: the radial
+        // cells passed by a shard, and the derivative of the path averaged
+        // heat flux into the cloud with respect to the unknown in each
+        len_t *passedCells=nullptr;
+        real_t *passedHeatFluxDerivative=nullptr;
         int_t *nbrShiftGridCellPrescribed=nullptr;
         real_t *shift_store=nullptr;
         real_t *shift_store_major_radius=nullptr;
@@ -146,6 +153,9 @@ namespace DREAM{
         real_t BFieldDamping(len_t ir);
         real_t NGSRateInCell(len_t ip, len_t ir);
         real_t NGSKineticRateInCell(len_t ip, len_t ir);
+        real_t HeatFluxIntoCloud(len_t ip, len_t ir);
+        real_t PathAveragedHeatFlux(len_t ip);
+        real_t ShiftedHeat(len_t ip, len_t ir, const real_t *src);
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);

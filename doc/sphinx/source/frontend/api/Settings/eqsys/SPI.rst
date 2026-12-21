@@ -121,14 +121,14 @@ The available heat absorbtion modes are
 |                                                   | is subtracted from the background plasma as a delta function    |
 |                                                   | source around each shard, where :math:`r_\mathrm{cld}` is the   |
 |                                                   | radius of the neutral cloud (no additional sink for the         |
-|                                                   | ionization of the ablated material)                             |
+|                                                   | ionization of the ablated material). As for the deposition,     |
+|                                                   | the sink is averaged over the shard path during the time step.  |
 +---------------------------------------------------+-----------------------------------------------------------------+
 | ``HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN`` | Same as ``HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS`` but with a     |
 |                                                   | Gaussian-shaped sink, with 1/e-length scale equal               |
-|                                                   | to :math:`r_\mathrm{cld}`. NOTE: This kernel is not averaged    |
-|                                                   | over the time step, so it should be used with caution if the    |
-|                                                   | shards travel a longer distance than the radius of the          |
-|                                                   | neutral cloud during a single time step!                        |
+|                                                   | to :math:`r_\mathrm{cld}`. As for the deposition, the heat      |
+|                                                   | flux into the cloud and the kernel are averaged over the shard  |
+|                                                   | path during the time step.                                      |
 +---------------------------------------------------+-----------------------------------------------------------------+
 
 .. note::

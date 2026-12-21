@@ -253,6 +253,9 @@ void SPIHandler::AllocateQuantities(){
     ablationRateWeights = new real_t[nr*nShard];
     pathCentres = new real_t[nr*nShard];
     heatAbsorbtionRate = new real_t[nr];
+    heatAbsorbedShard = new real_t[nr];
+    passedCells = new len_t[nr];
+    passedHeatFluxDerivative = new real_t[nr];
     heatAbsorbtionProfilesAllShards = new real_t[nr*nShard];
     heatAbsorbtionProfilesWidthDerivative = new real_t[nr*nShard];
     rCoordPPrevious = new real_t[nShard];
@@ -307,6 +310,9 @@ void SPIHandler::DeallocateQuantities(){
     delete [] ablationRateWeights;
     delete [] pathCentres;
     delete [] heatAbsorbtionRate;
+    delete [] heatAbsorbedShard;
+    delete [] passedCells;
+    delete [] passedHeatFluxDerivative;
     delete [] heatAbsorbtionProfilesAllShards;
     delete [] heatAbsorbtionProfilesWidthDerivative;
     delete [] rCoordPPrevious;
@@ -844,28 +850,69 @@ real_t *SPIHandler::CalculateDepositionRate(real_t *SPIMolarFraction){
 }
 
 /**
- * Calculate the total heat flux going into the pellet cloud assuming Maxwellian distribution for the insident electrons
+ * Heat flux going into the cloud of shard ip, from the (Maxwellian) cold
+ * electrons in radial cell ir.
+ * Dividing by exp(1.8) is an approximate way to account for the sheath potential
+ * damping of the absorbed heat flux (see e.g. Parks et al PoP 2000,
+ * https://doi.org/10.1063/1.874052)
+ */
+real_t SPIHandler::HeatFluxIntoCloud(len_t ip, len_t ir){
+    return plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[ir]*sqrt(8.0*Constants::ec*Tcold[ir]/(M_PI*Constants::me))*Constants::ec*Tcold[ir]/exp(1.8);
+}
+
+/**
+ * Heat flux into the cloud of shard ip averaged over its path during the time
+ * step, weighted by the fraction of the time step spent in each radial cell
+ * (used with the gaussian kernel).
+ */
+real_t SPIHandler::PathAveragedHeatFlux(len_t ip){
+    real_t H=0;
+    for(len_t c=0;c<nr;c++)
+        if(pathTimeFractions[c*nShard+ip]>0)
+            H+=pathTimeFractions[c*nShard+ip]*HeatFluxIntoCloud(ip, c);
+    return H;
+}
+
+/**
+ * Heat which shard ip re-deposits (due to the drift) in radial cell ir, from the
+ * heat absorbed in each radial cell given in src (per unit volume): src
+ * shifted by nbrShiftGridCell grid cells, conserving the total.
+ */
+real_t SPIHandler::ShiftedHeat(len_t ip, len_t ir, const real_t *src){
+    const int_t j=(int_t)ir-nbrShiftGridCell[ip];
+    if(j<0 || j>=(int_t)nr)
+        return 0;
+    return rGrid->GetVpVol(j)*rGrid->GetDr(j)*src[j]/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir));
+}
+
+/**
+ * Calculate the total heat flux going into the pellet cloud assuming Maxwellian distribution for the insident electrons.
+ * With the time averaged delta function deposition, the heat is absorbed in
+ * each radial cell that the shard passes during the time step, from the
+ * plasma in that cell. With the Gaussian deposition, the heat flux into the
+ * cloud is averaged over the cells passed, weighted by the fraction of the
+ * time step spent in each.
  */
 void SPIHandler::CalculateAdiabaticHeatAbsorbtionRateMaxwellian(){
-    for(len_t ir=0;ir<nr;ir++){
+    const bool gaussian = (spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN);
+    for(len_t ir=0;ir<nr;ir++)
         heatAbsorbtionRate[ir]=0;
-        for(len_t ip=0;ip<nShard;ip++){
-            if(YpPrevious[ip]>0 && irp[ip]<nr){
-                real_t heatAbsorbtionPrefactor = plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);// Dividing by exp(1.8) as an approximate way to account for the sheath potential damping of the absorbed heat flux (see e.g. Parks et al PoP 2000, https://doi.org/10.1063/1.874052)
-                
-                heatAbsorbtionRate[ir]+=-heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
-                
-                // Account for shifted re-deposition 
-                // NOTE: only strictly valid for delta function kernel (assumes deposition only on one side of r=0)
-                if(nbrShiftGridCell[ip]<0){
-                    if(ir<nr+nbrShiftGridCell[ip])
-                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol((int_t)ir-nbrShiftGridCell[ip])*rGrid->GetDr((int_t)ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[((int_t)ir-nbrShiftGridCell[ip])*nShard+ip];
-                }else if(nbrShiftGridCell[ip]>=0){
-                    if((int_t)ir>=nbrShiftGridCell[ip])
-                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                }     
-            }
+
+    for(len_t ip=0;ip<nShard;ip++){
+        if(!(YpPrevious[ip]>0 && irp[ip]<nr))
+            continue;
+
+        // Heat absorbed in each radial cell (per unit volume)
+        const real_t H=gaussian ? PathAveragedHeatFlux(ip) : 0;
+        for(len_t ir=0;ir<nr;ir++){
+            const real_t prof=heatAbsorbtionProfilesAllShards[ir*nShard+ip];
+            heatAbsorbedShard[ir] = (prof==0) ? 0 : prof*(gaussian ? H : HeatFluxIntoCloud(ip, ir));
         }
+
+        // Absorbed heat, and the part re-deposited after the drift
+        // NOTE: only strictly valid for delta function kernel (assumes deposition only on one side of r=0)
+        for(len_t ir=0;ir<nr;ir++)
+            heatAbsorbtionRate[ir]+=-heatAbsorbedShard[ir]+heatReDepositionFactorDrift[ip]*ShiftedHeat(ip, ir, heatAbsorbedShard);
     }
 }
 
@@ -1278,72 +1325,72 @@ bool SPIHandler::setJacobianDepositionRateDensCons(FVM::Matrix *jac,len_t derivI
  * scaleFactor: Used to move terms between LHS and RHS
  */
 bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *jac,len_t derivId, real_t scaleFactor){
+    const bool dYp = (derivId==id_Yp && spi_cloud_radius_mode==OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_SELFCONSISTENT);
+    if(!dYp && derivId!=id_Tcold && derivId!=id_ncold)
+        return false;
+
+    const bool gaussian = (spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN);
     bool jacIsSet=false;
-    if(derivId==id_Yp){
-        if(spi_cloud_radius_mode==OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_SELFCONSISTENT){
-            for(len_t ir=0;ir<nr;ir++){
-                for(len_t ip=0;ip<nShard;ip++){
-                    if(YpPrevious[ip]>0 && irp[ip]<nr){
-                        real_t prefactor = -scaleFactor*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);
-                        // Derivative of the heat flux into the cloud (proportional
-                        // to rCld^2), and, with the gaussian kernel, of the profile
-                        // through its width
-                        const real_t drCld=(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN) ? CloudRadiusDerivative(ip) : 0;
-                        auto dProfile = [&](len_t j) -> real_t {
-                            real_t d=6.0/5.0/Yp[ip]*heatAbsorbtionProfilesAllShards[j*nShard+ip];
-                            if(drCld!=0)
-                                d+=heatAbsorbtionProfilesWidthDerivative[j*nShard+ip]*drCld;
-                            return d;
-                        };
-                        real_t jacEl = prefactor*dProfile(ir);
-                        
-                        // Account for shifted re-deposition
-                        if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*dProfile(ir-nbrShiftGridCell[ip]);
-                        else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
-                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*dProfile(ir-nbrShiftGridCell[ip]);
-                    
-                        jac->SetElement(ir,ip,jacEl);
-                        jacIsSet=true;
-                    }
+    for(len_t ip=0;ip<nShard;ip++){
+        if(!(YpPrevious[ip]>0 && irp[ip]<nr))
+            continue;
+
+        // The heat flux into the cloud in cell c, h(c), is proportional to
+        // ncold*Tcold^(3/2) and (with the self-consistent cloud radius) to Yp^(6/5)
+        auto dh = [&](len_t c) -> real_t {
+            const real_t h=HeatFluxIntoCloud(ip, c);
+            if(derivId==id_Tcold) return 3.0/2.0*h/Tcold[c];
+            else if(derivId==id_ncold) return h/ncold[c];
+            else return 6.0/5.0*h/Yp[ip];
+        };
+        // With the gaussian kernel, the heat flux into the cloud is averaged
+        // over the cells passed, H = sum_c w(c) h(c): the cells passed and
+        // w(c) dh(c), and, with respect to Yp, dH. With a self-consistent
+        // cloud radius, the profile also depends on Yp through its width.
+        len_t nPassed=0;
+        real_t H=0, dH=0, drCld=0;
+        if(gaussian){
+            for(len_t c=0;c<nr;c++){
+                const real_t w=pathTimeFractions[c*nShard+ip];
+                if(w>0){
+                    passedCells[nPassed]=c;
+                    passedHeatFluxDerivative[nPassed]=w*dh(c);
+                    nPassed++;
                 }
+            }
+            if(dYp){
+                H=PathAveragedHeatFlux(ip);
+                for(len_t k=0;k<nPassed;k++)
+                    dH+=passedHeatFluxDerivative[k];
+                drCld=CloudRadiusDerivative(ip);
             }
         }
-    }else if(derivId==id_Tcold){
+        // Derivative of the heat absorbed in cell j (heatAbsorbedShard[j]) with
+        // respect to the unknowns (or to Yp of the shard), times factor, added
+        // to row ir
+        auto addAbsorbed = [&](len_t ir, len_t j, real_t factor) {
+            const real_t prof=heatAbsorbtionProfilesAllShards[j*nShard+ip];
+            const real_t dProf=(drCld!=0) ? heatAbsorbtionProfilesWidthDerivative[j*nShard+ip]*drCld : 0;
+            if((prof==0 && dProf==0) || factor==0)
+                return;
+            if(dYp)
+                jac->SetElement(ir,ip, scaleFactor*factor*(gaussian ? prof*dH+dProf*H : prof*dh(j)));
+            else if(gaussian)
+                for(len_t k=0;k<nPassed;k++)
+                    jac->SetElement(ir,passedCells[k], scaleFactor*factor*prof*passedHeatFluxDerivative[k]);
+            else
+                jac->SetElement(ir,j, scaleFactor*factor*prof*dh(j));
+            jacIsSet=true;
+        };
+
+        const real_t redep=heatReDepositionFactorDrift[ip];
         for(len_t ir=0;ir<nr;ir++){
-            for(len_t ip=0;ip<nShard;ip++){
-                if(YpPrevious[ip]>0 && irp[ip]<nr){
-                    real_t prefactor = -scaleFactor*3.0/2.0*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec/exp(1.8);
-                    real_t jacEl = prefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
-                        
-                    // Account for shifted re-deposition
-                    if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                
-                    jac->SetElement(ir,irp[ip],jacEl);
-                    jacIsSet=true;
-                }
-            }
-        }
-    }else if(derivId==id_ncold){
-        for(len_t ir=0;ir<nr;ir++){
-            for(len_t ip=0;ip<nShard;ip++){
-                if(YpPrevious[ip]>0 && irp[ip]<nr){
-                    real_t prefactor = -scaleFactor*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);
-                    real_t jacEl = prefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
-                        
-                    // Account for shifted re-deposition
-                    if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                
-                    jac->SetElement(ir,irp[ip],jacEl);
-                    jacIsSet=true;
-                }
-            }
+            // Absorbed heat
+            addAbsorbed(ir, ir, -1.0);
+            // Re-deposited heat (as in ShiftedHeat)
+            const int_t j=(int_t)ir-nbrShiftGridCell[ip];
+            if(j>=0 && j<(int_t)nr)
+                addAbsorbed(ir, j, redep*rGrid->GetVpVol(j)*rGrid->GetDr(j)/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir)));
         }
     }
     return jacIsSet;
