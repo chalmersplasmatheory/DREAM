@@ -639,7 +639,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
 
     // Calculate deposition (if any)
     if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL || spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE){
-        CalculateTimeAveragedDeltaSourceLocal(depositionProfilesAllShards);
+        CalculateTimeAveragedDeltaSourceLocal(depositionProfilesAllShards, true);
         
     }else if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_GAUSSIAN){
         CalculateGaussianSourceLocal(depositionProfilesAllShards, depositionProfilesWidthDerivative);
@@ -730,7 +730,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
 
     // Calculate heat absorbtion
     if(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS){
-        CalculateTimeAveragedDeltaSourceLocal(heatAbsorbtionProfilesAllShards);
+        CalculateTimeAveragedDeltaSourceLocal(heatAbsorbtionProfilesAllShards, false);
         CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
     }else if(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN){
@@ -922,12 +922,25 @@ void SPIHandler::CalculateAdiabaticHeatAbsorbtionRateMaxwellian(){
  * Derivation available on github in SPIDeltaSoure.pdf
  * The fraction of the time step that the shard spends in each cell is given
  * by pathTimeFractions (CalculatePathTimeFractions).
+ *
+ * normaliseInPlasma: if true, the weights are normalised to the part of the
+ * time step spent inside the plasma, so that a shard entering the plasma
+ * during the step deposits all the material it ablates (used for the
+ * deposition). If false, the time spent outside the plasma keeps its weight
+ * (used for the heat absorption, as no heat is absorbed outside the plasma).
  */
-void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource){
-    for(len_t ip=0;ip<nShard;ip++)
+void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource, bool normaliseInPlasma){
+    for(len_t ip=0;ip<nShard;ip++){
+        real_t wTot=1;
+        if(normaliseInPlasma){
+            wTot=0;
+            for(len_t ir=0;ir<nr;ir++)
+                wTot+=pathTimeFractions[ir*nShard+ip];
+        }
         for(len_t ir=0;ir<nr;ir++)
-            timeAveragedDeltaSource[ir*nShard+ip]=pathTimeFractions[ir*nShard+ip]/
-                (rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir));
+            timeAveragedDeltaSource[ir*nShard+ip]=(wTot>0) ? pathTimeFractions[ir*nShard+ip]/
+                (wTot*rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir)) : 0;
+    }
 }
 
 /**

@@ -158,7 +158,7 @@ namespace DREAM{
         real_t ShiftedHeat(len_t ip, len_t ir, const real_t *src);
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
-        void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
+        void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource, bool normaliseInPlasma);
         void CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative);
         real_t CloudRadiusDerivative(len_t ip);
         real_t ShardVolumeFactor(real_t Y);
