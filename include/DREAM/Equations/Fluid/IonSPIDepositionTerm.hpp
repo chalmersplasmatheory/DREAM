@@ -17,6 +17,10 @@ namespace DREAM {
         real_t scaleFactor;
         real_t *weights;
         real_t *weightsCS;
+        // Derivatives of the weights with respect to T_cold and n_cold
+        // (non-zero only for the equilibrium charge state distribution)
+        real_t *dWeightsdT;
+        real_t *dWeightsdn;
         bool isAbl;
         OptionConstants::eqterm_spi_abl_ioniz_mode spi_abl_ioniz_mode;
 

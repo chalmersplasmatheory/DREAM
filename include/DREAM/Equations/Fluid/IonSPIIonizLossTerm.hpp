@@ -40,8 +40,11 @@ namespace DREAM {
         	IonSPIDepositionTerm::Rebuild(t,dt,unknowns);
         	len_t Nr=grid->GetNr();
         	for(len_t ir=0;ir<Nr;ir++)
-        		for(len_t iZ=0;iZ<Zion+1;iZ++)
+        		for(len_t iZ=0;iZ<Zion+1;iZ++){
         			weights[ir*(Zion+1)+iZ]*=EIonizTot[iZ];
+        			dWeightsdT[ir*(Zion+1)+iZ]*=EIonizTot[iZ];
+        			dWeightsdn[ir*(Zion+1)+iZ]*=EIonizTot[iZ];
+        		}
 		}
 
 
