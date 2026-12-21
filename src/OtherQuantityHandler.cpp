@@ -1481,27 +1481,6 @@ real_t OtherQuantityHandler::evaluateMagneticEnergy(){
     for(len_t ir=0; ir<rGrid->GetNr(); ir++)
         E_mag -= fourPiInv*dr[ir] * VpVol[ir] * FSA_BdotGradPhi[ir] * jtot[ir] * psi_p[ir] / Bmin[ir];
 
-    if (rGrid->isStellarator()) {
-        const real_t *psi_T = rGrid->GetToroidalFlux();
-        const real_t *dpsi_T = rGrid->GetPsiPrimeRef();
-        const real_t *r = rGrid->GetR();
-        real_t dpsi_p_m, dpsi_p_p, dpsi_p;
-        for(len_t ir=0; ir<rGrid->GetNr(); ir++){
-            if (ir == 0) {
-                dpsi_p_m = 0;
-                dpsi_p_p = (psi_p[ir+1] - psi_p[ir]) / (r[ir+1] - r[ir]);
-            } else if (ir == rGrid->GetNr()-1) {
-                dpsi_p_m = (psi_p[ir] - psi_p[ir-1]) / (r[ir] - r[ir-1]);
-                dpsi_p_p = 0;
-            } else {
-                dpsi_p_m = (psi_p[ir] - psi_p[ir-1]) / (r[ir] - r[ir-1]);
-                dpsi_p_p = (psi_p[ir+1] - psi_p[ir]) / (r[ir+1] - r[ir]);
-            }
-            dpsi_p = (dpsi_p_m + dpsi_p_p) / 2;
-            E_mag += fourPiInv*dr[ir] * VpVol[ir] * FSA_BdotGradPhi[ir] * jtot[ir] * psi_T[ir]*dpsi_p/dpsi_T[ir] / Bmin[ir];
-        }
-    } 
-
     return E_mag;
 }
 
