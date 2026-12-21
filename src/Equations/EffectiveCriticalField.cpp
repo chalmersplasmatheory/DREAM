@@ -11,6 +11,8 @@
  * 
  */
 #include "DREAM/DREAMException.hpp"
+#include <gsl/gsl_errno.h>
+#include "FVM/GSLException.hpp"
 #include "DREAM/Equations/EffectiveCriticalField.hpp"
 
 
@@ -155,7 +157,18 @@ void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_to
                 UExtremumFunc.params = &gsl_parameters; 
 
                 real_t E_root = ECRIT_ECEFFOVERECTOT_PREV[ir] * Ec_tot[ir];
-                RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                try {
+                    RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                } catch (FVM::GSLException&) {
+                    // The previous solution, used as initial guess, can be far
+                    // from the current one, e.g. if it was obtained for an
+                    // unphysical Newton iterate in a time step which was then
+                    // retried. Start again from the default initial guess.
+                    gsl_parameters.p_ex_lo = 0.98 * POPTIMUM_INITGUESS;
+                    gsl_parameters.p_ex_up = 1.02 * POPTIMUM_INITGUESS;
+                    E_root = ECEFFOVERECTOT_INITGUESS * Ec_tot[ir];
+                    RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                }
                 effectiveCriticalField[ir] = E_root;
 
                 ECRIT_ECEFFOVERECTOT_PREV[ir] = effectiveCriticalField[ir]/Ec_tot[ir];
