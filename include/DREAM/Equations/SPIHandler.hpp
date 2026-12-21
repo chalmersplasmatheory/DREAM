@@ -128,11 +128,27 @@ namespace DREAM{
         real_t v0Drift, neBgDrift, niBgDrift, TeBgDrift, BBgDrift, sigmaBgDrift, qBgDrift;
         real_t CSTDrift, CST0Drift, G, n0Drift, a0Drift, tDetachDrift, LcInitDrift, nBarDrift, vLabInitDrift, ReffBgDrift;
         
-        // We store the time at the end of the time step for the previous iteration 
-        // to be able to tell if the current iteration is the first one on the current time step
-        // This is useful for e.g. the drift calculation, which is only rebuilt in the first iteration
-        // of every time step to avoid a discontinuity in the jacobian when using a delta fucntion kernel
-        real_t t_old=-1;
+        // Some quantities (e.g. the drift) are only evaluated once per time
+        // step, in its first iteration, to avoid a discontinuity in the
+        // jacobian when using a delta function kernel. They depend on the
+        // solution the step starts from and, through the prescribed shard
+        // positions, on the time the step ends at. They are kept for the
+        // N_STEP_STARTS most recent time steps, identified by the time of the
+        // solution the step starts from, a copy of (part of) that solution,
+        // and the end time of the step, so that a time step which is retried
+        // (as with the adaptive time stepper) uses the same values.
+        static const len_t N_STEP_STARTS = 4;
+        bool stepStartValid[N_STEP_STARTS] = {false};
+        real_t stepStartTime[N_STEP_STARTS] = {0};
+        real_t stepEndTime[N_STEP_STARTS] = {0};
+        real_t *stepStartData[N_STEP_STARTS] = {nullptr};
+        int_t *stepStartShift[N_STEP_STARTS] = {nullptr};
+        len_t stepStartNext = 0;
+
+        len_t StepStartFingerprintSize() const { return 4*nShard + 2*nr; }
+        bool IsSameStepStart(const real_t*) const;
+        bool RestoreStepStart(const real_t, const real_t);
+        void StoreStepStart(const real_t, const real_t);
 
         void CalculateYpdotNGSParksTSDW();
         void CalculateYpdotNGSParksTSDWKinetic();
