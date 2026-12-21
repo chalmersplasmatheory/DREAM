@@ -136,6 +136,8 @@ void SimulationGenerator::ConstructEquations(
     if(spi_ablation_mode!=OptionConstants::EQTERM_SPI_ABLATION_MODE_NEGLECT){
         SPI = ConstructSPIHandler(fluidGrid, unknowns, s);
         eqsys->SetSPIHandler(SPI);
+        // The drift is kept for each time step
+        eqsys->AddStepStateHolder(SPI);
     }
 
     // Fluid equations

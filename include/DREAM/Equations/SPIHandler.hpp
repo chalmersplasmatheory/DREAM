@@ -15,11 +15,12 @@ namespace DREAM { class SPIHandler; }
 #include "DREAM/Constants.hpp"
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/NotImplementedException.hpp"
+#include "DREAM/StepStateHolder.hpp"
 #include "DREAM/Constants.hpp"
 #include "DREAM/Equations/RunawayFluid.hpp"
 
 namespace DREAM{
-    class SPIHandler{
+    class SPIHandler : public StepStateHolder {
     private:
         //FVM::ScalarGrid *sGrid;
         FVM::RadialGrid *rGrid;
@@ -143,6 +144,7 @@ namespace DREAM{
         real_t stepEndTime[N_STEP_STARTS] = {0};
         real_t *stepStartData[N_STEP_STARTS] = {nullptr};
         int_t *stepStartShift[N_STEP_STARTS] = {nullptr};
+        int_t *stepStartCarriedShift[N_STEP_STARTS] = {nullptr};
         len_t stepStartNext = 0;
 
         len_t StepStartFingerprintSize() const { return 4*nShard + 2*nr; }
@@ -163,6 +165,10 @@ namespace DREAM{
         real_t *startProfiles=nullptr;
         real_t *sigmaStart=nullptr, *tauEEStart=nullptr, *niTotStart=nullptr;
         real_t *qtotStart=nullptr, *EeffStart=nullptr;
+        // Prescribed drift shift (in grid cells) after the step which ended
+        // at the solution the current step starts from. The prescribed shift
+        // of a shard moving outwards keeps this value.
+        int_t *carriedShift=nullptr;
         bool RestoreStartProfiles(const real_t);
         void EvaluateStartProfiles();
         void CalculateYpdotPrevious();
@@ -226,6 +232,11 @@ namespace DREAM{
         { return this->shift_store_major_radius; }
 
         void Rebuild(real_t dt, real_t t);
+
+        virtual void UseStepState(const real_t tStart, const real_t tEnd) override;
+        // The drift of the two steps may differ by whole grid cells, which
+        // the extrapolation handles as any other difference
+        virtual bool AllowExtrapolation(const CheckedStep&) override { return true; }
 
         bool setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);
         bool setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);
