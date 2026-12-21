@@ -980,6 +980,12 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *wi
             if(w<=0)
                 continue;
             const real_t rc=pathCentres[ic*nShard+ip];
+            // A kernel of zero width (self-consistent cloud radius of a shard
+            // with Yp = 0): deposition in the cell of the path
+            if(rCld[ip]<=0){
+                gaussianSource[ic*nShard+ip]+=w/(rGrid->GetVpVol(ic)*VpVolNormFactor*rGrid->GetDr(ic));
+                continue;
+            }
             for(len_t ir=0;ir<nr;ir++){
                 const real_t a=rGrid->GetR_f(ir), b=rGrid->GetR_f(ir+1);
                 const real_t V=rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir);
@@ -1354,7 +1360,7 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
             const real_t h=HeatFluxIntoCloud(ip, c);
             if(derivId==id_Tcold) return 3.0/2.0*h/Tcold[c];
             else if(derivId==id_ncold) return h/ncold[c];
-            else return 6.0/5.0*h/Yp[ip];
+            else return (Yp[ip]!=0) ? 6.0/5.0*h/Yp[ip] : 0;
         };
         // With the gaussian kernel, the heat flux into the cloud is averaged
         // over the cells passed, H = sum_c w(c) h(c): the cells passed and
