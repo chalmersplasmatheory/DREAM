@@ -15,7 +15,6 @@ class OtherQuantities:
         'fluid/conductivity',
         'fluid/Eceff',
         'fluid/GammaAva',
-        'fluid/Eava',
         'fluid/dGammaAva_dE',
         'fluid/dGammaAva_dn',
         'fluid/gammaCompton', 'fluid/gammaDreicer', 'fluid/gammaTritium', 'fluid/gammaHottail',

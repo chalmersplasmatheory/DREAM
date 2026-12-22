@@ -176,16 +176,17 @@ fluid calculation, use
    ds.collisions.lnlambda = Collisions.LNLAMBDA_ENERGY_DEPENDENT
    ds.eqsys.n_re.setEceff(Runaways.COLLQTY_ECEFF_MODE_FULL)
    ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_FLUID_MATCHED)
-   ds.other.include('fluid/Eava', 'fluid/Eceff', 'fluid/GammaAva',
+   ds.other.include('fluid/Eceff', 'fluid/GammaAva',
                     'fluid/dGammaAva_dE', 'fluid/dGammaAva_dn')
 
 The collision settings affect other terms too. Keep them identical in
-comparisons. The model retains the FULL force threshold ``fluid/Eceff``
-for critical momentum and primary sources. The zero :math:`E_0` of the
-**number rate** is ``fluid/Eava``. It uses the FULL optimum and the
-change in the averaged force with the pitch exponent. Avalanche growth
-can occur below the force threshold. The analytic runaway spectrum and
-Svensson transport keep the original FLUID momentum scale.
+comparisons. With ``FLUID_MATCHED``, ``fluid/Eceff`` gives the field
+:math:`E_0` at which ``fluid/GammaAva`` vanishes. The model estimates
+this field from the FULL force maximum and its sensitivity to the pitch
+exponent. The uncorrected FULL threshold still sets the reference
+momentum scale for primary sources, the analytic runaway spectrum and
+Svensson transport. Consequently ``fluid/pCrit`` may be infinite even
+when ``fluid/GammaAva`` is positive.
 
 The source is :math:`n_{\rm RE}\Gamma(|E|)`. For :math:`|E|\le E_0`,
 the rate is the signed tangent :math:`G(|E|/E_0-1)`. A monotone rational
@@ -193,8 +194,8 @@ cubic matches the value and first derivative at both ends of the interval
 from :math:`E_0` to the field at :math:`p_\star=0.5`. Above it the model
 uses a polynomial approximation to a reduced toroidal Møller response.
 The correction to the force threshold, :math:`G` and the two cubic weights
-are empirical. The formulas and coefficients are in
-``src/Equations/MatchedAvalanche.hpp``. The signed field derivative is
+are empirical. See ``doc/notes/matched_avalanche.tex`` for the derivation
+and ``src/Equations/MatchedAvalanche.hpp`` for the implementation. The signed field derivative is
 set to zero at the cusp at zero field. The total density derivative
 includes only the explicit birth-density dependence. The background
 quantities are updated on rebuild and held fixed in these derivatives.
@@ -205,9 +206,14 @@ cover prescribed deuterium backgrounds including neutral D, Ar and Ne
 on smooth toroidal surfaces. Accuracy can deteriorate near the zero.
 The negative rate is a continuation for fluid use. It does not resolve
 slowing-down transients, reversal of an existing beam, or radial losses.
-The code rejects an invalid maximum, a nonphysical match or
-:math:`p_\star<0.06`. These checks do not certify accuracy for other
-compositions, extreme radiation or other geometries.
+The code rejects an invalid force maximum or a nonphysical match.
+
+.. note::
+
+   At very high fields, :math:`p_\star` can fall below 0.06 in units of
+   :math:`m_e c`. The matched rate is less thoroughly validated in this
+   range. The same high-field expression is evaluated without clipping
+   the momentum. Inspect ``fluid/pStar`` when assessing extrapolations.
 
 The kinetic models ``ROSENBLUTH_PUTVINSKI`` and ``BOLTZMANN`` require the ``pCutAvalanche``
 setting to be specified, which introduces a model cutoff below which no knock-ons will
@@ -717,6 +723,11 @@ The hottail generation can be activated if and only if ``f_hot`` is in ``analyti
 
 Effective critical electric field
 -----------------------------------
+The calculation below gives the force-balance field. For the standard
+fluid avalanche rates it also gives the marginal field ``fluid/Eceff``.
+The ``FLUID_MATCHED`` option uses this calculation as an intermediate
+step and reports its corrected zero-growth field in ``fluid/Eceff``.
+
 DREAM allows the effective critical electric field to be calculated following
 the method outlined in `Hesslow PPCF (2018) <https://doi.org/10.1088/1361-6587/aac33e>`_,
 which has here been generalized to the case of tokamak geometry 
@@ -783,17 +794,17 @@ In the DREAM calculation we account for the contributions from electric field ac
 and slowing down (collisional with screening effect plus mean-force bremsstrahlung loss) using the exact 
 advection terms that would be included in a regular ``SUPERTHERMAL`` simulation. 
 
-The critical effective field :math:`E_c^\mathrm{eff}` is then defined as the minimum value of the electric field 
+The force-balance field :math:`E_F` is then defined as the minimum value of the electric field
 for which there exists a real solution to :math:`U(p) = 0`. That is,
 
 .. math::
 
-   E_c^\mathrm{eff} = \mathrm{min}\Biggl( \frac{\left\langle\boldsymbol{E}\cdot\boldsymbol{B}\right\rangle}{\sqrt{\left\langle B^2 \right\rangle}}  ~ \Bigg| ~ U(p) = 0  \Biggr)
+   E_F = \mathrm{min}\Biggl( \frac{\left\langle\boldsymbol{E}\cdot\boldsymbol{B}\right\rangle}{\sqrt{\left\langle B^2 \right\rangle}}  ~ \Bigg| ~ U(p) = 0  \Biggr)
 
 Algorithm
 ^^^^^^^^^
 The critical field calculation has two main steps: initialisation of splines (typically once per simulation), 
-and solution of the optimization problem for :math:`E_c^\mathrm{eff}` (at each time step or iteration of the solver).
+and solution of the optimization problem for :math:`E_F` (at each time step or iteration of the solver).
 
 Initialisation of splines
 *************************
@@ -831,7 +842,7 @@ one-dimensional root finding problem
 where :math:`U_e` is the extremum of :math:`U(p)` with respect to :math:`p` 
 at a given :math:`\left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle`. This is solved 
 with an unbounded secant method (Newton's method with the numerical derivative taken between 
-successive iterations), where the initial guess in each solve is that :math:`E_c^\mathrm{eff}/E_c^\mathrm{tot}`
+successive iterations), where the initial guess in each solve is that :math:`E_F/E_c^\mathrm{tot}`
 is constant in time.
 
 The inner layer is the minimization problem 
@@ -848,7 +859,7 @@ is enclosed -- this is typically needed less than once in a thousand solves.
 
 Settings
 ^^^^^^^^
-The model used for :math:`E_c^\mathrm{eff}` is controlled with the following settings:
+The following settings control the reference field used in the fluid calculation:
 
 +------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
 | Option                             | Description                                                                                                                                       |

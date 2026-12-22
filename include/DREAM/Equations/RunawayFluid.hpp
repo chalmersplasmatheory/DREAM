@@ -86,7 +86,7 @@ namespace DREAM {
         real_t *tritiumRate=nullptr;             // (dnRE/dt)_Tritium = nTritium * ...
         real_t *comptonRate=nullptr;             // (dnRE/dt)_Compton = n_tot * ...
         real_t *DComptonRateDpc=nullptr;         // d/dpc((dnRE/dt)_Compton)
-        real_t *effectiveCriticalField=nullptr;  // Force threshold used by the critical momentum
+        real_t *momentumThreshold=nullptr;  // Reference field used by pStar and pCrit
         real_t *electricConductivity=nullptr;
 		real_t *pStar=nullptr;					 // Effective critical momentum pStar
 		real_t *nusnuDatPStar=nullptr;			 // normalized nu_s*nu_D evaluated at pStar
@@ -110,7 +110,7 @@ namespace DREAM {
         void CalculateCriticalMomentum();
         void CalculateGrowthRates(const real_t t);
         void CalculateMatchedAvalanche(len_t ir);
-        std::vector<real_t> avalancheZero, avalancheDerivativeE, avalancheDerivativeN;
+        std::vector<real_t> matchedCriticalField, avalancheDerivativeE, avalancheDerivativeN;
 
         static void FindECritInterval(len_t ir, real_t *E_lower, real_t *E_upper, void *par);
 
@@ -170,10 +170,14 @@ namespace DREAM {
         void GridRebuilt();
         bool GetExtrapolateDreicer()
             {return extrapolateDreicer;}
+        // The fluid avalanche law sets the marginal field: Gamma_ava(Eceff) = 0.
         const real_t GetEffectiveCriticalField(len_t ir) const
-            {return effectiveCriticalField[ir];}
+            {return GetEffectiveCriticalField()[ir];}
         const real_t* GetEffectiveCriticalField() const
-            {return effectiveCriticalField;}
+            {return UsesMatchedAvalanche() ? matchedCriticalField.data() : momentumThreshold;}
+        // Primary-source Jacobians must use the same threshold as pCrit.
+        real_t GetCriticalMomentumThreshold(len_t ir) const
+            {return momentumThreshold[ir];}
         
         const real_t GetElectricConductivity(len_t ir) const
             {return electricConductivity[ir];}
@@ -209,8 +213,6 @@ namespace DREAM {
 
         bool UsesMatchedAvalanche() const
             {return ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_MATCHED;}
-        const real_t *GetAvalancheZero() const
-            {return UsesMatchedAvalanche() ? avalancheZero.data() : effectiveCriticalField;}
         const real_t *GetAvalancheDerivativeE() const {return avalancheDerivativeE.data();}
         const real_t *GetAvalancheDerivativeN() const {return avalancheDerivativeN.data();}
         // Keep the momentum-scale closure separate from the number source.

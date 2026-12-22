@@ -283,7 +283,6 @@ void OtherQuantityHandler::DefineQuantities() {
     DEF_FL("fluid/Ectot", "Connor-Hastie threshold field (calculated with n=n_tot) [V/m]", qd->Store(this->REFluid->GetConnorHastieField_NOSCREENING()););
     DEF_FL("fluid/EDreic", "Dreicer electric field [V/m]", qd->Store(this->REFluid->GetDreicerElectricField()););
     if (this->REFluid->UsesMatchedAvalanche()) {
-        DEF_FL("fluid/Eava", "Matched avalanche zero [V/m]", qd->Store(this->REFluid->GetAvalancheZero()););
         DEF_FL("fluid/dGammaAva_dE", "Matched rate derivative with respect to signed field [m/V/s]", qd->Store(this->REFluid->GetAvalancheDerivativeE()););
         DEF_FL("fluid/dGammaAva_dn", "Explicit matched rate derivative with respect to total density [m^3/s]", qd->Store(this->REFluid->GetAvalancheDerivativeN()););
     }
@@ -398,7 +397,7 @@ void OtherQuantityHandler::DefineQuantities() {
 
     DEF_FL("fluid/lnLambdaC", "Coulomb logarithm (relativistic)", qd->Store(this->REFluid->GetLnLambda()->GetLnLambdaC()););
     DEF_FL("fluid/lnLambdaT", "Coulomb logarithm (thermal)", qd->Store(this->REFluid->GetLnLambda()->GetLnLambdaT()););
-    DEF_FL("fluid/pCrit", "Critical momentum for avalanche, compton and tritium (in units of mc)", qd->Store(this->REFluid->GetEffectiveCriticalRunawayMomentum()););
+    DEF_FL("fluid/pCrit", "Reference critical momentum for FLUID, Compton and tritium (in units of mc)", qd->Store(this->REFluid->GetEffectiveCriticalRunawayMomentum()););
     if(tracked_terms->n_re_hottail_rate != nullptr){
         DEF_FL("fluid/pCritHottail", "Critical momentum for hottail (in units of mc)", qd->Store(tracked_terms->n_re_hottail_rate->GetHottailCriticalMomentum()););
     }
