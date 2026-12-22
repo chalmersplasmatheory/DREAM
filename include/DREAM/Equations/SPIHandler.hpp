@@ -142,6 +142,7 @@ namespace DREAM{
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
         void CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative);
         real_t CloudRadiusDerivative(len_t ip);
+        real_t ShardVolumeFactor(real_t Y);
         void ShiftProfile(len_t ip, real_t *profiles);
         real_t CalculateRDotDepositionLocal(len_t ir);
 

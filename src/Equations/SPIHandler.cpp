@@ -781,14 +781,25 @@ real_t SPIHandler::CalculateBFieldDampingJOREK(len_t ir){
 }
 
 /**
- * Calculate deposition corresponding to the ablation, with a density conserving discretisation
+ * Yp^(9/5), proportional to the volume of a shard (rp^3), which is zero for
+ * an exhausted shard (Yp <= 0): Yp may become negative in the time step in
+ * which the shard is exhausted.
+ */
+real_t SPIHandler::ShardVolumeFactor(real_t Y){
+    return (Y>0) ? pow(Y,9.0/5.0) : 0;
+}
+
+/**
+ * Calculate deposition corresponding to the ablation, with a density conserving discretisation.
+ * The material deposited in a time step is the change of the shard volumes, so an exhausted
+ * shard deposits what was left of it.
  */
 real_t *SPIHandler::CalculateDepositionRate(real_t *SPIMolarFraction){
     for(len_t ir=0;ir<nr;ir++){
         depositionRate[ir]=0;
         for(len_t ip=0;ip<nShard;ip++){
             if(YpPrevious[ip]>0 && irp[ip]<nr){
-                depositionRate[ir]+=-SPIMolarFraction[ip]*4.0*M_PI*(Yp[ip]/abs(Yp[ip])*pow(abs(Yp[ip]),9.0/5.0)-pow(YpPrevious[ip],9.0/5.0))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip];
+                depositionRate[ir]+=-SPIMolarFraction[ip]*4.0*M_PI*(ShardVolumeFactor(Yp[ip])-ShardVolumeFactor(YpPrevious[ip]))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip];
             }
         }
     }
@@ -1164,12 +1175,13 @@ bool SPIHandler::setJacobianDepositionRateDensCons(FVM::Matrix *jac,len_t derivI
         for(len_t ir=0;ir<nr;ir++){
             for(len_t ip=0;ip<nShard;ip++){
                 if(YpPrevious[ip]>0){
-                    real_t d=-scaleFactor[ir]*SPIMolarFraction[ip]*12.0/5.0*M_PI*pow(abs(Yp[ip]),4.0/5.0)/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip];
+                    // (an exhausted shard, Yp <= 0, has no volume left)
+                    real_t d=(Yp[ip]>0) ? -scaleFactor[ir]*SPIMolarFraction[ip]*12.0/5.0*M_PI*pow(Yp[ip],4.0/5.0)/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip] : 0;
                     // With a self-consistent cloud radius, the gaussian profile
                     // depends on Yp through its width
                     const real_t drCld=(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_GAUSSIAN) ? CloudRadiusDerivative(ip) : 0;
                     if(drCld!=0)
-                        d+=-scaleFactor[ir]*SPIMolarFraction[ip]*4.0*M_PI*(Yp[ip]/abs(Yp[ip])*pow(abs(Yp[ip]),9.0/5.0)-pow(YpPrevious[ip],9.0/5.0))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*
+                        d+=-scaleFactor[ir]*SPIMolarFraction[ip]*4.0*M_PI*(ShardVolumeFactor(Yp[ip])-ShardVolumeFactor(YpPrevious[ip]))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*
                             depositionProfilesWidthDerivative[ir*nShard+ip]*drCld;
                     jac->SetElement(ir+rOffset,ip,d);
                     jacIsSet=true;
