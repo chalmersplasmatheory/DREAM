@@ -903,7 +903,7 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
     for(len_t ip=0;ip<nShard;ip++){
         for(len_t ir=0;ir<nr;ir++){
             gaussianSource[ir*nShard+ip]=((erf((rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip])-erf((rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip]))/2+
-                                          (erf((-rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip])-erf((-rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip]))/2)/  //contribution on the "other" side of the magnetic axis
+                                          (erf((-rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip])-erf((-rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip]))/2)/  //contribution on the "other" side of the magnetic axis
                                          (2*M_PI*M_PI*VpVolNormFactor*(rGrid->GetR_f(ir+1)*rGrid->GetR_f(ir+1)-rGrid->GetR_f(ir)*rGrid->GetR_f(ir)));
         }
     }
