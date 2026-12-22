@@ -4,6 +4,7 @@
  * at fixed scattering cosine, then apply the corresponding pitch columns.
  */
 #include "DREAM/Equations/Kinetic/MollerDeltaAngleKernel.hpp"
+#include "../MollerSharedTable.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -222,13 +223,53 @@ void MollerDeltaAngleKernel::BuildPitchTable(
         return;
     }
 
+    // Build the default constant-primary Full table from shared pitch faces.
+    // Respect explicit quadrature orders. Pole and slope columns still use
+    // their specialized integrals. The direct evaluator is also the fallback
+    // for unsupported field distributions or poorly conditioned columns.
+    const bool useShared = primary && poloidalOrder == 8 && pitchOrder == 8;
+    const auto start = Clock::now();
+    auto shared = useShared ? KnockOnUtilities::TrySharedTable(
+        ir,gridK,primary,field,s.incidentPitch,printTiming
+    ) : nullptr;
+    if (useShared && !shared && printTiming)
+        std::fprintf(stderr, "Shared Moller: direct integration on surface=%zu.\n", size_t(ir));
+    std::vector<real_t> endpoint, midpoint;
+    len_t fallbacks = 0;
+    auto slice = [&](len_t index, std::vector<real_t> &masses) {
+        try {
+            masses = shared->engine.run(samples[index]);
+        } catch (const std::runtime_error &) {
+            masses.clear();
+            ++fallbacks;
+        }
+    };
+
     std::vector<real_t> previous(quadratic ? nl * nTargets : 0), middle(nTargets), right(nTargets);
     for (len_t m = 0; m < samples.size(); m += quadratic ? 2 : 1) {
+        if (shared) {
+            slice(m,endpoint);
+            if (quadratic && m>0) slice(m-1,midpoint);
+        }
         s.values[m].reserve(nl * nj);
         if (quadratic && m > 0)
             s.values[m - 1].reserve(nl * nj);
         for (len_t l = 0; l < nl; ++l) {
             const auto evaluate = [&](len_t index, real_t *column) {
+                if (shared) {
+                    const auto &mass = index==m ? endpoint : midpoint;
+                    if (!mass.empty()) {
+                        const real_t *row = mass.data() + l*nTargets;
+                        real_t norm=0;
+                        for (len_t j=0; j<nTargets; ++j) norm += row[j];
+                        if (std::isfinite(norm) && norm>0) {
+                            for (len_t j=0; j<nTargets; ++j)
+                                column[j] = row[j]/norm/mg->GetDp2(j);
+                            return;
+                        }
+                        ++fallbacks;
+                    }
+                }
                 KnockOnUtilities::SetFieldDistributionColumn(
                     ir, samples[index], s.incidentPitch[l], gridK, primary, field, fieldRule,
                     pitchRule, column
@@ -250,6 +291,12 @@ void MollerDeltaAngleKernel::BuildPitchTable(
         if (quadratic && m > 0)
             s.values[m - 1].shrink_to_fit();
         reportProgress(m + 1);
+    }
+    if (shared && printTiming) {
+        const auto &q = shared->engine.stats;
+        std::fprintf(stderr, "Shared Moller: surface=%zu samples=%zu columns=%zu seconds=%.8g active=%lld repairs=%lld numeric_fallbacks=%zu\n",
+            size_t(ir),samples.size(),size_t(nl),std::chrono::duration<double>(Clock::now()-start).count(),
+            q.active,q.repair,size_t(fallbacks));
     }
 }
 

@@ -48,6 +48,7 @@ class FieldDistribution {
 
    public:
     FieldDistribution(const FVM::RadialGrid *, len_t ir, len_t fieldNodes);
+    const std::vector<real_t>& GetCumulative() const { return cumulative; }
     real_t GetBetaMax() const { return betaMax; }
     // (2 pi)^2 int J B/Bmin dtheta, for comparison with native raw volumes.
     real_t GetOrbitScale() const { return orbitScale; }

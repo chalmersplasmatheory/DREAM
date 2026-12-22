@@ -13,6 +13,8 @@
  *   due to gyro-, orbit- and FVM averaging).
  */
 #include "DREAM/Equations/KnockOnUtilities.hpp"
+#include "MollerSharedTable.hpp"
+#include <cstdio>
 #include "DREAM/Equations/KnockOnFieldDistribution.hpp"
 
 #include <algorithm>
@@ -636,6 +638,76 @@ real_t NormalizeDeltaColumn(const FVM::MomentumGrid *mg, len_t ir, real_t xiStar
 }
 
 }  // namespace
+
+// Use the same physical pieces and row assignment as SetFieldDistributionColumn.
+// Both incident and receiving intervals are split before converting to magnitudes.
+std::unique_ptr<KnockOnUtilities::SharedTable> KnockOnUtilities::TrySharedTable(
+    len_t ir, const FVM::Grid *target, const FVM::Grid *primary,
+    const FieldDistribution &field, const std::vector<len_t> &incidentPitch, bool timing
+) {
+    const auto *mg = target->GetMomentumGrid(ir);
+    const auto *incident = primary->GetMomentumGrid(ir);
+    const real_t top = field.GetBetaMax();
+    real_t xiT = std::sqrt(top);
+    // Geometry forms sqrt((Bmax-Bmin)/Bmax), while RadialGrid forms
+    // sqrt(1-Bmin/Bmax). On aligned grids the last few bits can differ.
+    // Use the common native face for splitting ONLY when both signs on
+    // both grids are aligned and any displacement is negligible even
+    // relative to the narrower adjacent cell. Keep the field CDF intact.
+    const real_t gridXi = target->GetRadialGrid()->GetXi0TrappedBoundary(ir);
+    const real_t gap = std::abs(xiT-gridXi);
+    if (gap>0 && 0<gridXi && gridXi<1 &&
+        gap<=8*std::numeric_limits<real_t>::epsilon()*gridXi &&
+        gridXi==primary->GetRadialGrid()->GetXi0TrappedBoundary(ir)) {
+        auto aligned = [&](const FVM::MomentumGrid *grid, real_t face) {
+            for (len_t j=1; j<grid->GetNp2(); ++j)
+                if (grid->GetP2_f(j)==face)
+                    return gap<=1e-10*std::min(grid->GetDp2(j-1),grid->GetDp2(j));
+            return false;
+        };
+        if (aligned(incident,-gridXi) && aligned(incident,gridXi) &&
+            aligned(mg,-gridXi) && aligned(mg,gridXi)) {
+            xiT = gridXi;
+            if (timing)
+                std::fprintf(stderr, "Shared Moller: aligned native faces surface=%zu gap=%.5g.\n",
+                    size_t(ir), double(gap));
+        }
+    }
+    auto F = field.GetCumulative();
+    if (top == 0) F = {0, 1};
+    if (F.size() < 2 || F.front() != 0 || F.back() != 1)
+        return nullptr;
+    for (size_t j=1; j<F.size(); ++j)
+        if (!(F[j] > F[j-1])) return nullptr;
+    ko::Field measure(top, std::move(F));
+    if (measure.literal && top > 0) {
+        if (timing)
+            std::fprintf(stderr, "Shared Moller: numerical CDF fallback on surface %zu (rough %d, limited %d).\n",
+                size_t(ir), int(measure.rough), measure.limited);
+        return nullptr;
+    }
+    ko::Grid in{int(incidentPitch.size()), {}}, out{int(mg->GetNp2()), {}};
+    const auto add = [](ko::Grid &grid, len_t row, real_t a, real_t b, bool trapped) {
+        if (!(a < b)) return;
+        const int sign = trapped ? 0 : (b <= 0 ? -1 : 1);
+        const ko::Band band = b <= 0 ? ko::Band{-b,-a} : ko::Band{a,b};
+        grid.pieces.push_back({band,sign,int(row)});
+    };
+    for (len_t l=0; l<incidentPitch.size(); ++l) {
+        const auto i = incidentPitch[l];
+        const auto cuts = Quadrature::SplitPoints(
+            {incident->GetP2_f(i), incident->GetP2_f(i+1)}, {-xiT,0,xiT}
+        );
+        for (len_t k=1; k<cuts.size(); ++k) {
+            const real_t a = cuts[k-1], b = cuts[k];
+            if (a >= -xiT && b <= 0) continue;
+            add(in, l, a, b, a >= 0 && b <= xiT);
+        }
+    }
+    for (const auto &p : BuildTargetPieces(ir,target,0,mg->GetNp2(),xiT))
+        add(out, p.row, p.cell.lower, p.cell.upper, p.trapped);
+    return std::make_unique<SharedTable>(std::move(measure),in,out);
+}
 
 /**
  * Use the same physical pitch pieces as the direct orbit quadrature.
