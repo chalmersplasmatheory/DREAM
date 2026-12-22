@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include "DREAM/Equations/AdaptiveMHDLikeTransportTerm.hpp"
+#include "DREAM/IO.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 
 
@@ -25,7 +26,12 @@ AdaptiveMHDLikeTransportTerm::AdaptiveMHDLikeTransportTerm(
 	localized(localized),
 	id_j_tot(uqh->GetUnknownID(OptionConstants::UQTY_J_TOT)) {
 	
-	this->mask = new real_t[grid->GetNr()];
+	const len_t nr = grid->GetNr();
+	this->mask = new real_t[nr];
+	for (len_t ir = 0; ir < nr; ir++)
+		this->mask[ir] = 0;
+
+	this->stateHist = new StepHistory(N_STATE_HISTORY, 1+nr);
 }
 
 
@@ -34,6 +40,7 @@ AdaptiveMHDLikeTransportTerm::AdaptiveMHDLikeTransportTerm(
  */
 AdaptiveMHDLikeTransportTerm::~AdaptiveMHDLikeTransportTerm() {
 	delete [] this->mask;
+	delete this->stateHist;
 }
 
 
@@ -43,6 +50,22 @@ AdaptiveMHDLikeTransportTerm::~AdaptiveMHDLikeTransportTerm() {
  * value, until the gradient has been sufficiently reduced.
  */
 bool AdaptiveMHDLikeTransportTerm::CheckTransportEnabled(const real_t t) {
+	// Start from the state of the solution the time step starts from.
+	// Without a stored state (first step of a simulation), the current
+	// state is that state.
+	const real_t tStart = this->uqh->GetUnknownDataPreviousTime(this->id_j_tot);
+	if (!RestoreState(tStart)) {
+		// Only expected before the first time step
+		if (stateHist->Count() > 0 && !warnedMissingState) {
+			DREAM::IO::PrintWarning(
+				"Adaptive MHD-like transport: no on/off state kept for the "
+				"solution at t = %.6e s. Continuing with the current state.", tStart
+			);
+			warnedMissingState = true;
+		}
+		StoreState(tStart, tStart);
+	}
+
 	if (this->gradient_normalized) {
 		const real_t *j_tot = this->uqh->GetUnknownDataPrevious(this->id_j_tot);
 		const real_t *dr = grid->GetRadialGrid()->GetDr();
@@ -66,7 +89,75 @@ bool AdaptiveMHDLikeTransportTerm::CheckTransportEnabled(const real_t t) {
 		this->transport_enabled_t = t;
 	}
 
+	// Keep the state used in this time step (not when the terms are
+	// evaluated without a time step)
+	if (t > tStart)
+		StoreState(tStart, t);
+
 	return this->transport_enabled;
+}
+
+
+/**
+ * Restore the on/off state and mask of the time step which ended at time
+ * 't' (the step whose solution the adaptive time stepper kept, if several
+ * steps ended at 't'). Returns false if no state is kept for that time.
+ */
+bool AdaptiveMHDLikeTransportTerm::RestoreState(const real_t t) {
+	const real_t *s = stateHist->FindEnd(t);
+	if (s == nullptr)
+		return false;
+
+	const len_t nr = this->grid->GetNr();
+	this->transport_enabled = (s[0] != 0);
+	for (len_t ir = 0; ir < nr; ir++)
+		this->mask[ir] = s[1+ir];
+
+	return true;
+}
+
+
+/**
+ * Keep the current on/off state and mask as the state of the time step
+ * from 'tStart' to 'tEnd'.
+ */
+void AdaptiveMHDLikeTransportTerm::StoreState(const real_t tStart, const real_t tEnd) {
+	const len_t nr = this->grid->GetNr();
+	real_t *s = stateHist->Store(tStart, tEnd);
+	s[0] = this->transport_enabled ? 1 : 0;
+	for (len_t ir = 0; ir < nr; ir++)
+		s[1+ir] = this->mask[ir];
+}
+
+
+/**
+ * Called by the adaptive time stepper: the solution kept at time 'tEnd'
+ * is that of the step from 'tStart', whose state is used by the steps
+ * from 'tEnd'.
+ */
+void AdaptiveMHDLikeTransportTerm::UseStepState(const real_t tStart, const real_t tEnd) {
+	stateHist->MarkKept(tStart, tEnd);
+}
+
+
+/**
+ * Returns 'false' if the on/off state or mask of the second half step and
+ * of the single step of a checked step differ: the transport then switched
+ * at a time which differs between the two, and their solutions are not
+ * extrapolated.
+ */
+bool AdaptiveMHDLikeTransportTerm::AllowExtrapolation(const CheckedStep &step) {
+	const real_t *s1 = stateHist->Find(step.tHalf, step.tEnd);
+	const real_t *s2 = stateHist->Find(step.tStart, step.tEnd);
+	if (s1 == nullptr || s2 == nullptr)
+		return true;
+
+	const len_t nr = this->grid->GetNr();
+	for (len_t i = 0; i < 1+nr; i++)
+		if (s1[i] != s2[i])
+			return false;
+
+	return true;
 }
 
 

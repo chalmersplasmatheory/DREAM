@@ -98,10 +98,9 @@ plasma, and the solution kept is more accurate than that of a single step.
 
    Some models keep information from one time step to the next which is not yet
    restored when a step is retried. The adaptive time stepper therefore stops
-   with an error if it is used together with shattered pellet injection, the
-   adaptive MHD-like transport, the adaptive hyperresistivity, prescribed
-   distribution functions, the frozen current mode, or the analytic hot-tail
-   generation.
+   with an error if it is used together with shattered pellet injection,
+   prescribed distribution functions, the frozen current mode, or the analytic
+   hot-tail generation.
 
 Basic usage
 ***********
@@ -224,7 +223,9 @@ error of the step.
 The combination is only more accurate when the solution changes smoothly in
 time. With sources that switch on or off abruptly, such as the analytic
 hot-tail source, it can be less accurate than the single step when the
-tolerance is loose.
+tolerance is loose. When the adaptive MHD-like transport or hyperresistivity
+switches on or off at a different time in the single step than in the two half
+steps, no combination is made (:math:`\theta=0`).
 
 With ``ACCEPT_HALF_STEPS`` and ``ACCEPT_EXTRAPOLATED``, the equation terms and
 derived quantities (e.g. runaway rates) are recomputed for the solution kept,

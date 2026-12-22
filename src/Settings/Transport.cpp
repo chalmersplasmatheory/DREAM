@@ -464,8 +464,6 @@ bool SimulationGenerator::ConstructTransportTerm(
         if (heat) {
 			hasNonTrivialTransport = true;
 
-			// The on/off state of the transport is kept between time steps
-			eqsys->AddNotRollbackSafe("adaptive MHD-like transport");
 			HeatTransportRRAdaptiveMHDLike *hrr = new HeatTransportRRAdaptiveMHDLike(
 				grid, eqsys->GetUnknownHandler(),
 				grad_j_tot_max, gradient_normalized,
@@ -473,6 +471,8 @@ bool SimulationGenerator::ConstructTransportTerm(
 			);
 
 			oprtr->AddTerm(hrr);
+			// The on/off state of the transport is kept for each time step
+			eqsys->AddStepStateHolder(hrr);
 
 			// Add boundary condition...
 			TransportDiffusiveBC *dbc =
@@ -486,14 +486,14 @@ bool SimulationGenerator::ConstructTransportTerm(
 		} else if (!kinetic) {
 			hasNonTrivialTransport = true;
 
-			// The on/off state of the transport is kept between time steps
-			eqsys->AddNotRollbackSafe("adaptive MHD-like transport");
 			RunawayTransportRRAdaptiveMHDLike *rrr = new RunawayTransportRRAdaptiveMHDLike(
 				grid, eqsys->GetUnknownHandler(),
 				grad_j_tot_max, gradient_normalized,
 				dBB0, suppression_level, localized
 			);
 			oprtr->AddTerm(rrr);
+			// The on/off state of the transport is kept for each time step
+			eqsys->AddStepStateHolder(rrr);
 
 			TransportDiffusiveBC *dbc =
 				ConstructTransportBoundaryCondition<TransportDiffusiveBC>(
