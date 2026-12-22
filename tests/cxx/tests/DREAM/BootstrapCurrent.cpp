@@ -22,7 +22,8 @@ bool DREAMTESTS::_DREAM::BootstrapCurrent::Run(bool) {
 
     // Put carbon first. This distinguishes the main ion charge from
     // the first species, an assumed hydrogen main ion and Zeff.
-    const len_t Z[] = {6, 2};
+    // IonHandler takes ownership of the charge array.
+    const len_t *Z = new len_t[]{6, 2};
     std::vector<std::string> names{"C", "He"}, empty;
     constexpr real_t nC = 1e18, nHe = 5e19, ne = 6*nC + 2*nHe, T = 1e3;
     real_t n[10*nr] = {}, N[2*nr], W[2*nr], nc[nr], Tc[nr];
