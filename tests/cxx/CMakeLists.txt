@@ -15,6 +15,7 @@ set(dreamtests_dream
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/MollerEnergyKernel.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/MollerDeltaAngleKernel.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/MeanExcitationEnergy.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/PitchScatterFrequency.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/RunawayFluid.cpp"
 )
 

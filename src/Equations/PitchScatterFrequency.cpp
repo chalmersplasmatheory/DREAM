@@ -160,7 +160,9 @@ real_t PitchScatterFrequency::evaluateElectronTermAtP(len_t ir, real_t p,OptionC
         real_t Theta = T_cold[ir] / Constants::mc2inEV;
         real_t M = ( p2gamma2 + Theta*Theta ) * evaluatePsi0(ir,p);
         M += Theta * ( 2*p2*p2 - 1 ) * evaluatePsi1(ir,p);
-        M += gamma*Theta * ( 1 + Theta*(2*p2-1) ) * p * exp( -gammaMinusOne/Theta );
+        // The transverse Beliaev-Budker diffusion coefficient gives gamma
+        // inside the bracket as well (cf. the misprint in DREAM Eq. (16)).
+        M += gamma*Theta * ( gamma + Theta*(2*p2-1) ) * p * exp( -gammaMinusOne/Theta );
         M /= p2gamma2 * K2Scaled[ir];
         return  M;
     } else
@@ -208,12 +210,14 @@ real_t PitchScatterFrequency::evaluateDDTElectronTermAtP(len_t ir, real_t p,Opti
 
         real_t Numerator = (p2*gamma2 + Theta2)*Psi0;
         Numerator += Theta*(2*p4 - 1)*Psi1;
-        Numerator += gamma*Theta * ( 1 + Theta*(2*p2-1) ) * p * expTerm;
+        const real_t bracket = gamma + Theta*(2*p2-1);
+        Numerator += gamma*Theta * bracket * p * expTerm;
 
         real_t DDTNumerator = 2 * Theta * DDTheta * Psi0 + ( p2*gamma2 + Theta2 ) * DDTPsi0;
         DDTNumerator += (2*p4 - 1) * ( DDTheta * Psi1 + Theta * DDTPsi1 );
-        DDTNumerator += gamma*p*expTerm*DDTheta*(  1 + 2*Theta*(2*p2-1) 
-                        + ( 1 + Theta*(2*p2-1) )*gammaMinusOne/Theta);
+        DDTNumerator += gamma*p*expTerm*DDTheta * (
+            gamma + 2*Theta*(2*p2-1) + bracket*gammaMinusOne/Theta
+        );
 
         return  DDTNumerator  / Denominator - Numerator*DDTDenominator /(Denominator*Denominator);
     } else
