@@ -55,7 +55,7 @@ void PrescribedKineticParameter::Rebuild(
 			it--;
 	}
 
-	// Have we moved to a new time step in the data?
+	// Is the data already interpolated from this time point?
 	if (this->evalData != nullptr && this->prevTimestep == it)
 		return;
 	
@@ -75,5 +75,6 @@ void PrescribedKineticParameter::Rebuild(
 	);
 
 	this->interpolatedData = this->evalData;
+	this->prevTimestep = it;
 }
 
