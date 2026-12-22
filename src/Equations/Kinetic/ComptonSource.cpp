@@ -39,6 +39,12 @@ ComptonSource::ComptonSource(
         this->has_fhot = true;
     if (this->unknowns->HasUnknown(OptionConstants::UQTY_F_RE))
         this->has_fre = true;
+
+    // Only the fluid integral without a kinetic grid has a moving cutoff.
+    if (sourceMode == SOURCE_MODE_FLUID && !has_fhot && !has_fre) {
+        AddUnknownForJacobian(u, id_Eterm);
+        AddUnknownForJacobian(u, id_ntot);
+    }
     
     for(len_t ir=0; ir<nr; ir++){
         for(len_t i=0; i<n1[ir]; i++){
@@ -194,33 +200,20 @@ real_t ComptonSource::GetSourceFunction(len_t ir, len_t i, len_t j){
 /**
  * Returns the source function at (ir,i,j) differentiated with respect to the unknown x_derivId at (ir,i,j)
  */
-real_t ComptonSource::GetSourceFunctionJacobian(len_t ir, len_t i, len_t j, const len_t derivId){
-    if(sourceMode == SOURCE_MODE_FLUID){
-        if(derivId==id_Eterm) {
-            struct intparams params = {this->limit, this->wp, this->integratedComptonSpectrum, this->C1, this->C2, this->C3};
-            real_t pc = REFluid->GetEffectiveCriticalRunawayMomentum(ir);
-            if (pc == std::numeric_limits<real_t>::infinity())
-                return 0.;
-            real_t Eeff = REFluid->GetEffectiveCriticalField(ir);
-            real_t Eterm = unknowns->GetUnknownData(id_Eterm)[ir];
-            real_t sgnE = (Eterm>0) - (Eterm<0);
-            return -1/2 * (-integrand(pc, &params)) * pc * sgnE/( fabs(Eterm) - Eeff ) ;
-        }
-        else if(derivId==id_ntot) {
-            struct intparams params = {this->limit, this->wp, this->integratedComptonSpectrum, this->C1, this->C2, this->C3};
-            real_t pc = REFluid->GetEffectiveCriticalRunawayMomentum(ir);
-            if (pc == std::numeric_limits<real_t>::infinity())
-                return 0.;
-            real_t ntot = unknowns->GetUnknownData(id_ntot)[ir];
-            return 1/2 * (-integrand(pc, &params)) * pc / ntot;
-        }
-        else
-            return 0;
-    } 
-    else if(derivId==id_ntot)
-        return GetSourceFunction(ir,i,j);
-    else
+real_t ComptonSource::GetSourceFunctionJacobian(len_t ir, len_t, len_t, const len_t derivId){
+    // FluidSourceTerm handles the explicit n_tot factor, even for a fixed cutoff.
+    if (sourceMode != SOURCE_MODE_FLUID || has_fhot || has_fre)
         return 0;
+
+    const real_t dpc = REFluid->evaluatePartialCriticalMomentum(ir, derivId);
+    if (dpc == 0)
+        return 0;
+
+    // Differentiate the lower limit. As in EvaluateTotalComptonNumber,
+    // the momentum integrand excludes the azimuthal integral.
+    const real_t pc = REFluid->GetEffectiveCriticalRunawayMomentum(ir);
+    struct intparams params = {limit, wp, integratedComptonSpectrum, C1, C2, C3};
+    return -2*M_PI * scaleFactor * photonFlux * integrand(pc, &params) * dpc;
 }
 
 /**

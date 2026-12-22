@@ -43,6 +43,7 @@ namespace DREAMTESTS::_DREAM {
         );
 
         bool CompareEceffWithTabulated();
+        bool CheckComptonDerivatives();
         bool CompareGammaAvaWithTabulated();
         bool CompareConnorHastieRateWithTabulated();
         bool VerifyAnalyticalDistributionRE();

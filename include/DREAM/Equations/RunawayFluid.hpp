@@ -261,6 +261,7 @@ namespace DREAM {
         real_t evaluatePartialContributionSauterConductivity(len_t ir, len_t derivId, len_t n, bool collisionless);
         real_t evaluatePartialContributionBraamsConductivity(len_t ir, len_t derivId, len_t n);
         void evaluatePartialContributionAvalancheGrowthRate(real_t *dGamma, len_t derivId);
+        real_t evaluatePartialCriticalMomentum(len_t ir, len_t derivId) const;
         void evaluatePartialContributionComptonGrowthRate(real_t *dGamma, len_t derivId);
 
 

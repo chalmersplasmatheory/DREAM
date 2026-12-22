@@ -447,18 +447,15 @@ real_t RunawayFluid::evaluateComptonTotalCrossSectionAtP(real_t Eg, real_t pc){
 }
 
 real_t RunawayFluid::evaluateDSigmaComptonDpcAtP(real_t Eg, real_t pc){
-    real_t gamma_c = sqrt(1+pc*pc);
-    real_t x = Eg;
-    real_t x2 = x*x;
-    real_t x3 = x2*x;
-    real_t Wc = pc*pc/(gamma_c+1); // = gamma_c-1
-    real_t cc = 1 - 1/Eg * Wc /( Eg - Wc );
-    real_t r = 1+x*(1-cc);
-    return M_PI * Constants::r0 * Constants::r0 * ( 
-        - (x2-2*x-2)/x3 *  x/(1+2*x)                        // dSigma_compton/d(cosTheta_c)
-        +   1/(r*r*r) + 1/x3 * ( (1+2*x)*x / (r*r) + x )  
-        ) * (-1/x*(1/(x-Wc)-Wc/x2/((1-Wc/x)*(1-Wc/x))))     // d(cosTheta_c)/dWc       
-        * pc/gamma_c;                                       // dWc/dpc                                
+    const real_t gamma = sqrt(1 + pc*pc);
+    const real_t Wc = pc*pc/(gamma + 1);
+    const real_t r = Eg/(Eg - Wc);
+    const real_t cc = 1 - Wc/(Eg*(Eg - Wc));
+
+    // Differentiate the lower recoil-energy cutoff of the integrated
+    // Klein-Nishina cross section. The outgoing photon energy is Eg/r.
+    return -M_PI * Constants::r0 * Constants::r0 * (pc/gamma)
+        * (r + 1/r - 1 + cc*cc) / (Eg*Eg);
 }
 
 /**
@@ -941,36 +938,31 @@ void RunawayFluid::evaluatePartialContributionAvalancheGrowthRate(real_t *dGamma
 }
 
 /**
- * Calculation of the partial derivative of the compton scattering growth rate 
- * with respect to unknown quantities, assuming pc~sqrt(ntot/(E-Eceff)). Note 
- * also that although Eg_min depends on pc, the cross section is zero at Eg_min.
+ * Approximate the dependence of pc on E and n_tot by
+ * pc ~ sqrt(n_tot/(|E|-Eceff)), holding Eceff and collision factors fixed.
+ * Below threshold the Compton source and its derivatives vanish.
+ */
+real_t RunawayFluid::evaluatePartialCriticalMomentum(len_t ir, len_t derivId) const {
+    const real_t pc = criticalREMomentum[ir];
+    if (isinf(pc))
+        return 0;
+    if (derivId == id_Eterm) {
+        const real_t E = Eterm[ir];
+        const real_t sgnE = (E > 0) - (E < 0);
+        return -0.5 * pc * sgnE / (fabs(E) - effectiveCriticalField[ir]);
+    }
+    if (derivId == id_ntot && ntot[ir] > 0)
+        return 0.5 * pc / ntot[ir];
+    return 0;
+}
+
+/**
+ * Only the cutoff depends on the unknowns here. DiagonalComplexTerm
+ * accounts for the explicit n_tot multiplier of the rate.
  */
 void RunawayFluid::evaluatePartialContributionComptonGrowthRate(real_t *dGamma, len_t derivId) {
-
-    if(derivId==id_Eterm){
-        // set dGamma to d(Gamma)/d(E_term)
-        for(len_t ir=0; ir<nr; ir++){
-            if(isinf(criticalREMomentum[ir]))
-                dGamma[ir]=0;
-            else {
-                real_t sgnE = (Eterm[ir]>0) - (Eterm[ir]<0);
-                dGamma[ir] = -1/2* DComptonRateDpc[ir] * criticalREMomentum[ir] * sgnE/( fabs(Eterm[ir]) - effectiveCriticalField[ir] ) ;
-            }
-        }
-    } else if (derivId==id_ntot){
-        // set dGamma to d(Gamma)/d(ntot)-gamma_compton/ntot
-        // NOTE! This only includes the effect of ntot on pc, and not the explicit derivative!
-        // The explicit derivative will be added automatically since the compton source is implemented
-        // as a DiagonalComplexTerm
-        for(len_t ir=0; ir<nr; ir++){
-            if(isinf(criticalREMomentum[ir]))
-                dGamma[ir]=0;
-            else
-                dGamma[ir] = 1/2* DComptonRateDpc[ir] * criticalREMomentum[ir]/ntot[ir] ;
-        }
-    } else
-        for(len_t ir = 0; ir<nr; ir++)
-            dGamma[ir] = 0;
+    for (len_t ir = 0; ir < nr; ir++)
+        dGamma[ir] = DComptonRateDpc[ir] * evaluatePartialCriticalMomentum(ir, derivId);
 }
 
 /**
