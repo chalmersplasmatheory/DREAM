@@ -119,8 +119,8 @@ runaway region. This runaway mechanism is commonly known as the *avalanche
 mechanism* and will lead to an exponential growth in the number of runaway
 electrons.
 
-DREAM provides two fluid avalanche growth rates, ``FLUID`` and
-``FLUID_HESSLOW``, and two kinetic knock-on sources. ``ROSENBLUTH_PUTVINSKI`` uses the
+DREAM provides three fluid avalanche growth rates, ``FLUID``,
+``FLUID_HESSLOW`` and ``FLUID_MATCHED``, and two kinetic knock-on sources. ``ROSENBLUTH_PUTVINSKI`` uses the
 Rosenbluth–Putvinski (RP) approximation with infinitely energetic primaries
 aligned with the magnetic field. ``BOLTZMANN`` uses the Møller
 collision gain term for primaries with the energies and pitches resolved
@@ -128,7 +128,7 @@ on the kinetic grids, with stationary cold target electrons.
 
 .. note::
 
-   Note that also fluid growth rates can be used in simulations involving the
+   The ``FLUID`` and ``FLUID_HESSLOW`` rates can also be used with the
    runaway grid. In these simulations, the runaways produced with the fluid
    source term are added to the :math:`\xi=1` cell on the runaway grid (if
    :math:`E > 0`, otherwise to the :math:`\xi=-1` cell).
@@ -143,6 +143,8 @@ on the kinetic grids, with stationary cold target electrons.
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_FLUID``                | Modified ``HESSLOW`` model                                                                                      |
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
+| ``AVALANCHE_MODE_FLUID_MATCHED``        | Experimental stationary number rate with a corrected avalanche zero and a smooth high-field match               |
++-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_FLUID_HESSLOW``        | Implements Eq (14) in `Hesslow NF (2019) <https://doi.org/10.1088/1741-4326/ab26c2>`_                           |
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI`` | Kinetic source term derived by `Rosenbluth and Putvinski (1997) <https://doi.org/10.1088/0029-5515/37/10/I03>`_ |
@@ -155,6 +157,57 @@ The ``FLUID`` model modifies the ``FLUID_HESSLOW`` model by replacing the denomi
 :math:`\sqrt{4+\bar\nu_s\bar\nu_D}` appearing in (14) of the Hesslow paper by 
 :math:`\sqrt{4\bar\nu_s+\bar\nu_s\bar\nu_D}`, which increases the accuracy for 
 nearly neutral plasmas dominated by hydrogen collisions.
+
+**Matched stationary number rate**
+
+The experimental ``FLUID_MATCHED`` rate describes the net growth of a
+dilute runaway population. It uses local plasma and flux-surface quantities
+and requires a fluid runaway population. To enable it in an existing
+fluid calculation, use
+
+.. code-block:: python
+
+   import DREAM.Settings.CollisionHandler as Collisions
+   import DREAM.Settings.Equations.RunawayElectrons as Runaways
+
+   ds.runawaygrid.setEnabled(False)
+   ds.collisions.collfreq_type = Collisions.COLLFREQ_TYPE_PARTIALLY_SCREENED
+   ds.collisions.pstar_mode = Collisions.PSTAR_MODE_COLLISIONLESS
+   ds.collisions.lnlambda = Collisions.LNLAMBDA_ENERGY_DEPENDENT
+   ds.eqsys.n_re.setEceff(Runaways.COLLQTY_ECEFF_MODE_FULL)
+   ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_FLUID_MATCHED)
+   ds.other.include('fluid/Eava', 'fluid/Eceff', 'fluid/GammaAva',
+                    'fluid/dGammaAva_dE', 'fluid/dGammaAva_dn')
+
+The collision settings affect other terms too. Keep them identical in
+comparisons. The model retains the FULL force threshold ``fluid/Eceff``
+for critical momentum and primary sources. The zero :math:`E_0` of the
+**number rate** is ``fluid/Eava``. It uses the FULL optimum and the
+change in the averaged force with the pitch exponent. Avalanche growth
+can occur below the force threshold. The analytic runaway spectrum and
+Svensson transport keep the original FLUID momentum scale.
+
+The source is :math:`n_{\rm RE}\Gamma(|E|)`. For :math:`|E|\le E_0`,
+the rate is the signed tangent :math:`G(|E|/E_0-1)`. A monotone rational
+cubic matches the value and first derivative at both ends of the interval
+from :math:`E_0` to the field at :math:`p_\star=0.5`. Above it the model
+uses a polynomial approximation to a reduced toroidal Møller response.
+The correction to the force threshold, :math:`G` and the two cubic weights
+are empirical. The formulas and coefficients are in
+``src/Equations/MatchedAvalanche.hpp``. The signed field derivative is
+set to zero at the cusp at zero field. The total density derivative
+includes only the explicit birth-density dependence. The background
+quantities are updated on rebuild and held fixed in these derivatives.
+
+Use this option for studies of stationary number multiplication in
+partially screened plasmas with a smooth interior force maximum. Tests
+cover prescribed deuterium backgrounds including neutral D, Ar and Ne
+on smooth toroidal surfaces. Accuracy can deteriorate near the zero.
+The negative rate is a continuation for fluid use. It does not resolve
+slowing-down transients, reversal of an existing beam, or radial losses.
+The code rejects an invalid maximum, a nonphysical match or
+:math:`p_\star<0.06`. These checks do not certify accuracy for other
+compositions, extreme radiation or other geometries.
 
 The kinetic models ``ROSENBLUTH_PUTVINSKI`` and ``BOLTZMANN`` require the ``pCutAvalanche``
 setting to be specified, which introduces a model cutoff below which no knock-ons will

@@ -298,8 +298,7 @@ real_t DREAM::SvenssonTransport<T>::GetPBarInv_f(len_t ir, real_t *dr_pBarInv_f)
 
     // Essential values taken on the raidal (cell) grid
     const real_t *E       = this->unknowns->GetUnknownData(this->EID);
-    const real_t *EcEff   = this->REFluid->GetEffectiveCriticalField();
-    const real_t *gamma_r = this->REFluid->GetAvalancheGrowthRate();
+    auto ratio = [&](len_t i) { return this->REFluid->GetDistributionRateOverDrive(i,E[i]); };
 
     // Normalization factor for pBarInv
     const real_t normFactor = Constants::me * Constants::c / Constants::ec;
@@ -312,15 +311,15 @@ real_t DREAM::SvenssonTransport<T>::GetPBarInv_f(len_t ir, real_t *dr_pBarInv_f)
     // flux grid.
     if (ir == 0) {
         // Zero flux at r = 0. Therefore choose the value at "ir=1/2".
-        pBarInv_f = normFactor * gamma_r[0] / (std::abs(E[0])-EcEff[0]);
+        pBarInv_f = normFactor * ratio(0);
         
         if(dr_pBarInv_f != nullptr)
             *dr_pBarInv_f = 0.0;
     } else if (ir == this->nr_f - 1) {
         // Linearly extrapolating the value at the end point from the
         // two previous points.
-        pBarInv_f     = normFactor * gamma_r[ir-1] / (std::abs(E[ir-1])-EcEff[ir-1]);
-        tmp_pBarInv_f = normFactor * gamma_r[ir-2] / (std::abs(E[ir-2])-EcEff[ir-2]);
+        pBarInv_f     = normFactor * ratio(ir-1);
+        tmp_pBarInv_f = normFactor * ratio(ir-2);
 
         if(dr_pBarInv_f != nullptr){
             // N.B.! This order of operations is important
@@ -337,8 +336,8 @@ real_t DREAM::SvenssonTransport<T>::GetPBarInv_f(len_t ir, real_t *dr_pBarInv_f)
         //     * (0.5*dr[ir-2] + dr[ir-1])/dr_f[ir-2];
     } else {
         // In the middle, we simply linearly interpolate
-        tmp_pBarInv_f = normFactor * gamma_r[ir-1] / (std::abs(E[ir-1])-EcEff[ir-1]);
-        pBarInv_f  = normFactor * gamma_r[ir] / (std::abs(E[ir])-EcEff[ir]);
+        tmp_pBarInv_f = normFactor * ratio(ir-1);
+        pBarInv_f  = normFactor * ratio(ir);
 
         // N.B.! This order of operations is important!
         if(dr_pBarInv_f != nullptr){

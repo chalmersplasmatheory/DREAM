@@ -28,6 +28,7 @@ AVALANCHE_MODE_FLUID = 2
 AVALANCHE_MODE_FLUID_HESSLOW = 3
 AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI = 4
 AVALANCHE_MODE_BOLTZMANN = 5
+AVALANCHE_MODE_FLUID_MATCHED = 6
 
 COMPTON_MODE_NEGLECT = 1
 COMPTON_MODE_FLUID   = 2
@@ -505,6 +506,20 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
             raise EquationException("n_re: Invalid value assigned to 'hottail'. Expected integer.")
         if type(self.Eceff) != int:
             raise EquationException("n_re: Invalid value assigned to 'Eceff'. Expected integer.")
+        if self.avalanche == AVALANCHE_MODE_FLUID_MATCHED:
+            from .. import CollisionHandler as Collisions
+            c = self.settings.collisions
+            if self.settings.runawaygrid.enabled:
+                raise EquationException("FLUID_MATCHED requires a fluid runaway population.")
+            if (self.Eceff != COLLQTY_ECEFF_MODE_FULL or
+                    c.pstar_mode != Collisions.PSTAR_MODE_COLLISIONLESS or
+                    c.lnlambda != Collisions.LNLAMBDA_ENERGY_DEPENDENT or
+                    c.collfreq_type not in (Collisions.COLLFREQ_TYPE_PARTIALLY_SCREENED,
+                                            Collisions.COLLFREQ_TYPE_WALKOWIAK)):
+                raise EquationException(
+                    "FLUID_MATCHED requires FULL Eceff, collisionless pStar, "
+                    "energy-dependent lnLambda and partial screening."
+                )
         if self.avalanche in (AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI, AVALANCHE_MODE_BOLTZMANN) and self.pCutAvalanche == 0:
             raise EquationException("n_re: Invalid value assigned to 'pCutAvalanche'. Must be set explicitly when using ROSENBLUTH_PUTVINSKI avalanche.")
         if type(self.tritium) != int:

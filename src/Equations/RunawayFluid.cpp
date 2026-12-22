@@ -12,6 +12,7 @@
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/IO.hpp"
 #include "DREAM/NotImplementedException.hpp"
+#include "MatchedAvalanche.hpp"
 #include "FVM/TimeKeeper.hpp"
 #include <limits>
 
@@ -178,7 +179,7 @@ void RunawayFluid::Rebuild(const real_t t){
     TIME(NuD, nuD->RebuildRadialTerms());
 
     TIME(Derived, CalculateDerivedQuantities());
-    TIME(EcEff, effectiveCriticalFieldObject->CalculateEffectiveCriticalField(Ec_tot, Ec_free,effectiveCriticalField));
+    TIME(EcEff, effectiveCriticalFieldObject->CalculateEffectiveCriticalField(Ec_tot, Ec_free,effectiveCriticalField, UsesMatchedAvalanche()));
     TIME(PCrit, CalculateCriticalMomentum());
     TIME(Growthrates, CalculateGrowthRates(t));
 
@@ -191,7 +192,7 @@ void RunawayFluid::Rebuild(const real_t t){
  */
 bool RunawayFluid::parametersHaveChanged(){
     return unknowns->HasChanged(id_ncold) || unknowns->HasChanged(id_Tcold) || unknowns->HasChanged(id_ni) || 
-            unknowns->HasChanged(id_Eterm) || gridRebuilt;
+            unknowns->HasChanged(id_Eterm) || gridRebuilt || (UsesMatchedAvalanche() && unknowns->HasChanged(id_ntot));
 }
 
 /**
@@ -374,7 +375,10 @@ void RunawayFluid::CalculateGrowthRates(const real_t t){
     real_t *T_cold = unknowns->GetUnknownData(id_Tcold);
 
     for (len_t ir = 0; ir<this->nr; ir++){
-        avalancheGrowthRate[ir] = n_tot[ir] * constPreFactor * criticalREMomentumInvSq[ir];
+        if (UsesMatchedAvalanche())
+            CalculateMatchedAvalanche(ir);
+        else
+            avalancheGrowthRate[ir] = n_tot[ir] * constPreFactor * criticalREMomentumInvSq[ir];
         real_t pc = criticalREMomentum[ir]; 
 		real_t cmptnFlux = 0;
 		if (compton_photon_flux != nullptr)
@@ -607,7 +611,11 @@ real_t RunawayFluid::evaluatePStar(len_t ir, real_t E, gsl_function gsl_func, re
     real_t pLo = pc_COMPLETESCREENING[ir];
     real_t pUp = pc_NOSCREENING[ir];
     FindInterval(&pLo,&pUp, gsl_func);
-    FindRoot(pLo,pUp, &pStar, gsl_func,fsolve);
+    // Also use pStar to evaluate the high-field rate and its derivative.
+    if (UsesMatchedAvalanche())
+        FindRoot(pLo,pUp, &pStar, gsl_func,fsolve,1e-10);
+    else
+        FindRoot(pLo,pUp, &pStar, gsl_func,fsolve);
 
     return pStar;
 }
@@ -724,6 +732,11 @@ void RunawayFluid::AllocateQuantities(){
     pc_COMPLETESCREENING      = new real_t[nr];
     pc_NOSCREENING            = new real_t[nr];
     avalancheGrowthRate       = new real_t[nr];
+    if (UsesMatchedAvalanche()) {
+        avalancheZero.resize(nr);
+        avalancheDerivativeE.resize(nr);
+        avalancheDerivativeN.resize(nr);
+    }
     dreicerRunawayRate        = new real_t[nr];
 	pStar                     = new real_t[nr];
 	nusnuDatPStar             = new real_t[nr];
@@ -919,6 +932,12 @@ real_t RunawayFluid::evaluatePartialContributionBraamsConductivity(len_t ir, len
  * and density via Eceff ~ n_tot.
  */
 void RunawayFluid::evaluatePartialContributionAvalancheGrowthRate(real_t *dGamma, len_t derivId) {
+    if (UsesMatchedAvalanche()) {
+        for (len_t ir=0; ir<nr; ir++)
+            dGamma[ir] = derivId==id_Eterm ? avalancheDerivativeE[ir] :
+                (derivId==id_ntot ? avalancheDerivativeN[ir] : 0);
+        return;
+    }
     if( !( (derivId==id_Eterm) || (derivId==id_ntot) ) ){
         for(len_t ir = 0; ir<nr; ir++)
             dGamma[ir] = 0;
@@ -988,4 +1007,49 @@ void RunawayFluid::PrintTimings() {
  */
 void RunawayFluid::SaveTimings(SFile *sf, const std::string& path) {
     this->timeKeeper->SaveTimings(sf, path);
+}
+
+/**
+ * Calculate the net number source without changing the critical momentum
+ * used by the primary sources. The high branch reuses the fluid pStar.
+ */
+void RunawayFluid::CalculateMatchedAvalanche(len_t ir) {
+    namespace ma = MatchedAvalanche;
+    const auto pitch = effectiveCriticalFieldObject->GetPitchResponse(ir,effectiveCriticalField[ir]);
+    const real_t mc = Constants::me*Constants::c, e = Constants::ec;
+    const real_t Bmin = rGrid->GetBmin(ir);
+    const real_t B2 = Bmin*Bmin*rGrid->GetFSA_B2(ir);
+    const ma::Background b = {
+        effectiveCriticalField[ir],pitch.p,pitch.width,pitch.chi,
+        rGrid->GetEffPassFrac(ir),rGrid->GetXi0TrappedBoundary(ir),
+        rGrid->GetFSA_B(ir)/std::sqrt(rGrid->GetFSA_B2(ir)),e/mc,
+        e*e*e*e*B2/(6*M_PI*Constants::eps0*mc*mc*mc)
+    };
+    auto rates = [&](real_t p) {
+        return ma::Collision{
+            evaluateNuDHat(ir,p,collSettingsForPc),
+            evaluateNuSHat(ir,p,collSettingsForPc)
+        };
+    };
+    try {
+        const auto result = ma::evaluate(Eterm[ir],pStar[ir],b,constPreFactor*ntot[ir],rates);
+        avalancheZero[ir] = result.zero;
+        avalancheGrowthRate[ir] = result.gamma;
+        avalancheDerivativeE[ir] = result.dE;
+        avalancheDerivativeN[ir] = result.dLogK/ntot[ir];
+    } catch (const std::domain_error& ex) {
+        throw DREAMException("FLUID_MATCHED at ir=" LEN_T_PRINTF_FMT ", E=%g V/m, pStar=%g: %s",
+            ir,Eterm[ir],pStar[ir],ex.what());
+    }
+}
+
+/**
+ * The analytic spectrum and Svensson transport assume a common zero of
+ * the force and the reference FLUID rate. Preserve that momentum scale
+ * when the number source has a different zero. Cancel the drive first.
+ */
+real_t RunawayFluid::GetDistributionRateOverDrive(len_t ir, real_t field) const {
+    if (UsesMatchedAvalanche())
+        return ntot[ir]*constPreFactor/(pStar[ir]*pStar[ir]*std::max(std::abs(field),effectiveCriticalField[ir]));
+    return avalancheGrowthRate[ir]/(std::abs(field)-effectiveCriticalField[ir]);
 }

@@ -232,10 +232,8 @@ real_t AnalyticDistributionRE::evaluateEnergyDistributionWithE(
 	real_t*, real_t*
 ) {
     real_t n_re  = unknowns->GetUnknownData(id_nre)[ir];
-    real_t Eceff = REFluid->GetEffectiveCriticalField(ir);
-    real_t GammaAva = REFluid->GetAvalancheGrowthRate(ir);
-
-    real_t p0 = Constants::ec/(Constants::me*Constants::c) * (fabs(Eterm) - Eceff) * sqrt(rGrid->GetFSA_B2(ir)) / GammaAva;
+    real_t ratio = REFluid->GetDistributionRateOverDrive(ir,Eterm);
+    real_t p0 = Constants::ec/(Constants::me*Constants::c) * sqrt(rGrid->GetFSA_B2(ir)) / ratio;
     real_t F0 = n_re /(p0*p*p) * exp(-p/p0);
 
     return F0;

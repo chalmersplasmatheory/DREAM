@@ -282,6 +282,11 @@ void OtherQuantityHandler::DefineQuantities() {
     DEF_FL("fluid/Ecfree", "Connor-Hastie threshold field (calculated with n=n_free) [V/m]", qd->Store(this->REFluid->GetConnorHastieField_COMPLETESCREENING()););
     DEF_FL("fluid/Ectot", "Connor-Hastie threshold field (calculated with n=n_tot) [V/m]", qd->Store(this->REFluid->GetConnorHastieField_NOSCREENING()););
     DEF_FL("fluid/EDreic", "Dreicer electric field [V/m]", qd->Store(this->REFluid->GetDreicerElectricField()););
+    if (this->REFluid->UsesMatchedAvalanche()) {
+        DEF_FL("fluid/Eava", "Matched avalanche zero [V/m]", qd->Store(this->REFluid->GetAvalancheZero()););
+        DEF_FL("fluid/dGammaAva_dE", "Matched rate derivative with respect to signed field [m/V/s]", qd->Store(this->REFluid->GetAvalancheDerivativeE()););
+        DEF_FL("fluid/dGammaAva_dn", "Explicit matched rate derivative with respect to total density [m^3/s]", qd->Store(this->REFluid->GetAvalancheDerivativeN()););
+    }
     DEF_FL("fluid/GammaAva", "Avalanche growth rate [s^-1]", qd->Store(this->REFluid->GetAvalancheGrowthRate()););
     DEF_FL("fluid/gammaDreicer", "Dreicer runaway rate [s^-1 m^-3]", qd->Store(this->REFluid->GetDreicerRunawayRate()););
     if(tracked_terms->comptonSource_fluid != nullptr){

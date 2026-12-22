@@ -9,6 +9,7 @@ namespace DREAM { class RunawayFluid; }
 #include <gsl/gsl_errno.h>
 #include <gsl/gsl_min.h>
 #include <string>
+#include <vector>
 #include "DREAM/Equations/AnalyticDistributionRE.hpp"
 #include "DREAM/Equations/ConnorHastie.hpp"
 #include "DREAM/Equations/DreicerNeuralNetwork.hpp"
@@ -85,7 +86,7 @@ namespace DREAM {
         real_t *tritiumRate=nullptr;             // (dnRE/dt)_Tritium = nTritium * ...
         real_t *comptonRate=nullptr;             // (dnRE/dt)_Compton = n_tot * ...
         real_t *DComptonRateDpc=nullptr;         // d/dpc((dnRE/dt)_Compton)
-        real_t *effectiveCriticalField=nullptr;  // Eceff: Gamma_ava(Eceff) = 0
+        real_t *effectiveCriticalField=nullptr;  // Force threshold used by the critical momentum
         real_t *electricConductivity=nullptr;
 		real_t *pStar=nullptr;					 // Effective critical momentum pStar
 		real_t *nusnuDatPStar=nullptr;			 // normalized nu_s*nu_D evaluated at pStar
@@ -108,6 +109,8 @@ namespace DREAM {
         void CalculateDerivedQuantities();
         void CalculateCriticalMomentum();
         void CalculateGrowthRates(const real_t t);
+        void CalculateMatchedAvalanche(len_t ir);
+        std::vector<real_t> avalancheZero, avalancheDerivativeE, avalancheDerivativeN;
 
         static void FindECritInterval(len_t ir, real_t *E_lower, real_t *E_upper, void *par);
 
@@ -203,6 +206,15 @@ namespace DREAM {
             {return tauEETh;}
         
         
+
+        bool UsesMatchedAvalanche() const
+            {return ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_MATCHED;}
+        const real_t *GetAvalancheZero() const
+            {return UsesMatchedAvalanche() ? avalancheZero.data() : effectiveCriticalField;}
+        const real_t *GetAvalancheDerivativeE() const {return avalancheDerivativeE.data();}
+        const real_t *GetAvalancheDerivativeN() const {return avalancheDerivativeN.data();}
+        // Keep the momentum-scale closure separate from the number source.
+        real_t GetDistributionRateOverDrive(len_t ir, real_t field) const;
 
         const real_t GetAvalancheGrowthRate(len_t ir) const
             {return avalancheGrowthRate[ir];}
