@@ -2,10 +2,12 @@
 #define _DREAM_EQUATIONS_ADAPTIVE_MHD_LIKE_TRANSPORT_TERM_HPP
 
 #include "FVM/Equation/EquationTerm.hpp"
+#include "DREAM/StepHistory.hpp"
+#include "DREAM/StepStateHolder.hpp"
 
 
 namespace DREAM {
-	class AdaptiveMHDLikeTransportTerm {
+	class AdaptiveMHDLikeTransportTerm : public StepStateHolder {
 	protected:
 		FVM::Grid *grid;
 		FVM::UnknownQuantityHandler *uqh;
@@ -24,6 +26,16 @@ namespace DREAM {
 		real_t javg = 0;
 		real_t *mask = nullptr;
 
+		// On/off state (first value) and mask used in the most recent time
+		// steps, so that a step starts from the state of the step which
+		// ended at the solution it starts from
+		static const len_t N_STATE_HISTORY = 6;
+		StepHistory *stateHist = nullptr;
+		bool warnedMissingState = false;
+
+		bool RestoreState(const real_t);
+		void StoreState(const real_t, const real_t);
+
 		bool IsCurrentGradientExceeded(const len_t);
 		bool IsCurrentGradientSuppressed(const len_t);
 	public:
@@ -34,6 +46,9 @@ namespace DREAM {
 		virtual ~AdaptiveMHDLikeTransportTerm();
 
 		bool CheckTransportEnabled(const real_t);
+
+		virtual void UseStepState(const real_t, const real_t) override;
+		virtual bool AllowExtrapolation(const CheckedStep&) override;
 
 		bool IsCurrentGradientExceeded();
 		bool IsCurrentGradientSuppressed();
