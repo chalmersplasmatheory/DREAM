@@ -48,7 +48,8 @@ namespace DREAM {
         WhistlerDispersion(real_t B0_val, real_t density_val, 
                           real_t ion_mass_ratio_val=1836.0, 
                           real_t Zeff_val=1.0,
-                          bool use_simple=false);
+                          bool use_simple=false,
+                          bool verbose=true);
         
         ~WhistlerDispersion();
         
@@ -66,10 +67,54 @@ namespace DREAM {
         
         /**
          * Inverse simplified dispersion: given ω and k_∥, find k_⊥
+         *   ω = k|k_∥|w  =>  k = ω/(|k_∥|w),  k_⊥ = sqrt(k² - k_∥²)
+         * Returns a negative value if |k_∥| exceeds the parallel cutoff.
          */
         real_t calculateKperpSimple(real_t omega, real_t k_par) const;
-        
+
+        /**
+         * Invert the cold-plasma dispersion relation at FIXED frequency.
+         *
+         * Given the (fixed) wave frequency omega and the local parallel
+         * wavenumber k_par (which follows from the toroidal mode number,
+         * k_parallel prop. B), find the small-angle whistler solution
+         *
+         *   n(omega, theta) cos(theta) = |k_parallel| c / omega,
+         *
+         * with n^2 the largest positive root of the Appleton-Hartree
+         * quadratic.  On return, `theta` is the (absolute) propagation angle
+         * in (0, pi/2) and `k` the total wavenumber; the caller sets
+         * theta_k = pi - theta when k_parallel < 0.
+         *
+         * Returns false when the injected branch does not exist, i.e. when
+         * |k_parallel| >= k_parallel,max(omega) (the n_perp = 0 parallel
+         * cutoff).  The near-resonance-cone branch (k_perp >> k_parallel) is
+         * deliberately NOT selected: it is a different, quasi-electrostatic
+         * mode that is not the injected one.
+         */
+        bool calculateKperpFromOmega(real_t omega, real_t kpar,
+                                     real_t &kperp, real_t &theta,
+                                     real_t &k) const;
+
+        /**
+         * Largest parallel wavenumber of the whistler branch at frequency
+         * omega: k_parallel,max = n(theta=0) * omega/c.  Returns a negative
+         * value when no whistler branch exists at this frequency.
+         */
+        real_t maxKpar(real_t omega) const;
+
         real_t calculateGroupVelocity(real_t k, real_t theta) const;
+
+        /**
+         * Group velocity d(omega)/dk at a KNOWN frequency, obtained from the
+         * implicit function theorem applied to
+         *   F(omega,k) = n^2(omega,theta) - (k c / omega)^2 = 0,
+         * i.e. v_g = -(dF/dk)/(dF/domega) with dF/domega by a central
+         * difference of n^2.  This avoids two additional `calculateOmega`
+         * root finds, which matters when the velocity is needed for every
+         * (surface, psi, mode) entry of the orbit table.
+         */
+        real_t calculateGroupVelocityAtOmega(real_t omega, real_t k, real_t theta) const;
         
         void calculatePolarization(real_t omega, real_t k, real_t theta,
                                   real_t &Ex_out, real_t &Ey_out, real_t &Ez_out) const;
@@ -88,7 +133,7 @@ namespace DREAM {
         void printInfo() const;
         
     private:
-        void initializeParameters();
+        void initializeParameters(bool verbose=true);
         
         /**
          * Calculate Stix parameters S, D, P for cold plasma
@@ -101,6 +146,13 @@ namespace DREAM {
          * Returns all valid positive real roots for n²
          */
         std::vector<real_t> solveRefractiveIndex(real_t omega, real_t theta) const;
+
+        /**
+         * Largest positive n^2 root of the Appleton-Hartree quadratic,
+         * without any heap allocation.  Returns a negative value when no
+         * positive root exists.  Same branch as solveRefractiveIndex().
+         */
+        real_t refractiveIndexSquaredMax(real_t omega, real_t theta) const;
     };
 }
 

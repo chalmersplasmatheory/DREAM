@@ -18,6 +18,7 @@ using namespace DREAM;
  */
 WaveSpectrum::WaveSpectrum(len_t nk, len_t nkt)
     : num_k(nk), num_ktheta(nkt), num_modes(nk * nkt),
+      has_aux(false),
       spectrum_type(OptionConstants::WAVE_SPECTRUM_UNIFORM) {
     
     initializeArrays();
@@ -37,6 +38,9 @@ void WaveSpectrum::initializeArrays() {
     k_array.resize(num_modes, 0.0);
     ktheta_array.resize(num_modes, 0.0);
     amplitude.resize(num_modes, 0.0);
+    omega_array.resize(num_modes, 0.0);
+    kpar_array.resize(num_modes, 0.0);
+    weight_array.resize(num_modes, 0.0);
 }
 
 /**
@@ -45,6 +49,7 @@ void WaveSpectrum::initializeArrays() {
 void WaveSpectrum::setUniformSpectrum(real_t k_min, real_t k_max, 
                                      real_t ktheta_min, real_t ktheta_max) {
     spectrum_type = OptionConstants::WAVE_SPECTRUM_UNIFORM;
+    has_aux = false;
     
     uniform_params.k_min = k_min;
     uniform_params.k_max = k_max;
@@ -194,6 +199,26 @@ void WaveSpectrum::setAmplitude(len_t idx, real_t amp) {
         std::cerr << "WaveSpectrum: ERROR - Index " << idx 
                   << " out of range (max " << num_modes-1 << ")" << std::endl;
     }
+}
+
+/**
+ * Set the auxiliary data of one mode of the (omega, k_parallel)
+ * parametrization.  The (k, theta_k) pair is the reference-surface wave
+ * vector obtained by inverting the local dispersion relation.
+ */
+void WaveSpectrum::setModeAux(len_t idx, real_t k, real_t theta,
+                              real_t omega, real_t kpar, real_t weight) {
+    if (idx >= num_modes) {
+        std::cerr << "WaveSpectrum: ERROR - setModeAux index " << idx
+                  << " out of range (max " << num_modes-1 << ")" << std::endl;
+        return;
+    }
+    k_array[idx] = k;
+    ktheta_array[idx] = theta;
+    omega_array[idx] = omega;
+    kpar_array[idx] = kpar;
+    weight_array[idx] = weight;
+    has_aux = true;
 }
 
 /**

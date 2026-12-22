@@ -347,6 +347,10 @@ namespace DREAM::FVM {
 
         FluxSurfaceAverager *GetFluxSurfaceAverager(){return fluxSurfaceAverager;}
 
+        // Access the generator, e.g. to evaluate B(theta) and the spatial
+        // Jacobian at arbitrary poloidal angles (used for bounce averages).
+        RadialGridGenerator *GetRadialGridGenerator(){return generator;}
+
 		bool HasMagneticFieldMultipleOptima() { return this->generator->HasFieldMultipleOptima(); }
         bool NeedsRebuild(const real_t t) const { return this->generator->NeedsRebuild(t); }
 

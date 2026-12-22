@@ -78,6 +78,25 @@ void SimulationGenerator::DefineOptions_f_general(Settings *s, const string& mod
     s->DefineSetting(mod + "/quasilinear/ktheta_max", "Maximum angle (rad)", (real_t)0.3);
     s->DefineSetting(mod + "/quasilinear/harmonic_mode", "Resonance harmonic mode", (int_t)OptionConstants::QL_HARMONIC_N_MINUS_1);
     s->DefineSetting(mod + "/quasilinear/use_simple_dispersion", "Use simplified whistler dispersion (ω = k|k_∥| * w) instead of full PDRF (0=no, 1=yes)", (int_t)1);
+    s->DefineSetting(mod + "/quasilinear/kpar_scaling", "Scale the parallel wavenumber with the local magnetic field (k_parallel*R = const, spectrum given at B=B0): 0=no, 1=yes", (int_t)1);
+
+    // Wave-spectrum parametrization:
+    //   1 = legacy (k, theta_k) grid, each mode's omega follows the local dispersion
+    //   2 = physical (omega, k_parallel) grid: the antenna frequency is FIXED,
+    //       k_parallel follows the toroidal mode number (k_par ~ B) and
+    //       k_perp is obtained from the local cold-plasma dispersion relation
+    s->DefineSetting(mod + "/quasilinear/parametrization", "Wave-spectrum parametrization: 1=(k,theta_k) legacy, 2=(omega,k_parallel) physical", (int_t)1);
+    s->DefineSetting(mod + "/quasilinear/frequency_min", "Lower edge of the injected frequency band [Hz] (parametrization=2)", (real_t)466e6);
+    s->DefineSetting(mod + "/quasilinear/frequency_max", "Upper edge of the injected frequency band [Hz] (parametrization=2)", (real_t)486e6);
+    s->DefineSetting(mod + "/quasilinear/num_omega", "Number of frequencies across the band (parametrization=2)", (int_t)20);
+    s->DefineSetting(mod + "/quasilinear/kpar_min", "Minimum parallel wavenumber at the reference field [m^-1] (parametrization=2)", (real_t)-41.66);
+    s->DefineSetting(mod + "/quasilinear/kpar_max", "Maximum parallel wavenumber at the reference field [m^-1] (parametrization=2)", (real_t)-35.40);
+    s->DefineSetting(mod + "/quasilinear/num_kpar", "Number of parallel wavenumbers (parametrization=2)", (int_t)40);
+    s->DefineSetting(mod + "/quasilinear/reference_B", "Magnetic field at which the antenna spectrum is specified [T] (0 = radialgrid/B0)", (real_t)0.0);
+    s->DefineSetting(mod + "/quasilinear/reference_density", "Electron density at which the antenna spectrum is specified [m^-3] (0 = quasilinear/density)", (real_t)0.0);
+    s->DefineSetting(mod + "/quasilinear/num_psi", "Number of psi=B/Bmin points in the per-surface wave-vector table (parametrization=2)", (int_t)96);
+    s->DefineSetting(mod + "/quasilinear/apply_parallel_cutoff", "Zero the coefficients beyond the parallel cutoff of the whistler branch (parametrization=2): 0=no, 1=yes", (int_t)1);
+    s->DefineSetting(mod + "/quasilinear/spectrum_dump_file", "If non-empty, write the local wave-vector table (k_par,k_perp,k,theta,omega,weight) to this CSV file", (const std::string&)"");
 
     s->DefineSetting(mod + "/mode", "Which model to use for distribution (analytical function or numerical resolved on kinetic grid)", (int_t) OptionConstants::UQTY_DISTRIBUTION_MODE_NUMERICAL);
 

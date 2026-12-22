@@ -215,6 +215,19 @@ void WaveParticleCoupling::calculateBracketAndDen(
     real_t omega = dispersion.calculateOmega(k, theta_k);
     if (omega < 0) { bracket = 0.0; den = 1.0; return; }
 
+    real_t v_g = calculateGroupVelocity(k, theta_k, dispersion);
+    calculateBracketAndDen(p, xi, omega, k, theta_k, v_g, n, dispersion,
+                           bracket, den);
+}
+
+void WaveParticleCoupling::calculateBracketAndDen(
+    real_t p, real_t xi, real_t omega, real_t k, real_t theta_k,
+    real_t v_g, int n,
+    const WhistlerDispersion &dispersion,
+    real_t &bracket, real_t &den
+) const {
+    if (omega <= 0) { bracket = 0.0; den = 1.0; return; }
+
     real_t Ex, Ey, Ez;
     calculate_den(omega, k, theta_k, Ex, Ey, Ez, den);
 
@@ -243,7 +256,6 @@ void WaveParticleCoupling::calculateBracketAndDen(
     real_t psi_imag = Ey * bessel_n_prime;
     real_t psi_norm_sq = psi_real * psi_real + psi_imag * psi_imag;
 
-    real_t v_g = calculateGroupVelocity(k, theta_k, dispersion);
     real_t denom = std::abs(v_g - v_parallel * std::cos(theta_k));
     if (denom < 1e-10) denom = 1e-10;
 

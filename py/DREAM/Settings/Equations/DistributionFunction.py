@@ -452,12 +452,32 @@ class DistributionFunction(UnknownQuantity):
                     'amplitude': getattr(self, 'ql_amplitude', 1e-10),
                     'harmonic_mode': getattr(self, 'ql_harmonic_mode', QL_HARMONIC_N_MINUS_1),
                     'use_simple_dispersion': getattr(self, 'ql_use_simple_dispersion', 1),
+                    'kpar_scaling': getattr(self, 'ql_kpar_scaling', 1),
+                    # Wave-spectrum parametrization (1 = (k,theta_k) legacy,
+                    # 2 = (omega,k_parallel) physical)
+                    'parametrization': getattr(self, 'ql_parametrization', 1),
+                    'frequency_min': getattr(self, 'ql_frequency_min', 466e6),
+                    'frequency_max': getattr(self, 'ql_frequency_max', 486e6),
+                    'num_omega': getattr(self, 'ql_num_omega', 20),
+                    'kpar_min': getattr(self, 'ql_kpar_min', -41.66),
+                    'kpar_max': getattr(self, 'ql_kpar_max', -35.40),
+                    'num_kpar': getattr(self, 'ql_num_kpar', 40),
+                    'reference_B': getattr(self, 'ql_reference_B', 0.0),
+                    'reference_density': getattr(self, 'ql_reference_density', 0.0),
+                    'num_psi': getattr(self, 'ql_num_psi', 96),
+                    'apply_parallel_cutoff': getattr(self, 'ql_apply_cutoff', 1),
                     # Periodic injection parameters (QUADRE-style)
                     'start_inject_time': getattr(self, 'ql_start_inject_time', -1.0),
                     'inject_cycle_duration': getattr(self, 'ql_inject_cycle_duration', 0.0),
                     'ramp_time': getattr(self, 'ql_ramp_time', 0.0)
                 }
                 
+                # Only write the dump path when it is set: an empty string in
+                # the settings file is read back as a null char* by the HDF5
+                # layer and crashes the C++ reader.
+                if getattr(self, 'ql_dump_file', ''):
+                    data['quasilinear']['spectrum_dump_file'] = self.ql_dump_file
+
                 # Only save precomputed_file if actually using pre-computed matrix
                 if getattr(self, 'ql_use_precomputed_matrix', 0) == 1:
                     data['quasilinear']['precomputed_file'] = getattr(self, 'ql_precomputed_file', '')
@@ -603,6 +623,22 @@ class DistributionFunction(UnknownQuantity):
                                amplitude=1e-10,
                                harmonic_mode='n_minus_1',
                                use_simple_dispersion=False,
+                               kpar_scaling='toroidal',
+                               # Wave-spectrum parametrization:
+                               #   'k_theta'    : legacy, each mode is a (k,theta_k)
+                               #                  point and omega follows the
+                               #                  local dispersion relation;
+                               #   'omega_kpar' : the antenna frequency is fixed
+                               #                  (or a band), k_parallel follows the
+                               #                  toroidal mode number and k_perp is
+                               #                  obtained from the local dispersion.
+                               parametrization='k_theta',
+                               frequency_min=466e6, frequency_max=486e6,
+                               num_omega=20,
+                               kpar_min=None, kpar_max=None, num_kpar=40,
+                               reference_B=None, reference_density=None, num_psi=96,
+                               apply_parallel_cutoff=True,
+                               spectrum_dump_file='',
                                # Pre-computed matrix mode
                                use_precomputed_matrix=False,
                                precomputed_file='',
@@ -630,6 +666,12 @@ class DistributionFunction(UnknownQuantity):
             use_simple_dispersion: If True, use simplified whistler dispersion relation
                                    (ω = k|k_∥| * w) instead of full PDRF calculation.
                                    Much faster but less accurate. Useful for debugging.
+            kpar_scaling:    How the parallel wavenumber varies with position.
+                                   'toroidal' (default): the spectrum is interpreted at
+                                   B = B0 (magnetic axis) and k_∥ is scaled with the local
+                                   field, k_∥(r,θ) = k_∥,core B(r,θ)/B0, i.e. k_∥ R = const.
+                                   'none': k_∥ is kept at the value given in the spectrum
+                                   (interpreted as the local, resonant value).
             use_precomputed_matrix: If True, load pre-computed diffusion matrix from HDF5 file
             precomputed_file: Path to HDF5 file containing pre-computed matrix
             start_inject_time: Time to start wave injection in seconds. 
@@ -700,6 +742,29 @@ class DistributionFunction(UnknownQuantity):
         self.ql_ktheta_max = ktheta_max if ktheta_max is not None else 0.3
         self.ql_amplitude = amplitude
         self.ql_use_simple_dispersion = 1 if use_simple_dispersion else 0  # Convert bool to int for HDF5 serialization
+        # k_parallel scaling: 'toroidal' = k_par ∝ B (spectrum given at B = B0),
+        # 'none' = constant k_par (spectrum given at the resonant location)
+        self.ql_kpar_scaling = 0 if kpar_scaling in (None, False, 'none', 0) else 1
+
+        # Wave-spectrum parametrization
+        if parametrization in (2, 'omega_kpar', 'omega-kpar', 'physical'):
+            self.ql_parametrization = 2
+        elif parametrization in (1, 'k_theta', 'ktheta', 'legacy'):
+            self.ql_parametrization = 1
+        else:
+            raise EquationException(f"Unknown wave-spectrum parametrization: {parametrization}")
+
+        self.ql_frequency_min = frequency_min
+        self.ql_frequency_max = frequency_max
+        self.ql_num_omega = num_omega
+        self.ql_kpar_min = kpar_min if kpar_min is not None else -41.66
+        self.ql_kpar_max = kpar_max if kpar_max is not None else -35.40
+        self.ql_num_kpar = num_kpar
+        self.ql_reference_B = reference_B if reference_B is not None else 0.0
+        self.ql_reference_density = reference_density if reference_density is not None else 0.0
+        self.ql_num_psi = num_psi
+        self.ql_apply_cutoff = 1 if apply_parallel_cutoff else 0
+        self.ql_dump_file = spectrum_dump_file
         
         # Set periodic injection parameters
         self.ql_start_inject_time = start_inject_time

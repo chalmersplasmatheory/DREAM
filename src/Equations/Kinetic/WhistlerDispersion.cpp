@@ -21,12 +21,13 @@ using namespace DREAM;
 WhistlerDispersion::WhistlerDispersion(real_t B0_val, real_t density_val, 
                                       real_t ion_mass_ratio_val, 
                                       real_t Zeff_val,
-                                      bool use_simple)
+                                      bool use_simple,
+                                      bool verbose)
     : B0(B0_val), density(density_val), 
       ion_mass_ratio(ion_mass_ratio_val), Zeff(Zeff_val),
       use_simple_dispersion(use_simple) {
     
-    initializeParameters();
+    initializeParameters(verbose);
 }
 
 /**
@@ -38,7 +39,7 @@ WhistlerDispersion::~WhistlerDispersion() {
 /**
  * Initialize derived physical parameters
  */
-void WhistlerDispersion::initializeParameters() {
+void WhistlerDispersion::initializeParameters(bool verbose) {
     // Cyclotron frequencies (positive magnitudes)
     omega_ce = e_charge * B0 / m_electron;
     omega_ci = omega_ce / ion_mass_ratio;
@@ -60,6 +61,9 @@ void WhistlerDispersion::initializeParameters() {
     // Legacy w_factor (kept for backward compatibility if use_simple_dispersion=true)
     w_factor = omega_ce * c * c / (omega_pe * omega_pe);
     
+    if (!verbose)
+        return;
+
     if (use_simple_dispersion) {
         std::cout << "WhistlerDispersion initialized (SIMPLIFIED dispersion relation):" << std::endl;
         std::cout << "  Dispersion: ω = k|k_∥| * w" << std::endl;
@@ -257,4 +261,219 @@ real_t WhistlerDispersion::calculateOmegaSimple(real_t k, real_t theta) const {
     return k * std::abs(k_parallel) * w_factor;
 }
 
-// ... (Keep other utility methods like calculateGroupVelocity, printInfo, etc. as they were)
+/**
+ * Group velocity d(omega)/dk, evaluated with a centred finite difference.
+ * It enters the quasi-linear resonance denominator |v_g - v_parallel cos(theta_k)|
+ * (the Jacobian of the resonance delta function in k-space).
+ */
+real_t WhistlerDispersion::calculateGroupVelocity(real_t k, real_t theta) const {
+    real_t dk = 1e-2*std::abs(k);
+    if (dk <= 0) dk = 1e-3;
+
+    real_t klo = k - dk;
+    if (klo <= 0) klo = 0.5*dk;
+    real_t khi = k + dk;
+
+    real_t wlo = calculateOmega(klo, theta);
+    real_t whi = calculateOmega(khi, theta);
+
+    return (whi - wlo)/(khi - klo);
+}
+
+// ... (Keep other utility methods like printInfo etc. as they were)
+/**
+ * Largest positive n^2 root of the Appleton-Hartree quadratic.
+ * Allocation-free version of solveRefractiveIndex() (same branch).
+ */
+real_t WhistlerDispersion::refractiveIndexSquaredMax(real_t omega, real_t theta) const {
+    real_t S, D, P;
+    calculateStixParameters(omega, S, D, P);
+
+    real_t sin_t = std::sin(theta);
+    real_t cos_t = std::cos(theta);
+    real_t sin2 = sin_t * sin_t;
+    real_t cos2 = cos_t * cos_t;
+
+    real_t A = S * sin2 + P * cos2;
+    real_t B = (S * S - D * D) * sin2 + P * S * (1.0 + cos2);
+    real_t C = P * (S * S - D * D);
+
+    if (std::abs(A) < 1e-12) {
+        if (std::abs(B) < 1e-12)
+            return -1.0;
+        real_t n2 = C / B;
+        return (n2 > 0) ? n2 : -1.0;
+    }
+
+    real_t disc = B * B - 4.0 * A * C;
+    if (disc < 0)
+        return -1.0;
+
+    real_t sq = std::sqrt(disc);
+    real_t n2a = (B + sq) / (2.0 * A);
+    real_t n2b = (B - sq) / (2.0 * A);
+    real_t n2 = std::max(n2a, n2b);
+    return (n2 > 0) ? n2 : -1.0;
+}
+
+/**
+ * Largest parallel wavenumber of the whistler branch at frequency omega:
+ *   k_parallel,max = n(theta=0) * omega / c
+ * (the point where k_perp = 0).  Returns a negative value when the
+ * frequency has no whistler branch.
+ */
+real_t WhistlerDispersion::maxKpar(real_t omega) const {
+    if (!(omega > 0) || omega >= omega_ce)
+        return -1.0;
+
+    if (use_simple_dispersion) {
+        // omega = k |k_par| w -> at theta = 0, k_par = k and
+        // omega = k^2 w  =>  |k_par| = sqrt(omega/w)
+        if (w_factor <= 0)
+            return -1.0;
+        return std::sqrt(omega / w_factor);
+    }
+
+    // n(theta -> 0): both roots of the Appleton-Hartree quadratic reduce to
+    // the parallel (R/L) modes; take the whistler (larger n^2) one.
+    real_t n2 = refractiveIndexSquaredMax(omega, 0.0);
+    if (n2 <= 0)
+        return -1.0;
+    return std::sqrt(n2) * omega / c;
+}
+
+/**
+ * Inverse of the simplified dispersion: omega = k |k_par| w.
+ * Returns k_perp, or a negative value if |k_par| exceeds the cutoff.
+ */
+real_t WhistlerDispersion::calculateKperpSimple(real_t omega, real_t kpar) const {
+    if (!(omega > 0) || !(w_factor > 0) || std::abs(kpar) < 1e-30)
+        return -1.0;
+
+    real_t k = omega / (std::abs(kpar) * w_factor);
+    if (k <= std::abs(kpar))
+        return -1.0;
+
+    return std::sqrt(k * k - kpar * kpar);
+}
+
+/**
+ * Invert the full dispersion relation at fixed frequency.
+ *
+ * We look for the small-angle (propagating, antenna-like) whistler branch:
+ *   H(theta) = n(omega,theta) cos(theta) - |k_par| c / omega = 0.
+ * H(0) = n(theta=0) - n_par > 0 as long as  n_par < k_parallel,max*..., and H
+ * decreases to negative values as theta grows (n_par passes through its
+ * minimum); the first sign change from + to - is therefore the physical
+ * branch.  Beyond that minimum n_par grows again towards the resonance cone,
+ * which gives a second, quasi-electrostatic root that we deliberately skip.
+ *
+ * Returns false when n_par exceeds n(theta=0) (parallel cutoff) or when no
+ * sign change is found.
+ */
+bool WhistlerDispersion::calculateKperpFromOmega(real_t omega, real_t kpar,
+                                                 real_t &kperp, real_t &theta,
+                                                 real_t &k) const {
+    kperp = -1.0; theta = -1.0; k = -1.0;
+
+    if (!(omega > 0) || omega >= omega_ce || std::abs(kpar) < 1e-30)
+        return false;
+
+    // Simplified dispersion: closed form
+    if (use_simple_dispersion) {
+        real_t kp = calculateKperpSimple(omega, kpar);
+        if (kp < 0)
+            return false;
+        k = std::sqrt(kp*kp + kpar*kpar);
+        theta = std::acos(std::min((real_t)1.0, std::abs(kpar)/k));
+        kperp = kp;
+        return true;
+    }
+
+    real_t npar = std::abs(kpar) * c / omega;
+
+    // Parallel cutoff: the branch ends where k_perp -> 0.
+    real_t n2_0 = refractiveIndexSquaredMax(omega, 0.0);
+    if (n2_0 <= 0)
+        return false;
+    real_t n0 = std::sqrt(n2_0);
+    if (npar >= n0)
+        return false;
+
+    // Coarse scan for the first sign change of H(theta), theta in (0, pi/2).
+    const int N = 64;
+    real_t t_lo = 0.0, t_hi = -1.0;
+    real_t h_prev = n0 - npar;      // H(0)
+
+    for (int i = 1; i <= N; i++) {
+        real_t th = 0.5*M_PI*real_t(i)/real_t(N);
+        real_t n2 = refractiveIndexSquaredMax(omega, th);
+        if (n2 <= 0)
+            continue;               // numerical failure near the cone: skip
+        real_t h = std::sqrt(n2)*std::cos(th) - npar;
+        if (h_prev > 0.0 && h <= 0.0) {
+            t_lo = 0.5*M_PI*real_t(i-1)/real_t(N);
+            t_hi = th;
+            break;
+        }
+        h_prev = h;
+    }
+
+    if (t_hi < 0.0) {
+        // No sign change: either the branch minimum is above npar (no oblique
+        // solution at this frequency) or the scan was too coarse.
+        return false;
+    }
+
+    // Bisection on H(theta)
+    for (int it = 0; it < 60; it++) {
+        real_t tm = 0.5*(t_lo + t_hi);
+        real_t n2 = refractiveIndexSquaredMax(omega, tm);
+        if (n2 <= 0)
+            return false;
+        real_t h = std::sqrt(n2)*std::cos(tm) - npar;
+        if (h > 0.0) t_lo = tm;
+        else         t_hi = tm;
+    }
+
+    theta = 0.5*(t_lo + t_hi);
+    real_t n2 = refractiveIndexSquaredMax(omega, theta);
+    if (n2 <= 0)
+        return false;
+
+    real_t n = std::sqrt(n2);
+    k = n * omega / c;
+    real_t kp2 = k*k - kpar*kpar;
+    kperp = (kp2 > 0) ? std::sqrt(kp2) : 0.0;
+    return true;
+}
+
+/**
+ * Group velocity at a known frequency, from the implicit function theorem:
+ *   F(omega,k) = n^2(omega,theta) - (k c / omega)^2,
+ *   v_g = -(dF/dk)/(dF/domega).
+ * Only two extra evaluations of n^2 are required (for dF/domega).
+ */
+real_t WhistlerDispersion::calculateGroupVelocityAtOmega(real_t omega, real_t k, real_t theta) const {
+    if (!(omega > 0) || !(k > 0))
+        return 0.0;
+
+    if (use_simple_dispersion) {
+        // omega = k^2 |cos(theta)| w  ->  v_g = 2 k |cos(theta)| w
+        return 2.0*k*std::abs(std::cos(theta))*w_factor;
+    }
+
+    real_t dFdk = -2.0*k*c*c/(omega*omega);
+
+    real_t h = 1e-5*omega;
+    real_t n2p = refractiveIndexSquaredMax(omega + h, theta);
+    real_t n2m = refractiveIndexSquaredMax(omega - h, theta);
+    if (n2p <= 0 || n2m <= 0)
+        return 0.0;
+
+    real_t dFdw = (n2p - n2m)/(2.0*h) + 2.0*k*k*c*c/(omega*omega*omega);
+    if (std::abs(dFdw) < 1e-30)
+        return 0.0;
+
+    return -dFdk/dFdw;
+}

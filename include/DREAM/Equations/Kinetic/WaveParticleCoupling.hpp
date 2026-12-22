@@ -83,6 +83,20 @@ namespace DREAM {
             const WhistlerDispersion &dispersion,
             real_t &bracket, real_t &den
         ) const;
+
+        /**
+         * Same as above, but with the wave frequency and the group velocity
+         * provided by the caller.  This is the form used by the
+         * (omega,k_parallel) parametrization, where omega is fixed by the
+         * antenna and v_g is tabulated per (surface,psi,mode): it avoids
+         * re-solving the dispersion relation at every resonance point.
+         */
+        void calculateBracketAndDen(
+            real_t p, real_t xi, real_t omega, real_t k, real_t theta_k,
+            real_t v_g, int n,
+            const WhistlerDispersion &dispersion,
+            real_t &bracket, real_t &den
+        ) const;
         
         /**
          * Calculate wave polarization (Ex, Ey, Ez) and dielectric derivative (den).

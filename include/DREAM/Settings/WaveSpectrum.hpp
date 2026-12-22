@@ -22,6 +22,15 @@ namespace DREAM {
         std::vector<real_t> k_array;       // Wavenumber array [num_modes]
         std::vector<real_t> ktheta_array;  // Angle array [num_modes]
         std::vector<real_t> amplitude;     // Wave amplitude for each mode [num_modes]
+
+        // Optional auxiliary per-mode data, used by the (omega, k_parallel)
+        // parametrization: the fixed frequency of the mode, its parallel
+        // wavenumber at the reference field, and the k-space volume of the
+        // mode cell (the spectral weight that multiplies |Psi|^2).
+        std::vector<real_t> omega_array;
+        std::vector<real_t> kpar_array;
+        std::vector<real_t> weight_array;
+        bool has_aux;
         
         enum OptionConstants::wave_spectrum_type spectrum_type;
         
@@ -96,6 +105,19 @@ namespace DREAM {
          * @param amp  Wave amplitude
          */
         void setAmplitude(len_t idx, real_t amp);
+
+        /**
+         * Set the auxiliary data of one mode (omega,k_parallel) parametrization.
+         * Also stores the reference-surface (k, theta_k) so that the usual
+         * accessors remain meaningful.
+         */
+        void setModeAux(len_t idx, real_t k, real_t theta, real_t omega,
+                        real_t kpar, real_t weight);
+
+        bool hasModeAux() const { return has_aux; }
+        real_t getOmega(len_t idx) const { return omega_array[idx]; }
+        real_t getKpar(len_t idx) const { return kpar_array[idx]; }
+        real_t getWeight(len_t idx) const { return weight_array[idx]; }
         
         /**
          * Set amplitudes from array
