@@ -75,6 +75,10 @@ namespace DREAM{
         real_t *depositionRate=nullptr;
         real_t *depositionProfilesAllShards=nullptr;
         real_t *heatAbsorbtionProfilesAllShards=nullptr;
+        // Derivatives of the gaussian deposition and heat absorption profiles
+        // with respect to the cloud radius (with a self-consistent cloud radius)
+        real_t *depositionProfilesWidthDerivative=nullptr;
+        real_t *heatAbsorbtionProfilesWidthDerivative=nullptr;
         real_t *heatAbsorbtionRate=nullptr;
         real_t *rCoordPPrevious=nullptr;
         real_t *thetaCoordPPrevious=nullptr;
@@ -136,7 +140,9 @@ namespace DREAM{
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
-        void CalculateGaussianSourceLocal(real_t *gaussianSource);
+        void CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative);
+        real_t CloudRadiusDerivative(len_t ip);
+        void ShiftProfile(len_t ip, real_t *profiles);
         real_t CalculateRDotDepositionLocal(len_t ir);
 
         void CalculateIrp();
