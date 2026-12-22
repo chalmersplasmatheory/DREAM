@@ -21,7 +21,8 @@ bool DREAMTESTS::_DREAM::PitchScatterFrequency::Run(bool) {
     constexpr real_t n = 1e20, theta = 0.2;
     const real_t T = theta * DREAM::Constants::mc2inEV;
     const real_t ni[] = {0, n};
-    const len_t Z[] = {1};
+    // IonHandler takes ownership of the charge array.
+    const len_t *Z = new len_t[]{1};
     std::vector<std::string> names{"H"}, empty;
     DREAM::FVM::UnknownQuantityHandler u;
     u.SetInitialValue(u.InsertUnknown(DREAM::OptionConstants::UQTY_ION_SPECIES, "", &fluid, 2), ni);
