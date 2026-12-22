@@ -47,6 +47,13 @@ bool RunawayFluid::Run(bool) {
         this->PrintError("The Eceff calculation test failed.");
     }
 
+    if (CheckComptonDerivatives())
+        this->PrintOK("Compton derivatives agree with finite differences.");
+    else {
+        success = false;
+        this->PrintError("The Compton derivative test failed.");
+    }
+
     if (CompareGammaAvaWithTabulated())
         this->PrintOK("The avalanche growth rate calculation agrees with tabulated values.");
     else {
@@ -71,6 +78,53 @@ bool RunawayFluid::Run(bool) {
     return success;
 }
 
+
+/**
+ * Differentiate the integrated rate, then check the approximate pc
+ * dependence separately. Rebuilding the whole plasma would also change
+ * Eceff and collision factors held fixed in this Jacobian.
+ */
+bool RunawayFluid::CheckComptonDerivatives() {
+    using RF = DREAM::RunawayFluid;
+    using Opt = DREAM::OptionConstants;
+    auto *w = gsl_integration_workspace_alloc(1000);
+    const auto rate = [w](real_t p) {
+        return RF::evaluateComptonRate(p, 1e18, 5.8844190260298, 1.2, 0.8, 0., w);
+    };
+    bool ok = true;
+    for (real_t p : {0.1, 0.5, 2.0, 4.0}) {
+        const real_t h = 1e-4*p;
+        const real_t fd = (rate(p+h) - rate(p-h))/(2*h);
+        const real_t d = RF::evaluateDComptonRateDpc(p, 1e18, 5.8844190260298, 1.2, 0.8, 0., w);
+        if (!(fd < 0 && abs(d/fd - 1) < 1e-4)) {
+            this->PrintError("At pc=%g, dGamma/dpc=%g, expected %g.", p, d, fd);
+            ok = false;
+        }
+    }
+    gsl_integration_workspace_free(w);
+
+    const len_t Z[] = {2};
+    auto *rf = GetRunawayFluid(1, Z, 1e20, 50., 3., 1);
+    auto *u = rf->GetUnknowns();
+    const len_t idE = u->GetUnknownID(Opt::UQTY_E_FIELD);
+    const len_t idN = u->GetUnknownID(Opt::UQTY_N_TOT);
+    const real_t E = u->GetUnknownData(idE)[0], n = u->GetUnknownData(idN)[0];
+    const real_t Ec = rf->GetEffectiveCriticalField(0);
+    const real_t pc = rf->GetEffectiveCriticalRunawayMomentum(0);
+    const auto cutoff = [=](real_t field, real_t density) {
+        return pc*sqrt((density/n)*(abs(E)-Ec)/(abs(field)-Ec));
+    };
+    const real_t hE = 1e-5*E, hn = 1e-5*n;
+    const real_t fdE = (cutoff(E+hE,n) - cutoff(E-hE,n))/(2*hE);
+    const real_t fdN = (cutoff(E,n+hn) - cutoff(E,n-hn))/(2*hn);
+    if (!(abs(rf->evaluatePartialCriticalMomentum(0,idE)/fdE - 1) < 1e-8 &&
+          abs(rf->evaluatePartialCriticalMomentum(0,idN)/fdN - 1) < 1e-8)) {
+        this->PrintError("Unexpected Compton cutoff derivative at pc=%g.", pc);
+        ok = false;
+    }
+    delete rf;
+    return ok;
+}
 
 /**
  * Generate an unknown quantity handler.
