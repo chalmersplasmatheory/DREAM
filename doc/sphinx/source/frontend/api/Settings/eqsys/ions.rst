@@ -231,6 +231,196 @@ density profiles and evolve them using the ion rate equations:
    least one ion species with the non-scalar radial/time grid.
 
 
+.. _ds-eqsys-ions-molecules:
+
+Molecules
+---------
+In addition to atoms, DREAM can evolve the densities of molecules and molecular
+ions, such as :math:`\mathrm{D}_2`, :math:`\mathrm{D}_2^+`,
+:math:`\mathrm{D}_3^+`, :math:`\mathrm{ArD}^+` and :math:`\mathrm{HeD}^+`.
+Molecules are added with ``addMolecule()``, which takes the same arguments as
+``addIon()`` and in addition the composition of the molecule:
+
+.. code-block:: python
+
+   ds.eqsys.n_i.addMolecule(name, species, **kwargs)
+
+- The ``name`` is the name of the species in the simulation (and in the
+  output). It can be anything, since species are matched to the
+  :ref:`molecular reactions<ds-eqsys-molecular-reactions>` by their
+  composition and never by their name.
+- The ``species`` is the composition of the molecule, given as a
+  ``Species`` object. The molecules in the reactions are defined in
+  ``py/DREAM/Settings/MolecularReactionData.py`` and can be imported from
+  there, e.g. ``D2``, ``D3``, ``DT``, ``HeD`` and ``ArD``.
+- The charge ``Z`` is the *sum of the nuclear charges* of the molecule, e.g.
+  ``Z=2`` for :math:`\mathrm{D}_2`, ``Z=3`` for :math:`\mathrm{D}_3` and
+  ``Z=19`` for :math:`\mathrm{ArD}`, and the mass is the sum of the masses of
+  its nuclei. Both are computed from ``species``. As for atoms, DREAM evolves
+  all :math:`Z+1` charge states :math:`Z_0 = 0, 1, \ldots, Z`, where
+  :math:`Z_0` is the net charge of the molecule (e.g. :math:`Z_0=1` for
+  :math:`\mathrm{D}_2^+`).
+- All other arguments (``iontype``, ``n``, ``r``, ``T``, ...) are passed on
+  to ``addIon()``.
+
+The following species appear in the molecular reactions:
+
+.. molecularspecieslist::
+
+Species and nuclides
+^^^^^^^^^^^^^^^^^^^^
+A ``Species`` (defined in ``py/DREAM/Settings/MolecularSpecies.py``) is a
+dictionary of nuclides and how many of each the species contains. A
+``Nuclide`` is identified by its proton number ``Z`` and mass number ``A``, so
+that for example deuterium and tritium are different nuclides. Two species are
+equal if they consist of the same nuclides:
+
+.. code-block:: python
+
+   from DREAM.Settings.MolecularReactionData import NUCLIDE_D, NUCLIDE_Ar, D2, ArD
+   from DREAM.Settings.MolecularSpecies import Species
+
+   Species({NUCLIDE_D: 2}) == D2                     # True
+   Species({NUCLIDE_D: 1, NUCLIDE_Ar: 1}) == ArD     # True (the order does not matter)
+
+Atomic species (e.g. D, He and Ar) are added with ``addIon()`` as usual. Their
+species is found from ``Z`` and ``isotope``: for ``Z=1`` without ``isotope``,
+the species is hydrogen if ``hydrogen=True``, tritium if ``tritium=True`` and
+deuterium otherwise. The species can also be given explicitly with the
+``species`` argument of ``addIon()``.
+
+.. note::
+
+   - Molecules must be added with ``addMolecule()``. A molecule added with
+     ``addIon()`` is treated as the atom with the same ``Z`` (e.g. a
+     "D2" added with ``addIon(Z=2)`` is helium).
+   - Each species may only be added once, since the reactions must know which
+     ion species to act on.
+   - Molecules should be added as ``IONS_DYNAMIC`` species, and cannot be
+     initialized in coronal equilibrium.
+
+Example
+^^^^^^^
+The following example adds neutral and singly ionized molecular deuterium,
+together with atomic deuterium which is formed when the molecules break up:
+
+.. code-block:: python
+
+   import numpy as np
+   import DREAM.Settings.Equations.IonSpecies as Ions
+   from DREAM.Settings.MolecularReactionData import D2
+
+   ds = DREAMSettings()
+   ...
+   r = np.array([0.0])
+
+   # D2 (Z = 1 + 1 = 2): densities of the charge states Z0 = 0, 1, 2
+   nD2 = np.zeros((3, r.size))
+   nD2[0,:] = 1e19     # D2
+   nD2[1,:] = 1e18     # D2+
+
+   ds.eqsys.n_i.addMolecule(name='D2', species=D2, iontype=Ions.IONS_DYNAMIC, n=nD2, r=r, T=1)
+   ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC, Z0=1, n=1e18, T=1)
+
+Molecular reactions
+^^^^^^^^^^^^^^^^^^^
+The reactions between molecules, atoms and electrons are enabled with the
+``enableReactions()`` method. All available reactions, together with their
+names and classifications, are listed on the page
+:ref:`Molecular reactions<ds-eqsys-molecular-reactions>`.
+
+Calling ``enableReactions()`` without arguments enables every reaction for
+which all possible reactant species have been added to the simulation:
+
+.. code-block:: python
+
+   ds.eqsys.n_i.enableReactions()
+
+To enable only some reactions, pass a dictionary where each key is a reaction
+classification. The value is either ``'all'``, which enables all reactions of
+that classification, or a list of reactant selections. A reactant selection
+lists the reactants as ``(species, Z0)`` pairs, where the species are the
+``Species`` objects from ``MolecularReactionData.py`` and the cold electrons
+are denoted ``(ELECTRON, -1)``. All reactions of the classification with exactly these
+reactants are enabled, so that for example selecting
+:math:`\mathrm{e}^- + \mathrm{D}_2` under ``DISSOCIATION`` enables both
+dissociation branches:
+
+.. code-block:: python
+
+   from DREAM.Settings.MolecularReactionData import ELECTRON, D, D2
+
+   ds.eqsys.n_i.enableReactions({
+       'IONIZATION': 'all',
+       'DISSOCIATION': [
+           {'reactants': [(ELECTRON, -1), (D2, 0)]},   # e + D2  -> e + 2D,       e + D2  -> 2e + D + D+
+           {'reactants': [(ELECTRON, -1), (D2, 1)]},   # e + D2+ -> e + D + D+,   e + D2+ -> 2e + 2D+
+       ],
+       'CHARGE_EXCHANGE': [
+           {'reactants': [(D2, 1), (D, 0)]},           # D2+ + D -> D2 + D+
+       ],
+   })
+
+   # Names of the reactions which were enabled
+   print(ds.eqsys.n_i.enabled_reaction_names)
+
+.. note::
+
+   A reaction is only enabled if all its reactant species have been added to
+   the simulation. Product species which have not been added are added automatically as
+   ``IONS_DYNAMIC`` species with zero density, named by their chemical formula
+   (e.g. ``D3`` or ``ArD``).
+
+.. note::
+
+   Reactions classified as ``RUNAWAY`` (ionization of molecules by runaway
+   electrons) are only included when the ionization mode is set to
+   ``IONIZATION_MODE_FLUID_RE`` (see `Ionization models`_).
+
+User-defined reaction rates
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The built-in rate coefficient :math:`\langle\sigma v\rangle` of a reaction can
+be replaced with user-supplied data using ``setReactionRate()``. The reaction
+is identified by its name, as listed on the
+:ref:`Molecular reactions<ds-eqsys-molecular-reactions>` page. The rate is
+given in :math:`\mathrm{m}^3/\mathrm{s}` and may be
+
+- a constant (``rate`` scalar),
+- a function of temperature :math:`T` in eV (``rate`` with shape ``(nT,)``),
+- a function of temperature and density :math:`n` in
+  :math:`\mathrm{m}^{-3}` (``rate`` with shape ``(nT, nn)``).
+
+DREAM interpolates linearly in :math:`\log_{10} n`, :math:`\log_{10} T` and
+:math:`\log_{10}\langle\sigma v\rangle`, so the grids and the rate must be
+strictly positive, and the grids must be strictly increasing.
+
+.. code-block:: python
+
+   T = np.logspace(-1, 3, 50)     # Temperature grid [eV]
+   n = np.logspace(17, 21, 20)    # Density grid [m^-3]
+   TT, nn = np.meshgrid(T, n, indexing='ij')
+
+   # Constant rate
+   ds.eqsys.n_i.setReactionRate('D_2+_D_charge_exchange', rate=1e-15)
+
+   # Temperature-dependent rate
+   ds.eqsys.n_i.setReactionRate('D_3+_dissociation', T=T, rate=1e-14*np.exp(-3/T))
+
+   # Temperature- and density-dependent rate
+   ds.eqsys.n_i.setReactionRate('D_2_dissociation', T=T, n=n, rate=1e-14*np.exp(-10/TT)*(1 + nn/1e20))
+
+.. note::
+
+   ``setReactionRate()`` only replaces the rate of a reaction. The reaction
+   must also be enabled with ``enableReactions()``.
+
+Plotting reaction rates
+^^^^^^^^^^^^^^^^^^^^^^^
+The reaction rates :math:`\mathcal{R}_r` of the enabled reactions are saved
+in the output when ``ds.other.include('fluid')`` is set, and can be plotted
+with ``do.eqsys.n_i.plotRates()``. See
+:ref:`IonHandler<do-ionhandler-reaction-rates>` for the available options.
+
 
 Ion temperature
 ---------------
@@ -297,6 +487,81 @@ All ion and electron initial temperatures are taken to be uniform in radius.
    ds.eqsys.n_i.addIon(name='D_inj', Z=1,  iontype=Ions.IONS_DYNAMIC_NEUTRAL, n=1e21)
 
    ds.eqsys.T_cold.setType(ttype=T_cold.TYPE_SELFCONSISTENT)
+
+
+.. _ds-eqsys-ions-neutral-temperature:
+
+Neutral temperature
+^^^^^^^^^^^^^^^^^^^
+By default, all charge states of an ion species share the same temperature
+:math:`T_i`, including the neutral state. It is also possible to evolve a
+separate temperature for the neutral charge state of each species, enabled
+with ``setNeutralTemperatureEnabled()`` and initialized with the ``Tn``
+argument to ``addIon()`` (or ``addMolecule()``). The ion temperature must then
+also be evolved (which is the case when ``T`` is given to ``addIon()``), since
+energy is moved between the neutral and ion heat.
+
+.. code-block:: python
+
+   ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC, n=n0, r=r, T=1, Tn=0.03)
+   ds.eqsys.n_i.setNeutralTemperatureEnabled(True)
+
+For each species :math:`i`, two new unknowns are then evolved: the neutral
+density :math:`N_{n,i} = n_i^{(0)}` (``N_n``, in m\ :sup:`-3`) and the neutral
+heat :math:`W_{n,i}` (``W_n``, in J/m\ :sup:`3`). The neutral temperature
+(in eV) is
+
+.. math::
+
+   T_{n,i} = \frac{W_{n,i}}{\tfrac{3}{2} e N_{n,i}},
+
+where :math:`e` converts eV to J. The ion density ``N_i`` and ion heat
+``W_i`` then only contain the charged states :math:`Z_0 \geq 1`. The neutral
+heat evolves as
+
+.. math::
+
+   \frac{\partial W_{n,i}}{\partial t} = \sum_{j\neq i} Q_{n,ij}
+   + Q_{\mathrm{react},i} + Q_{\mathrm{iz},i},
+
+with the terms
+
+- :math:`Q_{n,ij}`: elastic (hard-sphere) collisions between the neutrals of
+  species :math:`i` and :math:`j`,
+
+  .. math::
+
+     Q_{n,ij} = \tfrac{3}{2} e\, N_{n,i}\, \nu_{T,ij} \left(T_{n,j} - T_{n,i}\right),
+     \qquad
+     \nu_{T,ij} = \frac{2 m_i m_j}{(m_i+m_j)^2}\,\frac{8\sqrt{\pi}}{3} N_{n,j} v_{ij} r_{ij}^2,
+
+  where :math:`r_{ij}` is the sum of the hard-sphere radii and
+  :math:`v_{ij} = \sqrt{2 e T_{ij}/\mu_{ij}}` is the thermal speed of the
+  reduced mass :math:`\mu_{ij}` at the mass-weighted temperature
+  :math:`T_{ij} = (m_j T_{n,i} + m_i T_{n,j})/(m_i+m_j)`. The energy is
+  exchanged pairwise, so it is conserved among the neutrals.
+- :math:`Q_{\mathrm{react},i}`: thermal and released energy carried by the
+  neutral reactants and products of the
+  :ref:`molecular reactions<ds-eqsys-molecular-reactions>` (if enabled). The
+  same term is added to ``W_i`` for the charged reactants and products.
+- :math:`Q_{\mathrm{iz},i}`: thermal energy carried between ``W_n`` and
+  ``W_i`` by ionization (:math:`Z_0 = 0 \to 1`) and recombination
+  (:math:`Z_0 = 1 \to 0`) of atoms, using the ADAS rates :math:`I` and
+  :math:`R` (and runaway ionization in ``IONIZATION_MODE_FLUID_RE``),
+
+  .. math::
+
+     Q_{\mathrm{iz},i} = -\tfrac{3}{2} e \left( I\, n_e\, n_i^{(0)} T_{n,i}
+     - R\, n_e\, n_i^{(1)} T_i \right),
+
+  with the opposite sign in the ``W_i`` equation.
+
+.. warning::
+
+   The neutral temperature is not yet compatible with a prescribed ``T_cold``.
+   ``W_i`` is then held constant, so the energy that ``W_n`` exchanges with the
+   ions is not conserved. DREAM prints a warning in this case. Use a
+   self-consistent ``T_cold`` together with ``setNeutralTemperatureEnabled()``.
 
 
 Start from coronal equilibrium

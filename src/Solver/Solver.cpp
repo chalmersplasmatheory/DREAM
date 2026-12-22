@@ -303,6 +303,9 @@ void Solver::RebuildTerms(const real_t t, const real_t dt) {
         }
     }
 
+    if (this->rateHandler != nullptr)
+        this->rateHandler->Rebuild();
+
     solver_timeKeeper->StartTimer(timerSPIHandler);
     if(this->SPI!=nullptr){
         this->SPI-> Rebuild(dt, t);

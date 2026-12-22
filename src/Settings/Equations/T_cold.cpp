@@ -10,7 +10,6 @@
 #include "FVM/Equation/IdentityTerm.hpp"
 #include "FVM/Equation/TransientTerm.hpp"
 #include "DREAM/Equations/Fluid/CollisionalEnergyTransferKineticTerm.hpp"
-#include "DREAM/Equations/Fluid/IonisationHeatingTerm.hpp"
 #include "DREAM/Equations/Fluid/MaxwellianCollisionalEnergyTransferTerm.hpp"
 #include "DREAM/Equations/Fluid/OhmicHeatingTerm.hpp"
 #include "DREAM/Equations/Fluid/RadiatedPowerTerm.hpp"
@@ -89,7 +88,7 @@ void SimulationGenerator::DefineOptions_T_cold_NBI(Settings *s) {
  * Construct the equation for the electric field.
  */
 void SimulationGenerator::ConstructEquation_T_cold(
-    EquationSystem *eqsys, Settings *s, ADAS *adas, NIST *nist, AMJUEL *amjuel,
+    EquationSystem *eqsys, Settings *s, NIST *nist, AMJUEL *amjuel,
     struct OtherQuantityHandler::eqn_terms *oqty_terms
 ) {
     enum OptionConstants::uqty_T_cold_eqn type = (enum OptionConstants::uqty_T_cold_eqn)s->GetInteger(MODULENAME "/type");
@@ -100,7 +99,7 @@ void SimulationGenerator::ConstructEquation_T_cold(
             break;
 
         case OptionConstants::UQTY_T_COLD_SELF_CONSISTENT:
-            ConstructEquation_T_cold_selfconsistent(eqsys, s, adas, nist, amjuel, oqty_terms);
+            ConstructEquation_T_cold_selfconsistent(eqsys, s, nist, amjuel, oqty_terms);
             break;
 
         default:
@@ -139,12 +138,13 @@ void SimulationGenerator::ConstructEquation_T_cold_prescribed(
  * Construct the equation for a self-consistent temperature evolution.
  */
 void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
-    EquationSystem *eqsys, Settings *s, ADAS *adas, NIST *nist, AMJUEL *amjuel,
+    EquationSystem *eqsys, Settings *s, NIST *nist, AMJUEL *amjuel,
     struct OtherQuantityHandler::eqn_terms *oqty_terms
 ) {
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
 
     IonHandler *ionHandler = eqsys->GetIonHandler();
+    RateHandler *rateHandler = eqsys->GetRateHandler();
 
     FVM::UnknownQuantityHandler *unknowns = eqsys->GetUnknownHandler();
 
@@ -185,7 +185,7 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
         opacity_mode[i] = (enum OptionConstants::ion_opacity_mode)iopacity_modes[i];
 
     oqty_terms->T_cold_radiation = new RadiatedPowerTerm(
-        fluidGrid,unknowns,ionHandler,adas,nist,amjuel,opacity_mode,withRecombinationRadiation
+        fluidGrid,unknowns,ionHandler,rateHandler,nist,amjuel,opacity_mode,withRecombinationRadiation
     );
     Op3->AddTerm(oqty_terms->T_cold_radiation);
 
@@ -232,7 +232,7 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
         );
         NBIHandler *handler = eqsys->NBI_handler;
         if (handler == nullptr) {
-            handler = new NBIHandler(eqsys->GetFluidGrid(), adas, ionHandler);
+            handler = new NBIHandler(eqsys->GetFluidGrid(), rateHandler, ionHandler);
             handler->ConfigureFromSettings(
                 s, unknowns,
                 s_max, r_beam,
@@ -288,7 +288,12 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
         const len_t nZ = ionHandler->GetNZ();
         for(len_t iZ=0;iZ<nZ;iZ++){
             if(SPIMolarFraction[offset]>0){
-                Op4->AddTerm(new IonSPIIonizLossTerm(fluidGrid, eqsys->GetIonHandler(), iZ, adas, eqsys->GetUnknownHandler(),
+                // If molecule, skip atomic NIST energy losses. TODO
+                if (ionHandler->IsMolecule(iZ)) {
+                    offset += nShard;
+                    continue;
+                }
+                Op4->AddTerm(new IonSPIIonizLossTerm(fluidGrid, eqsys->GetIonHandler(), iZ, eqsys->GetUnknownHandler(), rateHandler,
                                                      addFluidIonization, addFluidJacobian, eqsys->GetSPIHandler(), SPIMolarFraction,offset,1,nist,false, spi_abl_ioniz_mode));
                 offset+=nShard;
             }else {

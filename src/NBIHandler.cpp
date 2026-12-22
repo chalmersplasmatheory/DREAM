@@ -4,7 +4,7 @@
 #include <cmath>
 #include "DREAM/NBIHandler.hpp"
 #include "FVM/Grid/RadialGrid.hpp"
-#include "DREAM/ADAS.hpp"
+#include "DREAM/Equations/Fluid/RateHandler.hpp"
 #include "FVM/Grid/Grid.hpp"
 #include "DREAM/Equations/Fluid/IonRateEquation.hpp"
 #include "FVM/UnknownQuantityHandler.hpp"
@@ -19,8 +19,8 @@ using namespace DREAM;
 /**
  * Constructor initializing member variables
  */
-NBIHandler::NBIHandler(FVM::Grid* grid, ADAS* adas, IonHandler* ions
-): grid(grid), radialGrid(grid->GetRadialGrid()), adas(adas), ions(ions) {
+NBIHandler::NBIHandler(FVM::Grid* grid, RateHandler* rateHandler, IonHandler* ions
+): grid(grid), radialGrid(grid->GetRadialGrid()), rateHandler(rateHandler), ions(ions) {
 
     nr = radialGrid->GetNr();
     nZ = ions->GetNZ();
@@ -394,8 +394,9 @@ void NBIHandler::ComputeMeanFreePath(
     real_t Ti_beam_input
 ) {
     real_t Z0_b = 0; // Neutral beam, so Z0 = 0
-    real_t Zion_b = 1; // Deterium beam
-    ADASRateInterpolator* scd = adas->GetSCD(Zion_b);
+    // The beam is deuterium (Z = 1)
+    const len_t Z_beam = 1;
+    ADASRateInterpolator* scd = rateHandler->GetSCDByZ(Z_beam);
     dI_e_dTe = scd->Eval_deriv_T(Z0_b, ncold, Tcold);
 
     real_t dI_e_dne = scd->Eval_deriv_n(Z0_b, ncold, Tcold);
@@ -405,6 +406,9 @@ void NBIHandler::ComputeMeanFreePath(
 
     // Loop over all atomic species
     for (len_t iz = 0; iz < nZ; iz++) {
+        // Molecules have no ADAS charge-exchange data
+        if (ions->IsMolecule(iz))
+            continue;
         len_t Zmax = ions->GetZ(iz);
 
         real_t niZ_tot = 0.0;
@@ -418,7 +422,7 @@ void NBIHandler::ComputeMeanFreePath(
         real_t TiZ = (unknowns->GetUnknownData(id_ion_temperature)[iz * nr + ir]) /(1.5 * niZ_tot * Constants::ec);
 
         // Calculate total CX rate
-        ADASRateInterpolator* ccd = adas->GetCCD(Zmax);
+        ADASRateInterpolator* ccd = rateHandler->GetCCD(iz);
         for (len_t Z0 = 0; Z0 <= Zmax; Z0++) {
             real_t niZ = ions->GetIonDensity(ir, iz, Z0);
 
@@ -430,9 +434,12 @@ void NBIHandler::ComputeMeanFreePath(
 
     // Do the same calculation for the derivatives where the total_CX is needed
     for (len_t iz = 0; iz < nZ; iz++) {
+        // Molecules have no ADAS charge-exchange data
+        if (ions->IsMolecule(iz))
+            continue;
         len_t Zmax = ions->GetZ(iz);
 
-        ADASRateInterpolator* ccd = adas->GetCCD(Zmax);
+        ADASRateInterpolator* ccd = rateHandler->GetCCD(iz);
         real_t niZ_tot = 0.0;
         for (len_t Z0 = 0; Z0 <= Zmax; Z0++) {
             niZ_tot += ions->GetIonDensity(ir, iz, Z0);
@@ -740,12 +747,12 @@ void NBIHandler::IonElectronFractions(
     //Derivatives calculation
     real_t F_x = 1 / std::sqrt(3) * std::atan((2 * x - 1) / std::sqrt(3)) +
         M_PI / (6 * std::sqrt(3)) - std::log((1 + x) * (1 + x) / (1 - x + x * x)) / 6;
-    real_t F_x_prime = 2 / (3 + (2 * x - 1) * (2 * x - 1)) - 1 / (3 * (1 + x)) -
+    real_t F_x_prime = 2 / (3 + (2 * x - 1) * (2 * x - 1)) - 1 / (3 * (1 + x)) +
         (2 * x - 1) / (6 * (1 - x + x * x));
     real_t G_x = 2 / (x * x * x) * (x * F_x_prime - 2 * F_x);
 
-    dfe_dne = -G_x * x / (2 * ne);
-    dfe_dTe = G_x * x / (3 * Te);
+    dfe_dne = -G_x * x / (3 * ne);
+    dfe_dTe = G_x * x / (2 * Te);
     for (len_t iz = 0; iz < nZ; iz++) {
         dfe_dn_ij[iz] = G_x * x / 3 *
             (ions->GetZ(iz) * ions->GetZ(iz) / (ions->GetIonSpeciesMass(iz) / m_u) /

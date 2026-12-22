@@ -55,10 +55,13 @@ const real_t IonHandler::atomicMassInMu[nIonMass] =
  * names:   List of strings defining the names by which each ion species
  *          will be referred (must have 'NZ' elements).
  * tritium: List of names of the tritium ion species.
+ * moleculeMasses: Mass of each molecule [kg] (0 for atoms; default: no molecules).
+ * scatteringRadii: Momentum scattering radius of each species [Å] (default: 0).
  */
 IonHandler::IonHandler(
     FVM::RadialGrid *rg, FVM::UnknownQuantityHandler *u, const len_t *Z, len_t NZ,
-    vector<string>& names, vector<string>& tritium, vector<string>& hydrogen
+    vector<string>& names, vector<string>& tritium, vector<string>& hydrogen,
+    const real_t *moleculeMasses, const real_t *scatteringRadii
 ) {
     rGrid = rg;
     unknowns = u;
@@ -70,6 +73,19 @@ IonHandler::IonHandler(
     niID = unknowns->GetUnknownID(OptionConstants::UQTY_ION_SPECIES);
 
     this->ionNames = names;
+    // Check that not more than one species is named the same
+    for(len_t i=0; i<ionNames.size(); i++)
+        for(len_t j=i+1; j<ionNames.size(); j++)
+            if(ionNames[i] == ionNames[j])
+                throw FVM::FVMException("Ion species '%s' has been defined more than once.", ionNames[i].c_str());
+
+    this->moleculeMasses = new real_t[NZ];
+    for (len_t i = 0; i < NZ; i++)
+        this->moleculeMasses[i] = (moleculeMasses == nullptr) ? 0 : moleculeMasses[i];
+
+    this->scatteringRadii = new real_t[NZ];
+    for (len_t i = 0; i < NZ; i++)
+        this->scatteringRadii[i] = (scatteringRadii == nullptr) ? 0 : scatteringRadii[i];
 
     this->tritiumNames = tritium;
     this->nTritium = tritium.size();
@@ -104,16 +120,28 @@ IonHandler::IonHandler(
 
     Initialize();
 
-    //Determines the 'main ion species' assuming it is the one with minimum charge.
+    // Determines the 'main ion species', assuming it is the lightest element,
+    // i.e. the species with minimum Z (normally the hydrogen isotope fuel ion).
+    // Densities are not considered: if several species have the same minimum Z
+    // (e.g. D and T), the first one added is chosen. Molecules are skipped,
+    // since their Z is the sum of the nuclear charges.
     this->mainIndex = -1;
     len_t minZ = std::numeric_limits<len_t>::max();
     for (int_t i = 0; i < (int_t)this->GetNZ(); i++) {
-        len_t currentZ = this->GetZ(i); 
-        if (currentZ < minZ) {        
-            minZ = currentZ;          
-            this->mainIndex = i;             
+        if (IsMolecule(i))
+            continue;
+        len_t currentZ = this->GetZ(i);
+        if (currentZ < minZ) {
+            minZ = currentZ;
+            this->mainIndex = i;
         }
     }
+
+    if (this->mainIndex == -1)
+        throw FVM::FVMException(
+            "IonHandler: Unable to determine the main ion species, since there are no atomic "
+            "ion species."
+        );
 }
 
 /**
@@ -123,6 +151,8 @@ IonHandler::~IonHandler(){
     DeallocateAll();
     delete [] tritiumIndices;
 	delete [] hydrogenIndices;
+    delete [] moleculeMasses;
+    delete [] scatteringRadii;
 }
 
 
@@ -162,8 +192,12 @@ void IonHandler::Initialize() {
     Ztot   = new real_t[nr];
 
     mi = new real_t[nZ];
+
     for(len_t iz=0; iz<nZ; iz++){
-        if(Zs[iz]==1){ // assume pure deuterium unless it is marked as tritium
+        if (IsMolecule(iz)) { // check molecule first so that it works with charge states
+            mi[iz] = moleculeMasses[iz];
+        }
+        else if(Zs[iz]==1){ // assume pure deuterium unless it is marked as tritium
             bool isTritium = false, isHydrogen = false;
             for(len_t it=0; it<nTritium; it++)
                 if(iz==tritiumIndices[it])
@@ -176,7 +210,7 @@ void IonHandler::Initialize() {
 			);
         } else if ( Zs[iz] > nIonMass ) // if heavier species than we store data for, assume simple linear scaling
             mi[iz] = 2.3*Zs[iz] * Constants::mu; 
-        else // read from table
+        else
             mi[iz] = atomicMassInMu[Zs[iz]-1] * Constants::mu;
     }
 }
@@ -222,24 +256,8 @@ void IonHandler::Rebuild(){
 }
 
 
-/**
- *  Returns the density of ions which are characterised by 
- * atomic number Z and charge number Z0 at radial index ir.
- */
-const real_t IonHandler::GetIonDensityAtZ(len_t ir, len_t Z, len_t Z0) const{
-    real_t niReturn = 0;
-    const real_t *n_i = unknowns->GetUnknownData(niID);
-    for (len_t iz=0; iz<nZ; iz++)
-        if (Zs[iz] == Z){
-            len_t Zind = GetIndex(iz,Z0);
-            niReturn += n_i[nr*Zind + ir];
-        }
-    
-    return niReturn;
-}
-
 // Returns the density of ions which are characterised by 
-// atomic number Z and charge number Z0 at radial index ir.
+// index iz and charge number Z0 at radial index ir.
 const real_t IonHandler::GetIonDensity(len_t ir, len_t iz, len_t Z0) const{
 
     if (Z0 > Zs[iz])
@@ -250,7 +268,9 @@ const real_t IonHandler::GetIonDensity(len_t ir, len_t iz, len_t Z0) const{
     return n_i[nr*Zind + ir];
 }
 
-// Returns the densities of ions which have Z index "ir" at radial index ir, for each Z0 (size Z0+1).
+/**
+ * Returns the densities of ions which have Z index "iZ" at radial index ir, for each Z0 (size Z0+1).
+ */
 const real_t* IonHandler::GetIonDensity(len_t ir, len_t iZ) const{
     real_t *niReturn = new real_t[1+Zs[iZ]];
     const real_t *n_i = unknowns->GetUnknownData(niID);
@@ -262,7 +282,9 @@ const real_t* IonHandler::GetIonDensity(len_t ir, len_t iZ) const{
     return niReturn;
 }
 
-// Returns the total density of ions which have Z index "ir" at radial index ir (summed over Z0).
+/**
+ * Returns the total density of ions which have Z index "iZ" at radial index ir (summed over Z0).
+ */
 const real_t IonHandler::GetTotalIonDensity(len_t ir, len_t iZ) const{
     real_t niReturn = 0;
     const real_t *n_i = unknowns->GetUnknownData(niID);
@@ -284,7 +306,6 @@ const real_t IonHandler::GetTotalIonMassDensity(const len_t ir) const {
 	
 	return rho;
 }
-
 /**
  * Calculates the density of tritium in the plasma.
  *
@@ -327,7 +348,7 @@ const real_t IonHandler::GetNZ0Z0(const len_t ion, const len_t ir) const {
 
 
 /**
- * The inverse of GetIndex(...): takes the ion index and 
+ * The inverse of GetIndex(...): takes the ion index (flat charge state index) and
  * returns the corresponding iz and Z0
  */
 void IonHandler::GetIonIndices(len_t nMultiple, len_t &iz_in, len_t &Z0_in){
@@ -430,7 +451,6 @@ real_t *IonHandler::evaluateZ0_Z() {
 real_t IonHandler::evaluateZ0_Z(len_t ir) {
     return nZ0_Z[ir]/ntot[ir];
 }
-
 
 void IonHandler::DeallocateAll(){
     if(ZOffsets == nullptr)

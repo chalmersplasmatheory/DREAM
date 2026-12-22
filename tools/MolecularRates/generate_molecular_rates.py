@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+
+import datetime
+import pathlib
+import numpy as np
+import sys
+import types
+
+# Load the reaction data without running DREAM/__init__.py, which would make
+# the C++ build depend on matplotlib, h5py, scipy etc.
+SETTINGS_DIR = pathlib.Path(__file__).resolve().parents[2] / "py" / "DREAM" / "Settings"
+for name, path in (("DREAM", SETTINGS_DIR.parent), ("DREAM.Settings", SETTINGS_DIR)):
+    package = types.ModuleType(name)
+    package.__path__ = [str(path)]
+    sys.modules[name] = package
+from DREAM.Settings import MolecularReactionData as data
+
+
+
+
+def cpp_array(realtype, name, values):
+      s = f"const {realtype} {name}[{len(values)}] = {{"
+      s += ",".join(f"{float(v):.12e}" for v in values)
+      s += "};\n"
+      return s
+
+
+def amjuel_eval(coeff, n, T, nT=9, nn=9):
+      n_eval = min(max(n, 1e14), 1e22)
+      logn = np.log(n_eval * 1e-14)   # n / 1e14 = n[m^-3] / (1e8 cm^-3)
+      logT = np.log(np.clip(T, 0.1, 1e4))
+
+      s = 0.0
+      pT = 1.0
+      for iT in range(nT):
+          pn = 1.0
+          for in_ in range(nn):
+              s += coeff[iT*nn + in_] * pT * pn
+              pn *= logn
+          pT *= logT
+
+      return np.exp(s) * 1e-6         # cm^3/s -> m^3/s
+
+def temperature_equation_eval(T, factor):
+      return (
+          -1.3e-8 + 1.42e-8*T**(-0.48)
+      ) * factor * 1e-6
+
+def constant_eval(value, n, T):
+      return value
+     
+def rieke_cross_section(p, M2, C):
+      a0 = 5.29177210903e-11        # m
+      alpha = 7.2973525693e-3
+      beta2 = p*p / (1 + p*p)
+      return 4*np.pi*(alpha*a0)**2 * (M2*(np.log(p*p)/beta2 - 1) + C/beta2)
+
+def runaway_cross_section_eval(sigma):
+      # Runaways assumed mono-energetic with p* = 20 m_e c (as in IonFluidRunawayIonizationTerm):
+      # <sigma v> = v* sigma,  v* = c p* / sqrt(1 + p*^2)
+      p = 20.0
+      c = 2.99792458e8              # m/s
+      return c * p / np.sqrt(1 + p*p) * sigma   # m^2 * m/s -> m^3/s
+
+def build_rate_table(reaction, n_grid, T_grid):
+      dtype = reaction["data_type"]
+      raw = reaction["data"]
+
+      values = []
+      for T in T_grid: 
+            for n in n_grid:
+
+                if dtype == "CONSTANT":
+                    v = constant_eval(raw, n, T)
+
+                elif dtype == "RIEKE":
+                    sigma = raw["factor"] * rieke_cross_section(20.0, raw["M2"], raw["C"])
+                    v = runaway_cross_section_eval(sigma)
+
+                elif dtype == "TEMPERATURE_EQUATION":
+                    v = temperature_equation_eval(T,factor=raw) if T <= 1.2 else 0.0
+
+                elif dtype == "APPROXIMATION":
+                        constant = raw["constant"]
+                        denominator = raw["denominator"]
+                        v = constant * (T/denominator)**(0.5)
+
+                elif dtype == "UNIQUE_FORMULA_1":
+                    # Model: E.M. Hollmann et al., Nucl. Fusion 59 106014 (2019), https://doi.org/10.1088/1741-4326/ab32b2
+                    v = 7e-17*np.sqrt(T)*np.exp(-2/T)  
+
+                elif dtype == "UNIQUE_FORMULA_2":
+                   # Model: E.M. Hollmann et al., Nucl. Fusion 59 106014 (2019), https://doi.org/10.1088/1741-4326/ab32b2
+                    Tfit = min(T, 30.0)
+                    v = (
+                        1.3e-14 * Tfit**(-0.6) * np.exp(-4.0/Tfit)
+                        if Tfit > 0 else 0.0
+                    )
+
+                elif dtype == "UNIQUE_FORMULA_3":
+                    # Model: E.M. Hollmann et al., Nucl. Fusion 59 106014 (2019), https://doi.org/10.1088/1741-4326/ab32b2
+                    Tfit = min(T, 30.0)
+                    v = (
+                        3e-15 * Tfit**0.2 * np.exp(-10.0/Tfit)
+                        if Tfit > 0 else 0.0
+                    )
+
+                elif dtype == "UNIQUE_FORMULA_4":
+                    # Model: E.M. Hollmann et al., Nucl. Fusion 59 106014 (2019), https://doi.org/10.1088/1741-4326/ab32b2
+                    Tfit = np.clip(T, 0.5, 100.0)
+                    v = 1e-6 * np.exp(
+                        1.5*np.log(Tfit) - 28.079956019889512
+                    )
+
+                elif dtype == "UNIQUE_FORMULA_5":
+                    # Model: E.M. Hollmann et al., Nucl. Fusion 59 106014 (2019), https://doi.org/10.1088/1741-4326/ab32b2
+                    T_use = min(max(T, 0.5), 100)
+                    v = 1e-9*np.exp(-T_use/1.5) *1e-6 #cm^3/s -> m^3/s
+
+                elif dtype == "POLYFIT":
+                    # T must represent the relative temperature:
+                    # Trel = (T_He + T_He_plus) / 2
+                    Trel = T
+                    Tfit = np.clip(Trel, 0.1, 20.0)
+
+                    sigma_cm2 = 1e-15 * np.polyval(raw, Tfit)
+                    velocity_cm_s = 1e6 * np.sqrt(Trel)
+
+                    # Reproduce rate_HepHecx / ion density, converted to m³/s.
+                    v = 2.26 * sigma_cm2 * velocity_cm_s * 1e-6
+
+                elif dtype == "POLYFIT_2":
+                    Tfit = np.clip(T, 0.5, 100.0)
+                    log_rate_cm3_s = np.polyval(raw, np.log(Tfit))
+                    v = np.exp(log_rate_cm3_s) * 1e-6  # m³/s
+
+                elif dtype == "AMJUEL_POLYNOMIAL":
+                    coeff = getattr(data, raw["coefficients"])
+                    v = amjuel_eval(
+                        coeff,
+                        n,
+                        T,
+                        raw.get("n_temperature", 9),
+                        raw.get("n_density", 9)
+                    )
+
+                else:
+                    raise ValueError(f"Unknown data_type '{dtype}' for {reaction['name']}")
+
+                if v > 0:
+                    values.append(np.log10(v))
+                else:
+                    values.append(-300)
+
+      return values
+def cpp_input(selector):
+      kind = selector["kind"]
+
+      # The species index (iz1, iz2) is set in RateHandler from the Python settings
+      if kind in ("none", "electron"):
+          return "{MolecularInputKind::" + kind.upper() + ", 0, 0, 0, 0}"
+
+      if kind == "species":
+          return f'{{MolecularInputKind::SPECIES, {selector["charge"]}, 0, 0, 0}}'
+
+      if kind == "relative":
+          a, b = selector["species"]
+          return f'{{MolecularInputKind::RELATIVE, {a["charge"]}, {b["charge"]}, 0, 0}}'
+
+      raise ValueError(f"Unknown input kind: {kind}")
+
+def compile_molecular_rates(outputfile, inttype="len_t", realtype="real_t"):
+      n_grid = np.logspace(14, 22, 50)   # m^-3
+      T_grid = np.logspace(-2, 4, 80)     # eV
+
+      logn = np.log10(n_grid)
+      logT = np.log10(T_grid)
+
+      body = ""
+      # Reaction rates and molecular line-radiation rates share the same table
+      rates = data.MOLECULAR_REACTIONS + data.MOLECULAR_LINE_RADIATION
+
+      table = (f"const {inttype} molecular_rate_n = {len(rates)};\n"f"struct molecular_rate molecular_rate_table[{len(rates)}] ={{\n"
+      )
+
+      body += f"const {inttype} molecular_rate_nn = {len(n_grid)};\n"
+      body += f"const {inttype} molecular_rate_nT = {len(T_grid)};\n"
+      body += cpp_array(realtype, "molecular_rate_logn", logn)
+      body += cpp_array(realtype, "molecular_rate_logT", logT)
+
+      for reaction in rates:
+          name = reaction["name"]
+          cname = name.replace("+", "p").replace("-", "m").replace(".", "_")
+
+          coeff_name = f"{cname}_coeff"
+          coeff = build_rate_table(reaction, n_grid, T_grid)
+
+          body += f"\n/* {name} */\n"
+          body += cpp_array(realtype, coeff_name, coeff)
+
+          table += (
+              f'    {{"{name}", molecular_rate_nn, molecular_rate_nT, '
+              f"molecular_rate_logn, molecular_rate_logT, {coeff_name}}},\n"
+          )
+
+      table += "};\n"
+
+      filecontents = (
+          "/* This file was auto-generated by 'generate_molecular_rates.py' "
+          f"on {datetime.datetime.now().isoformat(sep=' ', timespec='seconds')} */\n\n"
+          '#include "DREAM/MolecularRateData.hpp"\n\n'
+          "namespace DREAM {\n\n"
+          + body
+          + "\n"
+          + table
+          + "\n}\n"
+      )
+
+      pathlib.Path(outputfile).parent.mkdir(parents=True, exist_ok=True)
+      pathlib.Path(outputfile).write_text(filecontents)
+
+def cpp_identifier(name):
+        return (
+            name.replace("+", "p")
+                .replace("-", "m")
+                .replace(".", "_")
+                .replace(" ", "_")
+        )
+
+
+def cpp_species(spec):
+        # The species index is set in RateHandler from the Python settings
+        name, Z0, coefficient = spec
+        return f'{{{Z0}, {coefficient}}}'
+
+
+def cpp_process(classification):
+        process_map = {
+            "CHARGE_EXCHANGE": "CHARGE_EXCHANGE",
+            "CHARGE_EXCHANGE_RESONANT": "CHARGE_EXCHANGE_RESONANT",
+            "IONIZATION": "IONIZATION",
+            "RUNAWAY": "IONIZATION_RUNAWAY",
+            "RECOMBINATION": "RECOMBINATION",
+            "DISSOCIATION": "DISSOCIATION",
+            "DISSOCIATION_MULTIPLE": "DISSOCIATION_MULTIPLE",
+            "DISSOCIATION_RUNAWAY": "DISSOCIATION_RUNAWAY",
+        }
+
+        if classification not in process_map:
+            raise ValueError(f"Unknown molecular reaction classification '{classification}'")
+
+        return f"MolecularReactionProcess::{process_map[classification]}"
+
+
+def compile_rate_data(outputfile):
+        body = (
+            "/* This file was auto-generated by 'generate_molecular_rates.py' "
+            f"on {datetime.datetime.now().isoformat(sep=' ', timespec='seconds')} */\n\n"
+        )
+        body += '#include "DREAM/Equations/Fluid/RateData.hpp"\n\n'
+        body += "namespace DREAM {\n\n"
+
+        entries = ""
+
+        for reaction in data.MOLECULAR_REACTIONS:
+            name = reaction["name"]
+            cname = cpp_identifier(name)
+
+            reactants = reaction["reactants"]
+            products = reaction["products"]
+
+            reactants_name = f"{cname}_reactants"
+            products_name = f"{cname}_products"
+
+            body += f"static const MolecularReactionSpecies {reactants_name}[] = {{\n"
+            for species in reactants:
+                body += f"    {cpp_species(species)},\n"
+            body += "};\n\n"
+
+            body += f"static const MolecularReactionSpecies {products_name}[] = {{\n"
+            for species in products:
+                body += f"    {cpp_species(species)},\n"
+            body += "};\n\n"
+
+            entries += "    {\n"
+            entries += f'        "{name}",\n'
+            entries += f"        {cpp_process(reaction['classification'])},\n"
+            entries += f"        {len(reactants)}, {reactants_name},\n"
+            entries += f"        {len(products)}, {products_name},\n"
+            entries += (f"        {cpp_input(reaction['temperature_input'])},\n")
+            entries += (f"        {cpp_input(reaction['density_input'])},\n")
+            # Released energy [eV]
+            entries += f"        {reaction['energy_released']},\n"
+            # Franck-Condon energy [eV] (0 if not given)
+            entries += f"        {reaction.get('franck_condon', 0.0)}\n"
+            entries += "    },\n"
+
+        body += "const MolecularReactionDefinition molecularReactionDefinitions[] = {\n"
+        body += entries
+        body += "};\n\n"
+        body += "const len_t molecularReactionDefinitionCount =\n"
+        body += "    sizeof(molecularReactionDefinitions) / sizeof(molecularReactionDefinitions[0]);\n\n"
+
+        # Molecular line radiation (molecular counterpart of ADAS PLT)
+        body += "const MolecularLineRadiationDefinition molecularLineRadiationDefinitions[] = {\n"
+        for radiation in data.MOLECULAR_LINE_RADIATION:
+            species, Z0 = radiation["species"]
+            body += f'    {{"{radiation["name"]}", {Z0}}},\n'
+        body += "};\n\n"
+        body += "const len_t molecularLineRadiationDefinitionCount =\n"
+        body += "    sizeof(molecularLineRadiationDefinitions) / sizeof(molecularLineRadiationDefinitions[0]);\n\n"
+        body += "} // namespace DREAM\n"
+
+        pathlib.Path(outputfile).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(outputfile).write_text(body)
+
+def main():
+        root = pathlib.Path(__file__).resolve().parents[2]
+
+        compile_molecular_rates(root / "src/MolecularRateData.cpp")
+        compile_rate_data(root / "src/Equations/Fluid/RateData.cpp")
+
+
+if __name__ == "__main__":
+      main()

@@ -4,6 +4,7 @@
 
 #include "DREAM/Equations/Fluid/IonPrescribedParameter.hpp"
 #include "DREAM/Equations/Fluid/IonRateEquation.hpp"
+#include "DREAM/Equations/Fluid/MoleculeRateReaction.hpp"
 #include "DREAM/Equations/Fluid/LyOpaqueDIonRateEquation.hpp"
 #include "DREAM/Equations/Fluid/IonKineticIonizationTerm.hpp"
 #include "DREAM/Equations/Fluid/IonFluidRunawayIonizationTerm.hpp"
@@ -17,7 +18,10 @@
 #include "DREAM/Settings/SimulationGenerator.hpp"
 #include "FVM/Equation/Operator.hpp"
 #include "DREAM/Equations/Fluid/IonSourceTerm.hpp"
+#include "DREAM/Equations/Fluid/RateHandler.hpp"
 
+
+#include <cmath>
 #include <iostream>
 
 using namespace DREAM;
@@ -36,6 +40,8 @@ void SimulationGenerator::DefineOptions_Ions(Settings *s) {
     const len_t dims[1] = {0};
 
     s->DefineSetting(MODULENAME "/names", "Names of each ion species", (const string)"");
+    s->DefineSetting(MODULENAME "/molecule_masses", "Mass of each ion species that is a molecule [kg] (0 for atoms)", 1, dims, (real_t*)nullptr);
+    s->DefineSetting(MODULENAME "/scattering_radii", "Momentum scattering radius of each ion species [Å] (0 if unknown)", 1, dims, (real_t*)nullptr);
     s->DefineSetting(MODULENAME "/Z", "List of atomic charge numbers", 1, dims, (int_t*)nullptr);
     s->DefineSetting(MODULENAME "/isotopes", "List of atomic mass numbers", 1, dims, (int_t*)nullptr);
     s->DefineSetting(MODULENAME "/types", "Method to use for determining ion charge distributions", 1, dims, (int_t*)nullptr);
@@ -55,13 +61,27 @@ void SimulationGenerator::DefineOptions_Ions(Settings *s) {
     s->DefineSetting(MODULENAME "/hydrogennames", "Names of the hydrogen ion species", (const string)"");
     s->DefineSetting(MODULENAME "/ionization", "Model to use for ionization", (int_t) OptionConstants::EQTERM_IONIZATION_MODE_FLUID);
     s->DefineSetting(MODULENAME "/typeTi", "Model to use for ion heat equation", (int_t) OptionConstants::UQTY_T_I_NEGLECT);
+    s->DefineSetting(MODULENAME "/typeTn", "Model to use for neutral heat equation", (int_t) OptionConstants::UQTY_T_N_NEGLECT);
 	s->DefineSetting(MODULENAME "/init_equilibrium", "Flags indicating whether to initialize species in coronal equilibrium.", 1, dims, (int_t*)nullptr);
 	s->DefineSetting(MODULENAME "/reioniz_scale", "Factor by which to rescale ion runaway ionization term.", (real_t)1.0);
 
     s->DefineSetting(MODULENAME "/SPIMolarFraction", "molar fraction of SPI injection (if any)",0, (real_t*)nullptr);
 
+    s->DefineSetting(MODULENAME "/reactions/enabled", "Enable selected molecular reactions", (int_t)0);
+    s->DefineSetting(MODULENAME "/reactions/names", "Names of enabled molecular reactions", (const string)"");
+    s->DefineSetting(MODULENAME "/reactions/reactant_species", "Species index of each reactant of each reaction (-1 for e, -2 for RE)", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/product_species", "Species index of each product of each reaction (-1 for e, -2 for RE)", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/temperature_species", "Species index of the two temperature inputs of each reaction (-1 if not a species temperature)", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/line_radiation_species", "Species index of each molecular line radiation (-1 if not in the simulation)", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/user_rates/names", "Names of molecular rates replaced by user-supplied tables", (const string)"");
+    s->DefineSetting(MODULENAME "/reactions/user_rates/nn", "Number of density points in each user-supplied rate table", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/user_rates/nT", "Number of temperature points in each user-supplied rate table", 1, dims, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/user_rates/n", "Density grids of the user-supplied rate tables [m^-3]", 1, dims, (real_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/user_rates/T", "Temperature grids of the user-supplied rate tables [eV]", 1, dims, (real_t*)nullptr);
+    s->DefineSetting(MODULENAME "/reactions/user_rates/rate", "User-supplied rate coefficients [m^3/s]", 1, dims, (real_t*)nullptr);
     DefineDataIonR(MODULENAME, s, "initial");
     DefineDataIonR(MODULENAME, s, "initialTi");
+    DefineDataIonR(MODULENAME, s, "initialTn");
 	DefineDataIonR(MODULENAME, s, "initialNi");
     DefineDataIonRT(MODULENAME, s, "prescribed");
     DefineDataIonRT(MODULENAME, s, "charged_prescribed_diffusion");
@@ -70,6 +90,7 @@ void SimulationGenerator::DefineOptions_Ions(Settings *s) {
     DefineDataIonRT(MODULENAME, s, "neutral_prescribed_advection");
 	DefineDataIonT(MODULENAME, s, "ion_source");
     DefineDataIonRT(MODULENAME, s, "ion_source_volumetric");
+
 }
 
 /**
@@ -157,15 +178,6 @@ void SimulationGenerator::ConstructEquation_Ions(
     enum OptionConstants::ion_data_type *types = new enum OptionConstants::ion_data_type[ntypes];
     for (len_t i = 0; i < ntypes; i++)
         types[i] = (enum OptionConstants::ion_data_type)itypes[i];
-
-    // Verify that all non-prescribed elements are in ADAS
-    for (len_t i = 0; i < nZ; i++) {
-        if (!adas->HasElement(Z[i]) && types[i] != OptionConstants::ION_DATA_PRESCRIBED)
-            throw SettingsException(
-                "ions: The DREAM ADAS database does not contain '%s' (Z = " LEN_T_PRINTF_FMT ")",
-                ionNames[i].c_str(), Z[i]
-            );
-    }
 
     enum OptionConstants::ion_opacity_mode *opacity_mode = new enum OptionConstants::ion_opacity_mode[ntypes];
     for (len_t i = 0; i < ntypes; i++)
@@ -260,12 +272,72 @@ void SimulationGenerator::ConstructEquation_Ions(
     MultiInterpolator1D *prescribed_densities = LoadDataIonRT(
         MODULENAME, fluidGrid->GetRadialGrid(), s, nZ0_prescribed, "prescribed"
     );
+    len_t nMoleculeMasses, nScatteringRadii;
+    const real_t *moleculeMasses = s->GetRealArray(MODULENAME "/molecule_masses", 1, &nMoleculeMasses);
+    const real_t *scatteringRadii = s->GetRealArray(MODULENAME "/scattering_radii", 1, &nScatteringRadii);
 
-    IonHandler *ih = new IonHandler(fluidGrid->GetRadialGrid(), eqsys->GetUnknownHandler(), Z, nZ, ionNames, tritiumNames, hydrogenNames);
+    IonHandler *ih = new IonHandler(fluidGrid->GetRadialGrid(), eqsys->GetUnknownHandler(), Z, nZ, ionNames, tritiumNames, hydrogenNames, moleculeMasses, scatteringRadii);
     eqsys->SetIonHandler(ih);
+
+    // Verify that all non-prescribed atomic species are in ADAS
+    // (molecules get their rates from the molecular reactions instead)
+    for (len_t i = 0; i < nZ; i++) {
+        if (!ih->IsMolecule(i) && !adas->HasElement(Z[i]) && types[i] != OptionConstants::ION_DATA_PRESCRIBED)
+            throw SettingsException(
+                "ions: The DREAM ADAS database does not contain '%s' (Z = " LEN_T_PRINTF_FMT ")",
+                ionNames[i].c_str(), Z[i]
+            );
+    }
+
+    const bool reactionsEnabled =
+        s->GetInteger(MODULENAME "/reactions/enabled") != 0;
+
+    const vector<string> reactionNames =
+        s->GetStringList(MODULENAME "/reactions/names");
+
+    // Species index of the reactants and products of the reactions (from Python)
+    len_t nReactant, nProduct, nTemperature, nLineRadiation;
+    const int_t *reactantSpecies = s->GetIntegerArray(MODULENAME "/reactions/reactant_species", 1, &nReactant);
+    const int_t *productSpecies = s->GetIntegerArray(MODULENAME "/reactions/product_species", 1, &nProduct);
+    const int_t *temperatureSpecies = s->GetIntegerArray(MODULENAME "/reactions/temperature_species", 1, &nTemperature);
+    const int_t *lineRadiationSpecies = s->GetIntegerArray(MODULENAME "/reactions/line_radiation_species", 1, &nLineRadiation);
+
+
+    // Convert the flat arrays of user-supplied rates into a map of UserMolecularRate objects
+    const vector<string> userRateNames = s->GetStringList(MODULENAME "/reactions/user_rates/names");
+    len_t nUserRates, nUser_n, nUser_T, nUser_rate;
+    const int_t *user_nn = s->GetIntegerArray(MODULENAME "/reactions/user_rates/nn", 1, &nUserRates);
+    const int_t *user_nT = s->GetIntegerArray(MODULENAME "/reactions/user_rates/nT", 1, &nUserRates);
+    const real_t *user_n = s->GetRealArray(MODULENAME "/reactions/user_rates/n", 1, &nUser_n);
+    const real_t *user_T = s->GetRealArray(MODULENAME "/reactions/user_rates/T", 1, &nUser_T);
+    const real_t *user_rate = s->GetRealArray(MODULENAME "/reactions/user_rates/rate", 1, &nUser_rate);
+
+    unordered_map<string, UserMolecularRate> userRates;
+    len_t offn = 0, offT = 0, offk = 0;
+    for (len_t i = 0; i < userRateNames.size(); i++) {
+        UserMolecularRate& r = userRates[userRateNames[i]];
+        for (int_t j = 0; j < user_nn[i]; j++)
+            r.logn.push_back(log10(user_n[offn+j]));
+        for (int_t j = 0; j < user_nT[i]; j++)
+            r.logT.push_back(log10(user_T[offT+j]));
+        for (int_t j = 0; j < user_nn[i]*user_nT[i]; j++)
+            r.coeff.push_back(log10(user_rate[offk+j]));
+
+        offn += user_nn[i];
+        offT += user_nT[i];
+        offk += user_nn[i]*user_nT[i];
+    }
+
+    RateHandler *ratehandler = new RateHandler(
+        fluidGrid, ih, adas, s->GetReal(MODULENAME "/reioniz_scale"),
+        eqsys->GetUnknownHandler(), reactionsEnabled, reactionNames, userRates,
+        reactantSpecies, productSpecies, temperatureSpecies, lineRadiationSpecies
+    );
+    eqsys->SetRateHandler(ratehandler);
 
     // Initialize ion equations
     FVM::Operator *eqn = new FVM::Operator(fluidGrid);
+
 
     OptionConstants::eqterm_ionization_mode ionization_mode =
         (enum OptionConstants::eqterm_ionization_mode)s->GetInteger(MODULENAME "/ionization");
@@ -276,6 +348,15 @@ void SimulationGenerator::ConstructEquation_Ions(
                                  || (ionization_mode == OptionConstants::EQTERM_IONIZATION_MODE_KINETIC_APPROX_JAC);
     if(includeKineticIonization && !(eqsys->HasHotTailGrid()||eqsys->HasRunawayGrid()))
         throw SettingsException("Invalid ionization mode: cannot use kinetic ionization without a kinetic grid.");
+    // Molecules have no kinetic ionization cross sections
+    if (includeKineticIonization)
+        for (len_t iZ = 0; iZ < nZ; iZ++)
+            if (ih->IsMolecule(iZ))
+                throw SettingsException(
+                    "ions: Kinetic ionization is not supported for molecular species ('%s'). "
+                    "Use fluid or fluid_re ionization instead.",
+                    ih->GetName(iZ).c_str()
+                );
     bool collfreqModeIsFull = (enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode")
         == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
     bool addFluidIonization = true; // previously: = !(includeKineticIonization && eqsys->HasHotTailGrid() && collfreqModeIsFull);
@@ -285,10 +366,12 @@ void SimulationGenerator::ConstructEquation_Ions(
         ipp = new IonPrescribedParameter(fluidGrid, ih, nZ_prescribed, prescribed_indices, prescribed_densities);
 
     bool includeFluidREIonization = (ionization_mode == OptionConstants::EQTERM_IONIZATION_MODE_FLUID_RE);
+    real_t reionizScale = s->GetReal(MODULENAME "/reioniz_scale");
 
     const len_t id_ni = eqsys->GetUnknownID(OptionConstants::UQTY_ION_SPECIES);
     // Construct dynamic equations
     len_t nDynamic = 0, nEquil = 0;
+
     for (len_t iZ = 0; iZ < nZ; iZ++) {
         switch (types[iZ]) {
             case OptionConstants::ION_DATA_PRESCRIBED:
@@ -304,18 +387,26 @@ void SimulationGenerator::ConstructEquation_Ions(
                 nEquil++;
                 if(ih->GetZ(iZ)==1 && opacity_mode[iZ]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){
 		            LyOpaqueDIonRateEquation *ire = new LyOpaqueDIonRateEquation(
-		                fluidGrid, ih, iZ, eqsys->GetUnknownHandler(),
+		                fluidGrid, ih, iZ, eqsys->GetUnknownHandler(), ratehandler,
 		                addFluidIonization, addFluidJacobian, false, amjuel
 					);
 					eqn->AddTerm(ire);
 					oqty_terms->ni_rates.push_back(ire);
                 }else{
+
 					IonRateEquation *ire = new IonRateEquation(
-						fluidGrid, ih, iZ, adas, eqsys->GetUnknownHandler(),
+						fluidGrid, ih, iZ, eqsys->GetUnknownHandler(), ratehandler,
 						addFluidIonization, addFluidJacobian, false
 					);
 		            eqn->AddTerm(ire);
+
 					oqty_terms->ni_rates.push_back(ire);
+                }
+                if (reactionsEnabled) {
+                    eqn->AddTerm(new MoleculeRateReaction(
+                        fluidGrid, ih, iZ, eqsys->GetUnknownHandler(),ratehandler,
+                        includeFluidREIonization
+                    ));
                 }
                 if(includeKineticIonization){
                     if(eqsys->HasHotTailGrid()) { // add kinetic ionization to hot-tail grid
@@ -353,9 +444,9 @@ void SimulationGenerator::ConstructEquation_Ions(
 						Op_kiniz_re->AddTerm(ikit);
                     }
                 }
-                else if (includeFluidREIonization) {
-					real_t scaleFactor = s->GetReal(MODULENAME "/reioniz_scale");
-                    IonFluidRunawayIonizationTerm *ifrit = new IonFluidRunawayIonizationTerm(fluidGrid, eqsys->GetUnknownHandler(), ih, iZ, scaleFactor);
+                // Molecules get their RE ionization from MoleculeRateReaction
+                else if (includeFluidREIonization && !ih->IsMolecule(iZ)) {
+                    IonFluidRunawayIonizationTerm *ifrit = new IonFluidRunawayIonizationTerm(fluidGrid, eqsys->GetUnknownHandler(), ih, iZ, reionizScale);
                     oqty_terms->n_re_kin_rates.push_back(ifrit);
                     eqn->AddTerm(ifrit);
                 }
@@ -401,7 +492,7 @@ void SimulationGenerator::ConstructEquation_Ions(
         len_t nShard = eqsys->GetSPIHandler()->GetNShard();
         for(len_t iZ=0;iZ<nZ;iZ++){
             if(SPIMolarFraction[SPIOffset]>=0){
-                eqn->AddTerm(new IonSPIDepositionTerm(fluidGrid, ih, iZ, adas, eqsys->GetUnknownHandler(),
+                eqn->AddTerm(new IonSPIDepositionTerm(fluidGrid, ih, iZ, eqsys->GetUnknownHandler(), ratehandler,
                     addFluidIonization, addFluidJacobian, eqsys->GetSPIHandler(), SPIMolarFraction, SPIOffset,1, false, spi_abl_ioniz_mode));
                 SPIOffset+=nShard;
             }else {
@@ -548,7 +639,7 @@ void SimulationGenerator::ConstructEquation_Ions(
 	const len_t id_T = eqsys->GetUnknownID(OptionConstants::UQTY_T_COLD);
 
 	std::function<void(FVM::UnknownQuantityHandler*, real_t*)> initfunc_ni =
-		[ih,ipp,t0,adas,dynamic_indices,dynamic_densities,initNi,init_equil,Nr,nZ_dynamic,id_T](FVM::UnknownQuantityHandler *u, real_t *ni) {
+		[ih,ipp,t0,ratehandler,dynamic_indices,dynamic_densities,initNi,init_equil,Nr,nZ_dynamic,id_T](FVM::UnknownQuantityHandler *u, real_t *ni) {
 		const real_t *Te = u->GetUnknownData(id_T);
 
 		// Begin by evaluating prescribed densities
@@ -598,7 +689,7 @@ void SimulationGenerator::ConstructEquation_Ions(
 		}
 
 		// Finally, we initialize dynamic ions in equilibrium
-		EvaluateIonEquilibrium(ih, adas, eq_ions, nfree0, initNi, Te, Nr, vecni);
+		EvaluateIonEquilibrium(ih, ratehandler, eq_ions, nfree0, initNi, Te, Nr, vecni);
 
 		delete [] nfree0;
 		delete [] initNi;
