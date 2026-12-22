@@ -407,13 +407,10 @@ real_t FluxSurfaceAverager::EvaluatePXiBounceIntegralAtP(len_t ir, real_t xi0, f
     real_t theta_Bmin, theta_Bmax;
     real_t Bmin = GetBmin(ir,fluxGridType, &theta_Bmin);
     real_t Bmax = GetBmax(ir,fluxGridType, &theta_Bmax);
-    real_t BminOverBmax;
-    if(!rGrid->HasTrapped() || Bmin == Bmax) // also handles a local B=0 surface
-        BminOverBmax = 1; 
-    else
-        BminOverBmax = Bmin/Bmax;        
-
-    bool isTrapped = IsTrapped(xi0, 1.0 / BminOverBmax);
+    // Match BounceAverager::SetIsTrapped() and the ratio used at the
+    // upper field extremum. Inverting Bmin/Bmax can round differently.
+    const bool isTrapped = rGrid->HasTrapped() && Bmin > 0 && Bmin != Bmax
+        && IsTrapped(xi0, Bmax/Bmin);
     real_t theta_b1, theta_b2;
 
     int_t Flist_copy[5];
@@ -570,24 +567,44 @@ real_t FluxSurfaceAverager::AssembleFSAFunc(real_t BOverBmin, real_t ROverR0, re
     return FSA_Func;
 }
 
-
-
+struct xiFuncParams {
+    real_t xi0;
+    len_t ir;
+    real_t Bmin;
+    FluxSurfaceAverager *FSA;
+    fluxGridType fgType;
+    real_t theta_Bmin, theta_Bmax;
+};
 
 /**
- * Returns xi(xi0)^2 and is used in the determination of the bounce points. 
+ * Evaluate xi^2 for the bounce-point search.
  */
-struct xiFuncParams {real_t xi0; len_t ir; real_t Bmin; FluxSurfaceAverager *FSA; fluxGridType fgType; };
 real_t FluxSurfaceAverager::xiParticleFunction(real_t theta, void *p){
-    struct xiFuncParams *params = (struct xiFuncParams *) p;    
-    real_t B, Jacobian, ROverR0, NablaR2;
-    params->FSA->GeometricQuantitiesAtTheta(params->ir, theta, B, Jacobian, ROverR0, NablaR2, params->fgType);
-    real_t Bmin = params->Bmin;
-    real_t BOverBmin = 1;
-    if(Bmin)
-        BOverBmin = B/Bmin;
+    const auto *params = static_cast<const xiFuncParams *>(p);
 
-    real_t xi0 = params->xi0; 
-    return 1 - (1-xi0*xi0) * BOverBmin;
+    real_t B, Jacobian, ROverR0, NablaR2;
+    params->FSA->GeometricQuantitiesAtTheta(
+        params->ir, theta, B, Jacobian, ROverR0, NablaR2, params->fgType
+    );
+    const real_t Bmin = params->Bmin;
+    const real_t xi0 = params->xi0;
+    const real_t sin2 = 1 - xi0*xi0;
+    const real_t xi2 = 1 - sin2 * (Bmin ? B/Bmin : 1);
+
+    // At a marginal bounce point, reevaluating B can reverse the sign
+    // of xi^2. Only revisit an endpoint if its sign is inconsistent.
+    // FindThetas() can shift either extremum by one poloidal period.
+    const auto atExtremum = [theta](real_t t) {
+        return theta == t || theta == t - 2*M_PI;
+    };
+    if (xi2 > 0 && atExtremum(params->theta_Bmax) && Bmin > 0) {
+        // Factor the residual so its sign uses the same comparison as IsTrapped().
+        const real_t ratio = params->FSA->GetBmax(params->ir, params->fgType) / Bmin;
+        return (1/ratio - sin2) * ratio;
+    }
+    if (xi2 < 0 && atExtremum(params->theta_Bmin))
+        return 1 - sin2;
+    return xi2;
 }
 
 /**
@@ -598,8 +615,7 @@ void FluxSurfaceAverager::FindBouncePoints(
     FluxSurfaceAverager *FSA, real_t xi0, fluxGridType fluxGridType,  
     real_t *theta_b1, real_t *theta_b2, gsl_root_fsolver* gsl_fsolver, bool isSymmetric
 ){
-    // define GSL function xi_particle as function of theta which evaluates B_interpolator(_fr) at theta.
-    xiFuncParams xi_params = {xi0,ir,Bmin,FSA,fluxGridType}; 
+    xiFuncParams xi_params = {xi0, ir, Bmin, FSA, fluxGridType, theta_Bmin, theta_Bmax};
     gsl_function gsl_func;
     gsl_func.function = &(xiParticleFunction);
     gsl_func.params = &xi_params;

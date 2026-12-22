@@ -20,6 +20,10 @@ class SolverNonLinear(Solver):
             self.solvertime = solverdata['solvertime'][:]
         if 'iterations' in solverdata:
             self.iterations = solverdata['iterations'][:].astype(int)
+        if 'continuationiterations' in solverdata:
+            self.continuationiterations = solverdata['continuationiterations'][:].astype(int)
+        if 'kineticrecovery' in solverdata:
+            self.kineticrecovery = solverdata['kineticrecovery'][:].astype(int)
         if 'backupinverter' in solverdata:
             self.backupinverter = solverdata['backupinverter'][:].astype(bool)
         if 'nontrivials' in solverdata:

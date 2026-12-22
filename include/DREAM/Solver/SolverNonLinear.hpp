@@ -40,6 +40,11 @@ namespace DREAM {
 		bool saveStatistics = true;
         std::vector<real_t> solver_time;
         std::vector<len_t> nIterations;
+        bool robustMode = false;
+        len_t continuationIterations = 0;
+        std::vector<len_t> nContinuationIterations;
+        len_t recoveryIterations = 0;
+        std::vector<len_t> nRecoveryIterations;
         std::vector<bool> usedBackupInverter;
 
 	protected:
@@ -75,7 +80,8 @@ namespace DREAM {
 		real_t RelTol() const { return this->reltol; }
 
 		// Setters
-		void SetIteration(const len_t i) { this->iteration = i; }
+		void SetRobustMode(bool enabled) { robustMode = enabled; }
+        void SetIteration(const len_t i) { this->iteration = i; }
 
 		bool IsConverged(const real_t*, const real_t*);
 		bool IsResidualConverged();
@@ -91,8 +97,10 @@ namespace DREAM {
         void SaveJacobian();
         void SaveJacobian(const std::string& name);
 		void StoreSolution(const real_t*);
-		const real_t *TakeNewtonStep();
-		const real_t *UpdateSolution(const real_t*);
+		const real_t *TakeNewtonStep(
+            const std::vector<FVM::EquationTerm*> *terms=nullptr, real_t pseudoDt=0
+        );
+		const real_t *UpdateSolution(const real_t*, real_t *fraction=nullptr);
 
         virtual void PrintTimings() override;
         virtual void SaveTimings(SFile*, const std::string& path="") override;

@@ -129,6 +129,7 @@ namespace DREAM::FVM {
         int_t shiftU1, shiftU2, shiftD1;
         real_t xf, x_0, xN;
 
+        bool regularizeTCDF = false;
         adv_interpolation adv_i = AD_INTERP_CENTRED; // default interpolation method
         
         adv_bc bc_lower;
@@ -191,6 +192,13 @@ namespace DREAM::FVM {
         bool GridRebuilt();
 
         void SetUnknownId(len_t id) {id_unknown = id;}
+        bool CanRegularizeTCDF() const {
+            return adv_i == AD_INTERP_TCDF &&
+                jac_mode == OptionConstants::AD_INTERP_JACOBIAN_FULL &&
+                ((fgType == FLUXGRIDTYPE_P1 && grid->GetNp1(0) >= 3) ||
+                 (fgType == FLUXGRIDTYPE_P2 && grid->GetNp2(0) >= 3));
+        }
+        void SetRegularizeTCDF(bool active) { regularizeTCDF = active; }
         void SetJacobianMode(OptionConstants::adv_jacobian_mode jac) {jac_mode = jac;}
         void SetInterpolationMethod(adv_interpolation intp) {
             adv_i = intp;
