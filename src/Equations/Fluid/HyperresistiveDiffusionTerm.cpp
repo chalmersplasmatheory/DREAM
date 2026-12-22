@@ -51,7 +51,7 @@ void HyperresistiveDiffusionTerm::BuildCoefficient(
     // (skip ir=0 since psi_t=0 there, and to avoid 1/psitPrime = 1/0)
     for (len_t ir = 1; ir < nr+1; ir++) {
         real_t Bmin = rGrid->GetBmin_f(ir);
-        real_t BdotPhi = rGrid->GetBTorG_f(ir)*rGrid->GetFSA_1OverR2_f(ir);
+        real_t BdotPhi = rGrid->GetFSA_BdotGradphi_f(ir);
         real_t VpVol = rGrid->GetVpVol_f(ir); 
 
         real_t psitPrime = VpVol*BdotPhi / (2*M_PI);

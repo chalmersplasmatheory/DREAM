@@ -1,0 +1,353 @@
+\documentclass{notes}
+
+\usepackage{hyperref}
+\usepackage{amssymb}
+\usepackage{amsmath}
+\usepackage{physics}
+\usepackage{subcaption}
+
+\title{Stellarator model}
+\author{Mathias Hoppe}
+\date{2026-12-14}
+
+\begin{document}
+    \maketitle
+
+    \noindent
+    \DREAM{} is now able to simulate in quasi-axisymmetric stellarator configuration, and here is the background for the basic equations used. 
+    
+    \section{Ampére's law}
+    Starting from the expression given by \href{https://doi.org/10.1063/1.1366618}{Strand and Houlberg (2001)}, Ampère's law is given by 
+    \begin{align}
+        \mu_0 I &= S_{11}\pdv{\psi_{\rm p}}{r}+S_{12}\pdv{\psi_{\rm t}}{r}\\
+        &=
+        \frac{V'}{4\pi^2}
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm p}}{r}
+        +\frac{V'}{4\pi^2}
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}(1+\lambda_\theta) - \mathcal{J}_{\theta\theta}\lambda_\varphi}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm t}}{r},
+    \end{align}
+    where the Jacobian
+    \begin{align}
+        \mathcal{J}&=\pdv{\boldsymbol{x}}{r}\cdot
+        \left[\pdv{\boldsymbol{x}}{\theta}\times\pdv{\boldsymbol{x}}{\varphi}\right],\\
+        \mathcal{J}_{\alpha\beta}
+        &=\pdv{\boldsymbol{x}}{\alpha}\cdot\pdv{\boldsymbol{x}}{\beta}.
+    \end{align}
+    and, given the stream function $\lambda$ which is added to the poloidal angle to get a straight field line, we have
+    \begin{align}
+        \lambda_\theta&=\pdv{\lambda}{\theta}\\
+        \lambda_\varphi&=\pdv{\lambda}{\varphi}
+    \end{align}    
+    
+    As for the current, for a stellarator, we will use the toroidally averaged current, meaning that we have that 
+    \begin{align}
+        \begin{split}
+        I(r,t)&=\frac1{2\pi}\int_{0}^{2\pi}\int \boldsymbol{J}\cdot\dd\boldsymbol{S}\dd\varphi\\
+        &=\frac1{2\pi}\int_{0}^{2\pi}\int_0^r\int_{-\pi}^{\pi} \boldsymbol{J}\cdot\left[\pdv{\boldsymbol{x}}{r}\times\pdv{\boldsymbol{x}}{\theta}\right]\dd r\dd\theta\dd\varphi
+        \hspace{1cm}\left\{\nabla\varphi=\frac{1}{\mathcal{J}}\left[\pdv{\boldsymbol{x}}{r}\times\pdv{\boldsymbol{x}}{\theta}\right]\right\}\\
+        &=\frac1{2\pi}\int_{0}^{2\pi}\int_0^r\int_{-\pi}^{\pi} \boldsymbol{J}\cdot\nabla\varphi\mathcal{J}\dd r\dd\theta\dd\varphi\\
+        &=\frac1{2\pi}\int_0^r\frac{V'}{V'}\int_{0}^{2\pi}\int_{-\pi}^{\pi} \boldsymbol{J}\cdot\nabla\varphi\mathcal{J}\dd\theta\dd\varphi\dd r\\
+        &=\frac1{2\pi}\int_0^r V'\left\langle \boldsymbol{J}\cdot\nabla\varphi\right\rangle\dd r
+        \hspace{4.5cm}\left\{\boldsymbol{J}=\frac{j_{\rm tot}}{B}\boldsymbol{B}\right\}\\
+        &=\frac1{2\pi}\int_0^r V'\left\langle \frac{j_{\rm tot}}{B}\boldsymbol{B}\cdot\nabla\varphi\right\rangle\dd r\\
+        &=\frac1{2\pi}\int_0^r V'\left\langle \boldsymbol{B}\cdot\nabla\varphi\right\rangle\frac{j_{\rm tot}}{B}\dd r,
+        \end{split}
+    \end{align}
+    so this should be the same as for a tokamak in DREAM, except that the magnetic field is different.
+    
+    For a stellarator, Ampère's law in \DREAM{} regards $\partial I(r,t)/\partial r$
+    \begin{align}
+        \pdv{r}\left[\frac{\mu_0}{2\pi}\int_0^r V'\left\langle \boldsymbol{B}\cdot\nabla\varphi\right\rangle\frac{j_{\rm tot}}{B}\dd r\right]
+        &=\pdv{r}\left[
+        \frac{V'}{4\pi^2}
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm p}}{r}
+        +\frac{V'}{4\pi^2}
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}(1+\lambda_\theta) - \mathcal{J}_{\theta\theta}\lambda_\varphi}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm t}}{r}
+        \right]\\
+        \frac{\mu_0}{2\pi} V'\left\langle \boldsymbol{B}\cdot\nabla\varphi\right\rangle\frac{j_{\rm tot}}{B}
+        &=
+        \frac{1}{4\pi^2}
+        \pdv{r}\left[V'\left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm p}}{r}
+        +
+        V'\left\langle \frac{\mathcal{J}_{\theta\varphi}(1+\lambda_\theta) - \mathcal{J}_{\theta\theta}\lambda_\varphi}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm t}}{r}
+        \right],
+    \end{align}
+    finally yielding
+    \begin{align}
+        2\pi\mu_0 \left\langle \boldsymbol{B}\cdot\nabla\varphi\right\rangle\frac{j_{\rm tot}}{B}
+        &=
+        \frac{1}{V'}
+        \pdv{r}\left[V'\left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm p}}{r}
+        +
+        V'\left\langle \frac{\mathcal{J}_{\theta\varphi}(1+\lambda_\theta) - \mathcal{J}_{\theta\theta}\lambda_\varphi}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm t}}{r}
+        \right].
+    \end{align}
+    
+    \section{Faraday's law}
+
+    Starting from the expression given by \href{https://doi.org/10.1063/1.1366618}{Strand and Houlberg (2001)}, Faraday's law is given by 
+    \begin{align}
+        \left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle V' 
+        &= \left[\pdv{\tilde{\psi_{\rm p}}}{t}+V_{\rm loop}(0)\right]\pdv{\psi_{\rm t}}{r}
+        -\left[\pdv{\psi_{\rm t}}{t}\right]\pdv{\psi_{\rm p}}{r}.
+    \end{align}
+    
+    But first, looking closer at $\partial \psi_{\rm t} / \partial t$, it is given by the expression (\href{https://doi.org/10.1063/1.1366618}{Strand and Houlberg (2001)})
+    \begin{align}
+        \left.\pdv{\psi_{\rm t}}{t}\right|_{r}&=V_{\rm loop}^{\rm p}(r).
+    \end{align} 
+    For a stellarator, we can still make the assumption that the toroidal flux is constant in time, giving us $V_{\rm loop}^{\rm p}(r)=0$.
+    
+    Furthermore, we must note that the definition of the (toroidal) loop voltage in \DREAM{} is 
+    \begin{align}
+        V_{\rm loop}(r) &= \left.\pdv{\psi_{\rm p}}{t}\right|_{r},
+    \end{align}
+    meaning that the poloidal flux $\psi_{\rm p}$ in \DREAM{} is related to the poloidal flux $\tilde{\psi_{\rm p}}$ in \href{https://doi.org/10.1063/1.1366618}{Strand and Houlberg (2001)} according to 
+    \begin{align}
+        \left.\pdv{\psi_{\rm p}}{t}\right|_{r}
+        =\left.\pdv{\tilde{\psi_{\rm p}}}{t}\right|_{r}+V_{\rm loop}(0)
+    \end{align}
+    
+    With these changes, we therefore get 
+    \begin{align}
+        \left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle V' 
+        &= \pdv{\psi_{\rm p}}{t}\pdv{\psi_{\rm t}}{r}.\label{eq:EdotB}
+    \end{align}
+    We now use that the rotational transform
+    \begin{align}
+        \iota &= 
+        \frac{\left\langle \boldsymbol{B}\cdot\nabla\theta \right\rangle}
+        {\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}\\
+        \label{eq:iota2}
+        \iota &= \pdv{\psi_{\rm p}}{\psi_{\rm t}}
+        =\pdv{\psi_{\rm p}}{r}\pdv{r}{\psi_{\rm t}}
+        =\frac{\partial\psi_{\rm p} / \partial r}{\partial\psi_{\rm t} / \partial r}
+    \end{align}
+    \begin{align}
+        \implies \pdv{\psi_{\rm t}}{r}&=\pdv{\psi_{\rm p}}{r}
+        \frac{\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}
+        {\left\langle \boldsymbol{B}\cdot\nabla\theta \right\rangle}
+        .\label{eq:dpsitdr1}
+    \end{align}
+    Note that since $V_{\rm loop}(0)$ is not dependent on $\psi_{\rm t}$, equation \eqref{eq:iota2} holds.
+    Furthermore, we have that 
+    \begin{align}
+        \left\langle \boldsymbol{B}\cdot\nabla\theta\right\rangle
+        &=\frac1{V'}\int_{0}^{2\pi}\dd\varphi\int_{-\pi}^{\pi}\dd\theta
+        \mathcal{J}\boldsymbol{B}\cdot\nabla\theta\\
+        &\hspace{0.5cm}\left\{
+        \psi_{\rm p}=\int_{0}^{2\pi}\dd\varphi\int_{0}^{r}\dd r'\mathcal{J} \boldsymbol{B}\cdot\nabla\theta+\int V_{\rm loop}(0)\dd t
+        \ \implies\ 
+        \pdv{\psi_{\rm p}}{r}=\int_{0}^{2\pi}\dd\varphi\mathcal{J} \boldsymbol{B}\cdot\nabla\theta
+        \right\}\\
+        &=\frac1{V'}\int_{-\pi}^{\pi}\dd\theta\pdv{\psi_{\rm p}}{r}
+        =\frac{2\pi}{V'}\pdv{\psi_{\rm p}}{r},
+    \end{align}
+    where the last equality holds since the poloidal flux is independent on poloidal angle.
+    Inserting this in equation \eqref{eq:dpsitdr1} gives us
+    \begin{align}
+        \pdv{\psi_{\rm t}}{r}
+        &=\pdv{\psi_{\rm p}}{r}
+        \frac{\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}
+        {\left\langle \boldsymbol{B}\cdot\nabla\theta \right\rangle}
+        =\pdv{\psi_{\rm p}}{r}
+        \left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle
+        \left(-\frac1{2\pi/V'}\right)\frac1{\partial\psi_{\rm p}/\partial r}
+        =\frac{V'}{2\pi}\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle,
+    \end{align}
+    which we insert into eq \eqref{eq:EdotB}
+    \begin{align}
+        \left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle V' 
+        &= \pdv{\psi_{\rm p}}{t}\pdv{\psi_{\rm t}}{r}
+        = \pdv{\psi_{\rm p}}{t}\frac{V'}{2\pi}
+        \left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle\\
+        \ \implies\ 
+        \pdv{\psi_{\rm p}}{t}
+        &=\frac{2\pi\left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle}
+        {\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}
+    \end{align}
+    also for a stellarator.
+    
+    \section{Safety factor}
+    The safety factor ($q=1/\iota$)
+    \begin{align}
+        q
+        &=\frac{\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}{\left\langle \boldsymbol{B}\cdot\nabla\theta \right\rangle}
+    \end{align}
+    and
+    \begin{align}
+        q&= \pdv{\psi_{\rm t}}{\psi_{\rm p}}
+        =\pdv{\psi_{\rm t}}{r}\pdv{r}{\psi_{\rm p}}
+        =\frac{\partial\psi_{\rm t} / \partial r}{\partial\psi_{\rm p} / \partial r}\\
+        \implies \pdv{\psi_{\rm t}}{r}&=q\pdv{\psi_{\rm p}}{r}.
+    \end{align}
+    We have that
+    \begin{align}
+        \left\langle \boldsymbol{B}\cdot\nabla\theta\right\rangle
+        &=\frac1{V'}\int_{0}^{2\pi}\dd\varphi\int_{-\pi}^{\pi}\dd\theta
+        \mathcal{J}\boldsymbol{B}\cdot\nabla\theta\\
+        &\hspace{0.5cm}\left\{
+        \psi_{\rm p}=\int_{0}^{2\pi}\dd\varphi\int_{0}^{r}\dd r' \boldsymbol{B}\cdot\nabla\theta+\int V_{\rm loop}(0)\dd t
+        \ \implies\ 
+        \pdv{\psi_{\rm p}}{r}=\int_{0}^{2\pi}\dd\varphi \boldsymbol{B}\cdot\nabla\theta
+        \right\}\\
+        &=\frac1{V'}\int_{-\pi}^{\pi}\dd\theta\pdv{\psi_{\rm p}}{r}
+        =\frac{2\pi}{V'}\pdv{\psi_{\rm p}}{r},
+    \end{align}
+    and according to Ampère's law
+    \begin{align}
+        \mu_0 I &=
+        \frac{V'}{\left(2\pi\right)^2}
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm p}}{r}
+        +\frac{V'}{\left(2\pi\right)^2}
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle
+        \pdv{\psi_{\rm t}}{r}\\
+        &=
+        \frac{V'}{\left(2\pi\right)^2}\left[
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        +q
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\right]
+        \pdv{\psi_{\rm p}}{r}.
+    \end{align}
+    We thus have the equation system
+    \begin{align}
+        \pdv{\psi_{\rm p}}{r}
+        &=\frac{\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}{2\pi q / V'}\\
+        \mu_0 I &=\frac{V'}{\left(2\pi\right)^2}\left[
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        +q
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\right]
+        \pdv{\psi_{\rm p}}{r}\\
+        \implies 
+        \mu_0 I  &=\frac{{V'}^2}{\left(2\pi\right)^3}\left[
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        +q
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\right]\frac{\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}{q}\\
+        \implies 
+        q\left[\mu_0 I - \frac{{V'}^2}{\left(2\pi\right)^3}\left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle\right]  &=\frac{{V'}^2}{\left(2\pi\right)^3}
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle
+        \left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle\\
+        \implies 
+        q &=\frac{{V'}^2}{\left(2\pi\right)^3}
+        \frac{\left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle}
+        {\mu_0 I - \frac{{V'}^2}{\left(2\pi\right)^3}\left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}
+        \left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle\\
+        \implies 
+        qR_0 &=
+        \frac{R_0\left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}
+        {\frac{\left(2\pi\right)^3}{{V'}^2}\mu_0 I - \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle\left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle}.
+    \end{align}
+    \ 
+    \\\\
+    For a tokamak, 
+    \begin{align}
+        \left\langle \frac{\mathcal{J}_{\theta\theta}}{\mathcal{J}^2} \right\rangle 
+        &= \left\langle \frac{\abs{\nabla r}^2}{R^2} \right\rangle\\
+        \left\langle \frac{\mathcal{J}_{\theta\varphi}}{\mathcal{J}^2} \right\rangle&=0\\
+        \left\langle \boldsymbol{B}\cdot\nabla\varphi \right\rangle
+        &=G(r)\left\langle \frac{1}{R^2} \right\rangle,
+    \end{align}
+    so that 
+    \begin{align}
+        qR_0 &=\frac{{V'}^2R_0}{\left(2\pi\right)^3}
+        \frac{\left\langle \frac{\abs{\nabla r}^2}{R^2} \right\rangle}
+        {\mu_0 I}
+        G(r)\left\langle \frac{1}{R^2} \right\rangle.
+    \end{align}
+    
+    \begin{comment}
+    \section{Magnetic energy}
+    We want to derive an expression for $W=\int \boldsymbol{B}\cdot\boldsymbol{B}/2\mu_0\dd V$ that relates to the wall radius $b$. 
+    Starting from the expression for the magnetic field $\boldsymbol{B}$ in Boozer coordinates ($\Psi_{\rm t}$, $\vartheta$, $\phi$) as described in Helander's review paper from 2014
+    \begin{equation}
+        \boldsymbol{B}=\nabla \Psi_{\rm t}\times\nabla\vartheta+\nabla\phi\times\nabla\Psi_{\rm p}=\nabla \Psi_{\rm t}\times\nabla\vartheta+\iota\nabla\phi\times\nabla\Psi_{\rm t}=\left[G\nabla\phi+I\nabla\vartheta+K\nabla\Psi_{\rm t}\right]
+    \end{equation}
+    and the expression for 1 over the Boozer coordinate Jacobian $\sqrt{g}$ described in the same paper as
+    \begin{equation}
+        \frac1{\sqrt{g}}=(\nabla\Psi_{\rm t}\times\nabla\vartheta)\cdot\nabla\phi=\boldsymbol{B}\cdot\nabla\phi=\frac{B^2}{G+\iota I}.
+        \label{eq:1sqrtg}
+    \end{equation}
+    Breaking out the $B^2$ in \eqref{eq:1sqrtg} and inserting it into the expression for the magnetic energy, we get
+    \begin{align}
+        \begin{split}
+            W&=\frac1{2\mu_0}\int B^2\dd V=\frac1{2\mu_0}\int\int\int B^2\sqrt{g}\dd\Psi_{\rm t}\dd\vartheta\dd\phi
+            =\frac1{2\mu_0}\int\int\int \frac{G+\iota I}{\sqrt{g}}\sqrt{g}\dd\Psi_{\rm t}\dd\vartheta\dd\phi\\
+            &=\frac1{2\mu_0}\int\int\int G+\iota I\dd\Psi_{\rm t}\dd\vartheta\dd\phi
+            =\frac{(2\pi)^2}{2\mu_0}\int_0^{\Psi_{\rm t}(b)} G+\iota I\dd\Psi_{\rm t}
+            =\Bigg[\Psi_{\rm t}=\frac1{2\pi}\psi_{\rm t}\Bigg]\\
+            &=\frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} G+\iota I\dd\psi_{\rm t}
+        \end{split}
+        \label{eq:W1}
+    \end{align}
+    where we have changed variables to the unnormalized poloidal flux $\psi_{\rm t}$ as used in \DREAM. 
+    Instead of $I$ and $G$, we would like to express the integrand in terms of the toroidal plasma current. 
+    The total toroidal current enclosed by the flux surface $r$ is
+    \begin{align}
+        I_{\rm tor}(r)&=\frac{1}{\mu_0}\int_{(r,\varphi)\ {\rm const}} \boldsymbol{B}\cdot\dd\boldsymbol{r}
+        =\frac{1}{\mu_0}\int I\nabla\theta\cdot\dd\boldsymbol{r}=\frac{2\pi}{\mu_0}I(r).
+    \end{align}
+    If we assume that there is no parallel current, i.e.~the current is parallel to the magnetic field $\boldsymbol{J}=j_{\rm tot}\boldsymbol{B}/B$, then the toroidal current can also be expressed as 
+    \begin{align}
+        \begin{split}
+            I_{\rm tor}(r)&=\frac{1}{2\pi}\int \boldsymbol{J}\cdot\nabla\varphi\dd V
+            =\frac{1}{2\pi}\int\int\int \frac{j_{\rm tot}}B\boldsymbol{B}\cdot\nabla\varphi\mathcal{J}\dd r \dd\theta\dd\varphi\\
+            &=\frac{1}{2\pi}\int_0^a V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\dd r,
+        \end{split}
+    \end{align}
+    where we now have used the \DREAM\ coordinates $\theta$ and $\varphi$ and the \DREAM\ Jacobian $\mathcal{J}$.
+    Differentiating with regards to $r$ gives
+    \begin{align}
+        V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle=2\pi \dv{I_{\rm tor}}{r}(r)=\frac{(2\pi)^2}{\mu_0}\dv{I}{r}. 
+    \end{align}
+    Let's first look at the second term of \eqref{eq:W1}, we have
+    \begin{align}
+        \begin{split}
+            \frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} \iota I(\psi_{\rm t})\dd\psi_{\rm t}
+            &=\frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} \dv{\psi_{\rm p}}{\psi_{\rm t}} I(\psi_{\rm t})\dd\psi_{\rm t}
+            =\frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} \frac{\dd\psi_{\rm p}/\dd r}{\dd\psi_{\rm t}/\dd r} I(\psi_{\rm t})\dd\psi_{\rm t}\\
+            &=\frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} I(\psi_{\rm t})\dv{\psi_{\rm p}}{r}\dv{r}{\psi_{\rm t}} \dd\psi_{\rm t}
+            =\frac{\pi}{\mu_0}\int_0^{b} I(r)\dv{\psi_{\rm p}}{r} \dd r\\
+            &=\frac{\pi}{\mu_0}\int_0^{b} \frac{\mu_0}{2\pi}I_{\rm tor}(r)\dv{\psi_{\rm p}}{r} \dd r
+            =\frac12\left[ \psi_{\rm p}(b)I_{\rm p}- \int_0^{b}\dv{I_{\rm tor}}{r}\psi_{\rm p}(r) \dd r\right]\\
+            &=\frac12 \psi_{\rm p}(b)I_{\rm p}- \frac1{4\pi}\int_0^{a}V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\psi_{\rm p}(r) \dd r.
+        \end{split}
+    \end{align}
+    Moving on to the $G$ term of \eqref{eq:W1}, we first note that
+    \begin{align}
+        \dv{G}{\psi_{\rm t}}=-\iota \dv{I}{\psi_{\rm t}}-\frac{\mu_0}{(2\pi)^2}\dv{p}{\psi_{\rm t}}\dv{V}{\psi_{\rm t}},
+    \end{align}
+    but assume a pressureless equilibrium, making the second term disappear. 
+    We can then evolve the second term of \eqref{eq:W1} by partial integration
+    \begin{align}
+        \begin{split}
+            \frac{\pi}{\mu_0}\int_0^{\psi_{\rm t}(b)} G\dd\psi_{\rm t}=
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)-\int_0^{\psi_{\rm t}(b)} \psi_{\rm t}\dv{G}{\psi_{\rm t}}\dd\psi_{\rm t}\right]\\
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)+\int_0^{\psi_{\rm t}(b)} \psi_{\rm t}\iota \dv{I}{\psi_{\rm t}}\dd\psi_{\rm t}\right]\\
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)+\int_0^{\psi_{\rm t}(b)} \psi_{\rm t}\iota \dv{I}{r}\dv{r}{\psi_{\rm t}}\dd\psi_{\rm t}\right]\\
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)+\int_0^{\psi_{\rm t}(b)} \psi_{\rm t}\iota \dv{I}{r} \dd r\right]\\
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)+\int_0^{\psi_{\rm t}(b)} \psi_{\rm t} \dv{I}{r}\frac{1}{\dd\psi_{\rm t}/\dd r}\dv{\psi_{\rm p}}{r} \dd r\right]\\
+            &=\frac{\pi}{\mu_0}\left[\psi_{\rm t}(b)G(b)+\int_0^{b} \frac{\psi_{\rm t}}{\dd\psi_{\rm t}/\dd r}\frac{\mu_0}{(2\pi)^2}V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\dv{\psi_{\rm p}}{r} \dd r\right]\\
+            &=\frac{\pi}{\mu_0}\psi_{\rm t}(b)G(b)+\frac1{4\pi}\int_0^b V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\frac{\psi_{\rm t}}{\dd\psi_{\rm t}/\dd r}\dv{\psi_{\rm p}}{r} \dd r\\
+            &=\frac{\pi}{\mu_0}\psi_{\rm t}(b)G(b)+\frac1{4\pi}\int_0^a V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\frac{\psi_{\rm t}}{\dd\psi_{\rm t}/\dd r}\dv{\psi_{\rm p}}{r} \dd r,
+        \end{split}
+    \end{align}
+    where we used $j_{\rm tot}(r\geq a)=0$ and $\psi_{\rm t}(0)=0$
+    The full, final expression is then
+    \begin{align}
+        W=\frac{\pi}{\mu_0}\psi_{\rm t}(b)G(b)+\frac12 \psi_{\rm p}(b)I_{\rm p}+ \frac1{4\pi}\int_0^{a}V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\left[\frac{\psi_{\rm t}}{\dd\psi_{\rm t}/\dd r}\dv{\psi_{\rm p}}{r}-\psi_{\rm p}(r)\right] \dd r.
+    \end{align}
+    where the first term corresponds to the vacuum field, so the expression for the magnetic energy carried by the current in the stellarator is
+    \begin{align}
+        W=\frac12 \psi_{\rm p}(b)I_{\rm p}+ \frac1{4\pi}\int_0^{a}V'\frac{j_{\rm tot}}B\langle\boldsymbol{B}\cdot\nabla\varphi\rangle\left[\frac{\psi_{\rm t}}{\dd\psi_{\rm t}/\dd r}\dv{\psi_{\rm p}}{r}-\psi_{\rm p}(r)\right] \dd r.
+    \end{align}
+	\end{comment}
+\end{document}

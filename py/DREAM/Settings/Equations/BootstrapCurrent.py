@@ -6,6 +6,7 @@ from ... helpers import scal
 
 BOOTSTRAP_MODE_DISABLED = 1
 BOOTSTRAP_MODE_REDL = 2
+BOOTSTRAP_MODE_STELLARATOR = 3
 
 BOOTSTRAP_INIT_MODE_TOTAL = 1 
 BOOTSTRAP_INIT_MODE_OHMIC = 2
@@ -20,6 +21,7 @@ class BootstrapCurrent(UnknownQuantity):
 
         self.mode = None
         self.initMode = None
+        self.multiplicationFactorBS = 1
 
         self.setMode(mode)
         self.setInitMode(initMode)
@@ -35,7 +37,7 @@ class BootstrapCurrent(UnknownQuantity):
             self.mode = BOOTSTRAP_MODE_REDL
         elif mode is False:
             self.mode = BOOTSTRAP_MODE_DISABLED
-        elif mode in [BOOTSTRAP_MODE_DISABLED, BOOTSTRAP_MODE_REDL]:
+        elif mode in [BOOTSTRAP_MODE_DISABLED, BOOTSTRAP_MODE_REDL, BOOTSTRAP_MODE_STELLARATOR]:
             self.mode = int(scal(mode))
         else:
             print(type(mode), mode)
@@ -45,18 +47,22 @@ class BootstrapCurrent(UnknownQuantity):
             self.setInitMode(initMode)
 
 
-    def setInitMode(self, initMode):
+    def setInitMode(self, initMode, multiplicationFactor=1):
         """
         Specifies whether the initial/prescribed total current density is given as only the
         Ohmic current (so the bootstrap current is added to obtain the correct total current)
         or if it is given as the sum of the Ohmic and bootstrap current (so the bootstrap
         current is subtracted from the total current when calculating the corresponding electric
         field).
+
+        :param float multiplicationFactorBS: Additional multiplication factor for the stellarator bootstrap current formula by (default 1).
         """
         if initMode in [BOOTSTRAP_INIT_MODE_OHMIC, BOOTSTRAP_INIT_MODE_TOTAL]:
             self.initMode = int(scal(initMode))
         else:
             raise EquationException(f"j_bs: Unrecognized bootstrap current initialization mode: {initMode}")
+
+        self.multiplicationFactorBS = float(scal(multiplicationFactor))
 
 
     def fromdict(self, data):
@@ -66,14 +72,14 @@ class BootstrapCurrent(UnknownQuantity):
         if 'mode' in data:
             self.setMode(data['mode'])
         if 'init_mode' in data:
-            self.setInitMode(data['init_mode'])
+            self.setInitMode(data['init_mode'], data.get('multiplicationFactorBS', 1))
 
 
     def todict(self):
         """
         Returns a Python dictionary containing the settings of this BootstrapCurrent object.
         """
-        data = {'mode': self.mode, 'init_mode': self.initMode}
+        data = {'mode': self.mode, 'init_mode': self.initMode, 'multiplicationFactorBS': self.multiplicationFactorBS}
         return data
 
 

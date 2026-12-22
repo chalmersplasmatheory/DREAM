@@ -32,6 +32,7 @@ from runaway_transport import runaway_transport
 from trapping_conductivity import trapping_conductivity
 from ts_adaptive import ts_adaptive
 from runiface_parallel import runiface_parallel
+from stellarator_axisym import stellarator_axisym
 
 
 TESTS = [
@@ -45,7 +46,8 @@ TESTS = [
     'runaway_transport',
     'trapping_conductivity',
     'ts_adaptive',
-    'runiface_parallel'
+    'runiface_parallel',
+    'stellarator_axisym'
 ]
 
 
