@@ -76,6 +76,12 @@ class MollerDeltaAngleKernel {
     len_t GetPrimaryPitchColumns(len_t ir) const {
         return model == OptionConstants::BOLTZMANN_MODEL_FULL_MOLLER ? gridP->GetNp2(ir) : 2;
     }
+    // No incident distribution can populate an outgoing momentum cell
+    // with an empty list of scattering groups.
+    bool HasMomentumSupport(len_t ir, len_t i) const {
+        const auto &offsets = surfaces[ir].momentum.rowOffsets;
+        return offsets[i] != offsets[i + 1];
+    }
     len_t GetPitchScratchSize() const { return scratchSize; }
 
     // The following two methods add to a single outgoing momentum row.

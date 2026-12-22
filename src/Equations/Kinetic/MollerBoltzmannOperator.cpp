@@ -190,12 +190,17 @@ void MollerBoltzmannOperator::SetMatrixElements(FVM::Matrix *mat, real_t * /*rhs
         const auto *mg = grid->GetMomentumGrid(ir);
         const len_t Np = mg->GetNp1();
         const len_t Nxi = mg->GetNp2();
+        const real_t *volume = grid->GetVp(ir);
+        PetscInt col = ir;
 
         for (len_t j = 0; j < Nxi; ++j) {
             const len_t base = offset + Np * j;
             for (len_t i = 0; i < Np; ++i) {
                 const len_t ind = base + i;
-                mat->SetElement(ind, ir, sourceVector[ind]);
+                // SetElement drops zeros. The lagged primaries may initially
+                // vanish, but the local n_tot slot must survive final assembly.
+                if (volume[ind - offset] != 0 && angleKernel->HasMomentumSupport(ir, i))
+                    mat->SetRow(ind, 1, &col, &sourceVector[ind]);
             }
         }
         offset += mg->GetNCells();

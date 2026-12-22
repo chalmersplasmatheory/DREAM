@@ -240,8 +240,12 @@ void RosenbluthPutvinskiBoltzmannTerm::Apply(
             continue;
         }
         const len_t end = offset + grid->GetMomentumGrid(ir)->GetNCells();
-        for (len_t cell = offset; cell < end; ++cell)
+        for (len_t cell = offset; cell < end; ++cell) {
+            // Fixed pole support, independent of the lagged beam densities.
+            if (plus[cell] == 0 && (!minus || minus[cell] == 0))
+                continue;
             add(cell, ir, scale * (positive * plus[cell] + (minus ? negative * minus[cell] : 0)));
+        }
         offset = end;
     }
 }
@@ -251,7 +255,11 @@ void RosenbluthPutvinskiBoltzmannTerm::SetVectorElements(real_t *vec, const real
 }
 
 void RosenbluthPutvinskiBoltzmannTerm::SetMatrixElements(FVM::Matrix *mat, real_t *) {
-    Apply(nullptr, BOTH, [&](len_t row, len_t col, real_t value) { mat->SetElement(row, col, value); });
+    // An initially empty off-grid reservoir can fill on later steps.
+    Apply(nullptr, BOTH, [&](len_t row, len_t col, real_t value) {
+        PetscInt column = col;
+        mat->SetRow(row, 1, &column, &value);
+    });
 }
 
 bool RosenbluthPutvinskiBoltzmannTerm::SetJacobianBlock(

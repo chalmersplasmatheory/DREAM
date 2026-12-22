@@ -99,6 +99,13 @@ bool MollerBoltzmannOperator::Run(bool) {
         this->PrintError("Test failed: kinetic/fluid matrix assembly or production identity.");
     }
 
+    if (CheckBO_FixedPattern(fixture))
+        this->PrintOK("Activating Boltzmann sources preserves the assembled PETSc pattern.");
+    else {
+        success = false;
+        this->PrintError("Boltzmann source matrix changed pattern or values after activation.");
+    }
+
     if (CheckBO_NonNegativity(fixture))
         this->PrintOK("Non-negativity sanity check passed.");
     else {
@@ -968,6 +975,63 @@ bool MollerBoltzmannOperator::CheckBO_MatrixAssemblyAndFluidIdentity(const Fixtu
     for (len_t ir=0; ir<nr; ++ir)
         success &= agrees(rolledBack[ir], fvec[ir]);
     return success;
+}
+
+/**
+ * Make the first final assembly with no primaries, then turn on the source.
+ * A separate density block keeps these entries off the seeded diagonal.
+ */
+bool MollerBoltzmannOperator::CheckBO_FixedPattern(const Fixture& fixture) {
+    auto *fluid = fixture.fluid.get(), *target = fixture.target.get(), *primary = fixture.primary.get();
+    len_t idN, idE, idF;
+    std::unique_ptr<DREAM::FVM::UnknownQuantityHandler> u(
+        BuildUQH_Minimal(fluid, primary, idN, idE, idF));
+    const len_t idRe = u->InsertUnknown(DREAM::OptionConstants::UQTY_N_RE, "0", fluid);
+    const len_t nr = fluid->GetNr();
+    std::vector<real_t> zeros(nr), beam(nr, 1e20), f(primary->GetNCells(), 1e20);
+    u->SetInitialValue(idRe, zeros.data());
+
+    DREAM::MollerBoltzmannOperator kinetic(target, primary, u.get(), idF, &fixture.energy, &fixture.angle);
+    DREAM::MollerProductionRateTerm rate(fluid, target, primary, u.get(), idF, &fixture.energy, 1);
+    using RP = DREAM::RosenbluthPutvinskiBoltzmann;
+    RP rp(target, nullptr, u.get(), Fixture::cutoff, 0, 4, false);
+    DREAM::RosenbluthPutvinskiBoltzmannTerm external(target, u.get(), &rp, RP::HOTTAIL, 1);
+
+    const auto check = [&](DREAM::FVM::EquationTerm& term, len_t rows, len_t id, const real_t *active) {
+        DREAM::FVM::Matrix mat(rows + nr, rows + nr, 2);
+        mat.SetOffset(nr, 0);
+        std::vector<real_t> empty(id == idF ? primary->GetNCells() : nr);
+        SetPreviousUnknownData(u.get(), id, empty.data(), 1);
+        term.Rebuild(2, 1, u.get());
+        term.SetMatrixElements(&mat, nullptr);
+        mat.Assemble();
+        MatInfo before{}, after{};
+        if (MatGetInfo(mat.mat(), MAT_LOCAL, &before))
+            return false;
+
+        mat.Zero();
+        SetPreviousUnknownData(u.get(), id, active, 2);
+        term.Rebuild(3, 1, u.get());
+        if (!term.SetJacobianBlock(idN, idN, &mat, nullptr))
+            return false;
+        mat.Assemble();
+        if (MatGetInfo(mat.mat(), MAT_LOCAL, &after))
+            return false;
+        std::vector<real_t> one(nr, 1), expected(rows);
+        term.SetVectorElements(expected.data(), one.data());
+        bool any = false;
+        for (len_t row = 0; row < rows; ++row) {
+            any |= expected[row] != 0;
+            if (mat.GetElement(nr + row, row / (rows/nr)) != expected[row])
+                return false;
+        }
+        return any && before.nz_used == after.nz_used
+            && before.mallocs == 0 && after.mallocs == 0;
+    };
+    bool ok = check(kinetic, target->GetNCells(), idF, f.data());
+    ok &= check(rate, nr, idF, f.data());
+    ok &= check(external, target->GetNCells(), idRe, beam.data());
+    return ok;
 }
 
 bool MollerBoltzmannOperator::CheckBO_NonNegativity(const Fixture& fixture) {
