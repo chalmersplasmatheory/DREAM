@@ -161,7 +161,8 @@ void SimulationGenerator::ConstructEquations(
         BootstrapCurrent *bootstrap = new BootstrapCurrent(
             fluidGrid, unknowns, ionHandler,
             eqsys->GetREFluid()->GetLnLambda(),
-            bootstrap_mode
+            bootstrap_mode,
+            s->GetReal("eqsys/j_bs/multiplicationFactorBS")
         );
         eqsys->SetBootstrap(bootstrap);
     }

@@ -13,7 +13,7 @@ using namespace DREAM;
 /**
  * Constructor.
  */
-BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u, IonHandler *ih, CoulombLogarithm *lnL, enum OptionConstants::eqterm_bootstrap_mode mode) {
+BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u, IonHandler *ih, CoulombLogarithm *lnL, enum OptionConstants::eqterm_bootstrap_mode mode, real_t multiplicationFactor) {
 
     rGrid = g->GetRadialGrid();
     unknowns = u;
@@ -55,7 +55,7 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
             const real_t Bmin = rGrid->GetBmin(ir);                     // Bmin
             const real_t psiPrimeRef = abs(rGrid->GetPsiPrimeRef(ir));  // d(psi_ref)/dr / R0
 
-            constantPrefactor[ir] = -BtorGOverR0 / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
+            constantPrefactor[ir] = -multiplicationFactor * BtorGOverR0 / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
             if (ir == 0)
                 constantPrefactor[ir] /= 2 * rGrid->GetDr_f(ir);
             else if (ir == nr - 1)
@@ -95,7 +95,7 @@ BootstrapCurrent::BootstrapCurrent(FVM::Grid *g, FVM::UnknownQuantityHandler *u,
             const real_t psiPrimeRef = rGrid->GetPsiPrimeRef(ir);  // d(psi_ref)/dr / R0
 
             // For stellarators, density and temperature gradients dX/dr->(dX/dr)/iota in the Redl formula
-            constantPrefactor[ir] = -(BtorGOverR0 + N * BpolIOverR0) / ((iota - N)*iotaSignFactor) / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
+            constantPrefactor[ir] = -multiplicationFactor * (BtorGOverR0 + N * BpolIOverR0) / ((iota - N)*iotaSignFactor) / ( FSA_B2 * Bmin * psiPrimeRef / (2 * M_PI));
             if (ir == 0)
                 constantPrefactor[ir] /= 2 * rGrid->GetDr_f(ir);
             else if (ir == nr - 1)
