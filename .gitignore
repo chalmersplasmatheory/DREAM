@@ -36,24 +36,8 @@ src/Atomics/adasdata.cpp
 tools/cache
 *.CDF
 *.cdf
-*.npz
-examples/test_dispersion_relation/*.png
+*.synctex.gz
 venv
 .venv
-figures*/
-outputs/
-DREAMdoc*/
+.DS_Store
 
-.codegraph/
-.env
-reasonix.toml
-logs/
-*.png
-!media/*.png
-!examples/*/doc/*.png
-!doc/**/*.png
-
-examples/*/outputs/
-
-.mimocode
-deprecated

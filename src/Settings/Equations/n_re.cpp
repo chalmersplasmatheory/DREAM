@@ -10,6 +10,7 @@
 #include "DREAM/Equations/Fluid/DreicerRateTerm.hpp"
 #include "DREAM/Equations/Fluid/ComptonRateTerm.hpp"
 #include "DREAM/Equations/Fluid/KineticEquationTermIntegratedOverMomentum.hpp"
+#include "DREAM/Equations/Fluid/MollerProductionRateTerm.hpp"
 #include "DREAM/Equations/Fluid/LCFSLossRateTerm.hpp"
 #include "DREAM/Equations/Kinetic/AvalancheSourceRP.hpp"
 #include "DREAM/Equations/Kinetic/ComptonSource.hpp"
@@ -36,6 +37,9 @@ void SimulationGenerator::DefineOptions_n_re(
 ) {
     s->DefineSetting(MODULENAME "/avalanche", "Model to use for secondary (avalanche) generation.", (int_t) OptionConstants::EQTERM_AVALANCHE_MODE_NEGLECT);
     s->DefineSetting(MODULENAME "/pCutAvalanche", "Minimum momentum to which the avalanche source is applied", (real_t) 0.0);
+    s->DefineSetting(MODULENAME "/boltzmann/poloidal", "Gauss order per poloidal contact panel", (int_t)8);
+    s->DefineSetting(MODULENAME "/boltzmann/pitch", "Gauss order per primary-pitch contact panel", (int_t)4);
+    s->DefineSetting(MODULENAME "/boltzmann/nxi", "Number of tabulated scattering cosines", (int_t)80);
     s->DefineSetting(MODULENAME "/dreicer", "Model to use for Dreicer generation.", (int_t)OptionConstants::EQTERM_DREICER_MODE_NONE);
     s->DefineSetting(MODULENAME "/Eceff", "Model to use for calculation of the effective critical field.", (int_t)OptionConstants::COLLQTY_ECEFF_MODE_FULL);
     s->DefineSetting(MODULENAME "/negative_re", "When in kinetic mode, properly account for runaways in both positive and negative pitch directions.", (bool)false);
@@ -69,6 +73,20 @@ void SimulationGenerator::DefineOptions_n_re(
     s->DefineSetting(MODULENAME "/lcfs_user_input_psi", "Whether or not to use user prescribed psi_p at edge t = 0 for LCFS loss term (0 or 1).", (int_t) 0);
     s->DefineSetting(MODULENAME "/lcfs_psi_edge_t0", "Psi_p at plasma edge at t = 0, used for LCFS loss term.", (real_t) 0.0);
 
+}
+
+/**
+ * The n_re equation and the explicit particle source must use the same
+ * radial particle flux, including any flux limiter applied to n_re.
+ */
+void SimulationGenerator::SetAdvectionInterpolation_n_re(
+    FVM::Operator *op, Settings *s, len_t id_n_re
+) {
+    op->SetAdvectionInterpolationMethod(
+        static_cast<FVM::AdvectionInterpolationCoefficient::adv_interpolation>(s->GetInteger(MODULENAME "/adv_interp/r")),
+        static_cast<OptionConstants::adv_jacobian_mode>(s->GetInteger(MODULENAME "/adv_interp/r_jac")),
+        FVM::FLUXGRIDTYPE_RADIAL, id_n_re, s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping")
+    );
 }
 
 /**
@@ -156,6 +174,19 @@ void SimulationGenerator::ConstructEquation_n_re(
     rsth->AddToOperators(Op_nRE, Op_n_tot, Op_n_i);
     desc_sources += rsth->GetDescription();
 
+    const auto *kh = eqsys->GetMollerKernelHandler();
+    if (kh && kh->HasReRe()) {
+        // add the electrons created due to runaway-runaway knock-ons
+        const real_t sourceSign = -1.0;
+        const len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
+        Op_n_tot->AddTerm(new MollerProductionRateTerm(
+            fluidGrid, runawayGrid, runawayGrid,
+            eqsys->GetUnknownHandler(), id_f_re,
+            kh->EnergyReRe(), sourceSign
+        ));
+        desc_sources += " + internal avalanche";
+    }
+
     // Add transport terms, if enabled
     bool hasTransport = ConstructTransportTerm(
         Op_nRE, MODULENAME, fluidGrid,
@@ -165,29 +196,24 @@ void SimulationGenerator::ConstructEquation_n_re(
         oqty_terms
     );
     if(hasTransport) {
-        // If 'f_re' is enabled, the user should disable transport
-        // for 'n_re' as it will be included automatically.
-        if (transport_fre != nullptr)
-            DREAM::IO::PrintWarning(
-                DREAM::IO::WARNING_INCONSISTENT_RE_TRANSPORT,
-                "Inconsistent runaway transport settings are used. When 'f_re' "
-                "is radially transported, no transport should be applied to "
-                "'n_re' as this is handled automatically."
+        // When 'f_re' is solved kinetically, the runaways must be
+        // transported through 'f_re', and the transport of 'f_re' is added
+        // to 'n_re' automatically (below). Transport of 'n_re' itself would
+        // move the runaway density but not 'f_re' and the runaway current,
+        // and 'n_re' would no longer be the density of 'f_re'.
+        const bool kineticRE = eqsys->HasRunawayGrid() &&
+            (enum OptionConstants::uqty_distribution_mode)s->GetInteger("eqsys/f_re/mode")
+                != OptionConstants::UQTY_DISTRIBUTION_MODE_PRESCRIBED;
+        if (kineticRE)
+            throw SettingsException(
+                "n_re: Transport is set for 'n_re' while 'f_re' is solved "
+                "kinetically. Set the transport for 'f_re' instead; the "
+                "corresponding transport of 'n_re' is then added automatically."
             );
-        
+
         desc_sources += " + transport";
 
-        // Also enable flux limiters
-        enum FVM::AdvectionInterpolationCoefficient::adv_interpolation adv_interp_r =
-            (enum FVM::AdvectionInterpolationCoefficient::adv_interpolation)s->GetInteger(MODULENAME "/adv_interp/r");
-        enum OptionConstants::adv_jacobian_mode adv_jac_mode_r =
-            (enum OptionConstants::adv_jacobian_mode)s->GetInteger(MODULENAME "/adv_interp/r_jac");
-        real_t fluxLimiterDamping = s->GetReal(MODULENAME "/adv_interp/fluxlimiterdamping");
-
-        Op_nRE->SetAdvectionInterpolationMethod(
-            adv_interp_r, adv_jac_mode_r, FVM::FLUXGRIDTYPE_RADIAL,
-            id_n_re, fluxLimiterDamping
-        );
+        SetAdvectionInterpolation_n_re(Op_nRE, s, id_n_re);
     // Account for transport of f_re...
     } else if (transport_fre != nullptr) {
         len_t id_f_re = eqsys->GetUnknownID(OptionConstants::UQTY_F_RE);
@@ -201,6 +227,26 @@ void SimulationGenerator::ConstructEquation_n_re(
 
         desc_sources += " - f_re transport";
         eqsys->SetOperator(id_n_re, id_f_re, Op_fRE);
+
+        // The explicit S_particle (constructed together with f_hot, before
+        // f_re) must also account for the runaways transported with f_re
+        if (HasExplicitParticleSource(eqsys, s)) {
+            const len_t id_Sp = eqsys->GetUnknownID(OptionConstants::UQTY_S_PARTICLE);
+            FVM::Operator *Op_Sp_fRE = new FVM::Operator(fluidGrid);
+            Op_Sp_fRE->AddTerm(
+                new KineticEquationTermIntegratedOverMomentum(
+                    fluidGrid, runawayGrid,
+                    ConstructTransportOperator_f(
+                        s, "eqsys/f_re", eqsys, id_f_re, runawayGrid,
+                        eqsys->GetRunawayGridType()
+                    ),
+                    id_f_re, eqsys->GetUnknownHandler()
+                )
+            );
+
+            const std::string desc_Sp = eqsys->GetEquation(id_Sp)->GetDescription() + " - f_re transport";
+            eqsys->SetOperator(id_Sp, id_f_re, Op_Sp_fRE, desc_Sp);
+        }
     }
 
     if (!desc_sources.compare(""))

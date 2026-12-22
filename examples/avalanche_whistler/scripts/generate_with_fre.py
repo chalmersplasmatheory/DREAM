@@ -57,7 +57,33 @@ parser.add_argument('--output', type=str, default='../outputs/dreicer_with_fre_o
                     help='Output HDF5 file path, default: ../outputs/dreicer_with_fre_output.h5')
 parser.add_argument('--source', type=str, default='off', choices=['on', 'off'],
                     help='Enable (kinetic) or disable avalanche source, default: off')
+parser.add_argument('--psep', type=float, default=0.0,
+                    help='Split momentum for a bi-uniform hot-tail grid '
+                         '(dense below psep; 0 = uniform grid), default: 0')
+parser.add_argument('--npsep', type=int, default=60,
+                    help='Hot-tail grid points below psep, default: 60')
+parser.add_argument('--save-steps', type=int, default=0, dest='save_steps',
+                    help='Number of output frames to save (0 = every step), default: 0')
+parser.add_argument('--n-ramp', type=str, default=None, dest='n_ramp',
+                    help='Raise the electron (ion) density by a factor at a given '
+                         'time, given as t0,factor[,width] in seconds (default '
+                         'width 1e-3 s). Example: 2.0,1.2 raises the density by '
+                         '20%% at t = 2 s. Default: off (constant density).')
 args = parser.parse_args()
+
+# Parse --n-ramp (t0,factor[,width]) into a tuple, if given
+n_ramp = None
+if args.n_ramp is not None:
+    parts = [p for p in args.n_ramp.replace(',', ' ').split() if p]
+    if len(parts) not in (2, 3):
+        raise SystemExit(
+            f"--n-ramp: expected 't0,factor[,width]', got '{args.n_ramp}'")
+    n_ramp = (float(parts[0]), float(parts[1]),
+              float(parts[2]) if len(parts) == 3 else 1e-3)
+    if n_ramp[1] <= 0:
+        raise SystemExit('--n-ramp: the density factor must be positive.')
+    if not (0.0 <= n_ramp[0] < args.tMax):
+        raise SystemExit('--n-ramp: t0 must lie within [0, tMax).')
 
 ds = DREAMSettings()
 
@@ -82,14 +108,31 @@ ds.eqsys.E_field.setPrescribedData(E)
 ds.eqsys.T_cold.setPrescribedData(T)
 
 # Set ions (fully ionized deuterium)
-ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=n)
+# A --n-ramp is applied to the ion density: for a fully ionized plasma
+# n_e = n_i, so the total density n_tot (quasi-neutrality), the cold density
+# n_cold, f_hot (through the implicit particle source) and Ec all follow.
+if n_ramp is None:
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=n)
+else:
+    t0, factor, width = n_ramp
+    width = max(width, 1e-12)
+    # Keep the time points strictly increasing (the interpolator rejects
+    # repeated times) and inside the simulation window.
+    t_a = min(max(t0, 1e-9), tMax - width - 1e-9)
+    t_b = t_a + width
+    t_ion = np.array([0.0, t_a, t_b, tMax])
+    n_ion = n * np.array([1.0, 1.0, factor, factor])
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED,
+                        n=n_ion[:, None], r=np.array([args.a]), t=t_ion)
+    print(f"Density ramp: {n:.3e} -> {factor*n:.3e} m^-3 (x{factor:g}) "
+          f"between t = {t_a:.4f} s and {t_b:.4f} s")
 
 # Disable Dreicer generation (kinetic simulation naturally captures Dreicer through distribution evolution)
 ds.eqsys.n_re.setDreicer(Runaways.DREICER_RATE_DISABLED)
 
 # Enable/disable avalanche generation (kinetic model) — controlled by --source
 if args.source == 'on':
-    ds.eqsys.n_re.setAvalanche(avalanche=Runaways.AVALANCHE_MODE_KINETIC, pCutAvalanche=2.0)
+    ds.eqsys.n_re.setAvalanche(avalanche=Runaways.AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI, pCutAvalanche=0.4)
 else:
     ds.eqsys.n_re.setAvalanche(avalanche=Runaways.AVALANCHE_MODE_NEGLECT)
 
@@ -109,6 +152,11 @@ ds.collisions.pstar_mode          = Collisions.PSTAR_MODE_COLLISIONLESS
 ds.hottailgrid.setNxi(Nxi)
 ds.hottailgrid.setNp(Np_hot)
 ds.hottailgrid.setPmax(pMax_hot)
+if args.psep > 0:
+    # Dense grid below psep: at T = 20 eV the thermal momentum is
+    # p_th ~ 0.006, so a uniform grid with dp = pmax/Np cannot represent
+    # the initial Maxwellian (DREAM prints a warning about this).
+    ds.hottailgrid.setBiuniformGrid(psep=args.psep, npsep=args.npsep)
 ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax = 0.1)
 
 # Runaway electron grid settings
@@ -159,6 +207,8 @@ ds.other.include('fluid', 'nu_s', 'nu_D', 'lnLambda',
 # Set time stepper
 ds.timestep.setTmax(tMax)
 ds.timestep.setNt(Nt)
+if args.save_steps > 0:
+    ds.timestep.setNumberOfSaveSteps(args.save_steps)
 
 # Output settings
 ds.output.setTiming(stdout=True, file=True)
