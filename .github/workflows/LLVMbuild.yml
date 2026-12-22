@@ -40,7 +40,7 @@ jobs:
       # Install dependencies
       - name: Install Ubuntu packages
         working-directory: ${{ github.workspace }}
-        run: sudo apt-get -y install libgsl-dev libhdf5-dev liblapack-dev libblas-dev libomp-dev
+        run: sudo apt-get -y install clang-tidy libgsl-dev libhdf5-dev liblapack-dev libblas-dev libomp-dev
 
       # Install PETSc
       - name: Install Python packages
@@ -57,7 +57,7 @@ jobs:
       - name: Configure 
         working-directory: ${{ github.workspace }}/build
         shell: bash
-        run: cmake $GITHUB_WORKSPACE -DPETSC_DIR=${{ env.PETSC_DIR }} -DPETSC_EXECUTABLE_RUNS=ON
+        run: cmake $GITHUB_WORKSPACE -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DPETSC_DIR=${{ env.PETSC_DIR }} -DPETSC_EXECUTABLE_RUNS=ON
         #env:
         #  CC: mpicc -cc=clang
         #  CXX: mpicxx -cxx=clang++
@@ -74,3 +74,11 @@ jobs:
         shell: bash
         run: make VERBOSE=YES
 
+      # Use the configured translation units, excluding third-party code.
+      - name: Check for integer division in floating-point expressions
+        run: |
+          run-clang-tidy -p build -quiet \
+            -checks='-*,bugprone-integer-division' \
+            -warnings-as-errors='bugprone-integer-division' \
+            -header-filter='(^|/)include/(DREAM|FVM|pyface)/' \
+            "^$GITHUB_WORKSPACE/(src|fvm|iface|dreampyface|tests/cxx)/"
