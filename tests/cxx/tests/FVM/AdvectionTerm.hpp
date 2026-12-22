@@ -11,6 +11,7 @@ namespace DREAMTESTS::FVM {
 
         virtual bool CheckConservativity(DREAM::FVM::Grid*) override;
         virtual bool CheckValue(DREAM::FVM::Grid*) override;
+        bool CheckInterpolation();
         virtual bool Run(bool) override;
     };
 }

@@ -1,6 +1,7 @@
 #ifndef _DREAM_FVM_ADVECTION_INTERPOLATION_COEFFICIENT_TERM_HPP
 #define _DREAM_FVM_ADVECTION_INTERPOLATION_COEFFICIENT_TERM_HPP
 
+#include <vector>
 #include "FVM/Grid/Grid.hpp"
 #include "FVM/UnknownQuantityHandler.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
@@ -24,29 +25,18 @@ namespace DREAM::FVM {
  *              y_{i-1/2} = (3*y_{i-1} - y_{i-2})/2
  *  DOWNWIND: First order downwind (first order, typically unphysical since non-transportive but can support strong gradients)
  *              y_{i-1/2} = y_i
- *  QUICK: Quadratic upwind (third order, relatively oscillation-resistant but not bounded)
- *              y_{i-1/2} = (3/4)y_{i-1} + (3/8)y_{i-2} - (1/8)y_i
- *  SMART: A flux-limited scheme that maximizes the use of the accurate QUICK scheme,
- *         but applies upwind in regions of strong gradients (where QUICK overshoots) 
- *         and matches to another scheme in a transition region in order to make the 
- *         interpolation coefficients continuous functions of flux and solution field.
- *         Benefit:  Bounded (essentially positivity-conserving), yet accurate since it 
- *                   maximizes the use of the third-order QUICK scheme. 
- *         Drawback: Discontinuously switches between interpolation schemes, which can
- *                   require additional iterations before convergence is reached (or in 
- *                   principle even not converge, where oscillation between two solutions can occur).
- *         Note that our implementation of the flux limited scheme for non-uniform grids
- *         differs from common expositions in the literature; while the method implemented in
- *         DREAM will not be strictly bounded, the QUICK scheme that is used in a majority
- *         of the domain will be correctly third-order accurate (unlike commonly cited schemes).
- *         In regions of constant grid spacing, the implemented scheme is exactly original SMART.
- *  MUSCL: A flux limited scheme, where the flux-limiter function takes the form
- *              psi(r) = max( 0, min(2*r, 0.5+0.5*r, 2) )
- *         Typically, the method is expected to be slightly less accurate than SMART but converges faster.
+ *  QUICK: Quadratic upwind (not bounded)
+ *              y_{i-1/2} = (3/4)y_{i-1} - (1/8)y_{i-2} + (3/8)y_i
+ *  SMART: On a uniform grid the middle branch reproduces QUICK.
+ *              psi(r) = max(0, min(2*r, 0.25+0.75*r, 4))
+ *  MUSCL:      psi(r) = max(0, min(2*r, 0.5+0.5*r, 2))
+ *  Both limit the coefficient of r to the inverse donor-to-face
+ *  fraction on stretched grids. This bounds the raw face value, but
+ *  relaxing a stencil from a different iterate can change the bound.
  *  OSPRE: A continuous flux limiter given by 1.5*r*(r+1)/(r*r+r+1). Converges much more rapidly
  *         than the piecewise linear limiters.
- *  TCDF:  A piecewise but continuously differentiable limiter, which corresponds to QUICK
- *         in a large part of the solution domain. Seems like the best of both worlds?
+ *  TCDF: Matches QUICK on uniform grids for 0.5 <= r <= 2.
+ *        The left and right derivatives at r=0 are 1 and 2.
  */
         enum adv_interpolation {
             AD_INTERP_CENTRED  = 1,
@@ -118,9 +108,14 @@ namespace DREAM::FVM {
         len_t *n2 = nullptr;
         real_t ***deltas = nullptr;
         real_t ***deltas_jac = nullptr;
-        real_t *delta_prev;
+        // For fixed geometry and direction the stencil is affine in a and b.
+        struct GPLKHistory {
+            real_t a = 0, b = 0;
+            int_t direction = 0;
+        };
+        std::vector<GPLKHistory> gplkHistory;
         real_t *delta_tmp;
-        len_t id_unknown;
+        len_t id_unknown = 0;
         
         len_t offset;
 
@@ -161,7 +156,7 @@ namespace DREAM::FVM {
         void SetSecondOrderCoefficient(int_t, int_t, const real_t*, real_t, real_t*&);
         void SetFluxLimitedCoefficient(int_t, int_t, const real_t*, real_t, real_t*&, real_t r=0, real_t psiPrime=0);
         void SetLinearFluxLimitedCoefficient(int_t, int_t, const real_t*, real_t, real_t, real_t*&);
-        void SetGPLKScheme(int_t ind, int_t N, const real_t *x, real_t r, real_t alpha, real_t kappa, real_t M, real_t damping, real_t *&deltas);
+        void SetGPLKScheme(int_t ind, int_t N, const real_t *x, real_t r, real_t alpha, real_t kappa, real_t M, real_t damping, GPLKHistory&, int_t, real_t *&deltas);
 
         real_t GetXi(const real_t *x, int_t i, int_t N);
         real_t GetYi(int_t i, int_t N, real_t(*YFunc)(int_t,void*), YFunc_params*);
@@ -190,9 +185,15 @@ namespace DREAM::FVM {
         void SetCoefficient(real_t **A, real_t **D=nullptr, UnknownQuantityHandler* unknowns=nullptr, real_t damping_factor=1.0);
         bool GridRebuilt();
 
-        void SetUnknownId(len_t id) {id_unknown = id;}
+        void SetUnknownId(len_t id) {
+            if (id_unknown != id)
+                gplkHistory.clear();
+            id_unknown = id;
+        }
         void SetJacobianMode(OptionConstants::adv_jacobian_mode jac) {jac_mode = jac;}
         void SetInterpolationMethod(adv_interpolation intp) {
+            if (adv_i != intp)
+                gplkHistory.clear();
             adv_i = intp;
             SetNNZ(adv_i);
         } 
@@ -200,6 +201,8 @@ namespace DREAM::FVM {
         void ResetCoefficient();
 
         void SetBoundaryConditions(adv_bc bc_lower, adv_bc bc_upper){
+            if (this->bc_lower != bc_lower || this->bc_upper != bc_upper)
+                gplkHistory.clear();
             this->bc_lower = bc_lower;
             this->bc_upper = bc_upper;
         }
