@@ -670,7 +670,7 @@ std::unique_ptr<KnockOnUtilities::SharedTable> KnockOnUtilities::TrySharedTable(
             xiT = gridXi;
             if (timing)
                 std::fprintf(stderr, "Shared Moller: aligned native faces surface=%zu gap=%.5g.\n",
-                    size_t(ir), double(gap));
+                    size_t(ir), gap);
         }
     }
     auto F = field.GetCumulative();

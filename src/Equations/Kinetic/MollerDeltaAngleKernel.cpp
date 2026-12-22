@@ -295,7 +295,7 @@ void MollerDeltaAngleKernel::BuildPitchTable(
     if (shared && printTiming) {
         const auto &q = shared->engine.stats;
         std::fprintf(stderr, "Shared Moller: surface=%zu samples=%zu columns=%zu seconds=%.8g active=%lld repairs=%lld numeric_fallbacks=%zu\n",
-            size_t(ir),samples.size(),size_t(nl),std::chrono::duration<double>(Clock::now()-start).count(),
+            size_t(ir),samples.size(),size_t(nl),std::chrono::duration<real_t>(Clock::now()-start).count(),
             q.active,q.repair,size_t(fallbacks));
     }
 }
