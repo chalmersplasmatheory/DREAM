@@ -46,18 +46,13 @@ void PrescribedKineticParameter::Rebuild(
 	len_t it = 0;
 
 	if (this->data->nt > 1) {
+		// First time point at or after t (or the last time point)
 		while (this->data->t[it] < t && (it+1) < this->data->nt)
 			it++;
-		
-		if (it > 0) {
-			if ((it+1)<this->data->nt) {
-				real_t dt1 = std::abs(this->data->t[it]-t);
-				real_t dt2 = std::abs(this->data->t[it+1]-t);
 
-				if (dt1 > dt2)
-					it++;
-			}
-		}
+		// Take the time point before it if that is closer
+		if (it > 0 && std::abs(this->data->t[it-1]-t) <= std::abs(this->data->t[it]-t))
+			it--;
 	}
 
 	// Have we moved to a new time step in the data?
