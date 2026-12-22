@@ -389,8 +389,6 @@ void SimulationGenerator::ConstructEquation_f_prescribed(
 	);
 
 	op->AddTerm(new PrescribedKineticParameter(grid, data));
-	// The time interpolation only searches forward from the last time used
-	eqsys->AddNotRollbackSafe("prescribed distribution function");
     eqsys->SetOperator(id_f, id_f, op, "Prescribed");
 }
 
