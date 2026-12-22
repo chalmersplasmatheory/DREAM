@@ -896,7 +896,8 @@ void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDelta
 /**
  * Calculates a gaussian deposition profile with 1/e length scale equal to the shards' cloud radii
  * NOTE: not time averaged, so be careful with using time steps long enough to allow the shards 
- * to travel lengths comparable to the cloud radius! Also, this profile is gaussian in the radial coordinate,
+ * to travel lengths comparable to the cloud radius! The fraction of the gaussian in each radial cell
+ * is divided by the volume of the cell. Also, this profile is gaussian in the radial coordinate,
  * not a 2D-gaussian in the poloidal plane!
  */
 void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
@@ -904,7 +905,7 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
         for(len_t ir=0;ir<nr;ir++){
             gaussianSource[ir*nShard+ip]=((erf((rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip])-erf((rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip]))/2+
                                           (erf((-rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip])-erf((-rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip]))/2)/  //contribution on the "other" side of the magnetic axis
-                                         (2*M_PI*M_PI*VpVolNormFactor*(rGrid->GetR_f(ir+1)*rGrid->GetR_f(ir+1)-rGrid->GetR_f(ir)*rGrid->GetR_f(ir)));
+                                         (rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir));
         }
     }
 }
