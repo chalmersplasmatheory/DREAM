@@ -218,7 +218,9 @@ then hold to within the corrections of these elements, typically to
 can still reduce :math:`\theta`, down to :math:`\theta=0` (the solution after
 the two half steps). Non-linear relations between the unknowns (e.g.
 :math:`W_{\rm cold} = 3n_{\rm cold}T_{\rm cold}/2`) hold only to within the
-error of the step.
+error of the step. In an interval in which a pellet shard burns out,
+:math:`\theta=0`, since its terms switch off at different times in the two
+solutions.
 
 The combination is only more accurate when the solution changes smoothly in
 time. With sources that switch on or off abruptly, such as the analytic

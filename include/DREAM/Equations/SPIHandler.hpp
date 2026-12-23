@@ -234,9 +234,7 @@ namespace DREAM{
         void Rebuild(real_t dt, real_t t);
 
         virtual void UseStepState(const real_t tStart, const real_t tEnd) override;
-        // The drift of the two steps may differ by whole grid cells, which
-        // the extrapolation handles as any other difference
-        virtual bool AllowExtrapolation(const CheckedStep&) override { return true; }
+        virtual bool AllowExtrapolation(const CheckedStep&) override;
 
         bool setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);
         bool setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);
