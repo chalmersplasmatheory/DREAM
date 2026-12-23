@@ -18,7 +18,6 @@ namespace DREAM {
 		real_t suppression_level = 0.9;
 
 		bool transport_enabled = false;
-		real_t transport_enabled_t = 0;
 		bool localized = false;
 
 		len_t id_j_tot;

@@ -86,7 +86,6 @@ bool AdaptiveMHDLikeTransportTerm::CheckTransportEnabled(const real_t t) {
 	} else {
 		// Enable transport
 		this->transport_enabled = IsCurrentGradientExceeded();
-		this->transport_enabled_t = t;
 	}
 
 	// Keep the state used in this time step (not when the terms are
