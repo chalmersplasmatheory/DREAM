@@ -63,7 +63,7 @@ bool HottailRateTermHighZ::GridRebuilt(){
 
     Deallocate();
     pCrit_prev = new real_t[nr];
-    hasPCritPrev = false;
+    pCrit_hist = new StepHistory(N_PCRIT_HISTORY, nr);
 
     return true;
 }
@@ -76,19 +76,21 @@ bool HottailRateTermHighZ::GridRebuilt(){
  */
 void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::UnknownQuantityHandler*) {
     this->dt = dt;
-    bool newTimeStep = (t!=tPrev);
-    if(newTimeStep)
-        tPrev = t;
-    // Without a critical momentum from a previous step (first step of a
-    // simulation, or after a restart), it is evaluated in the first rebuild
+
+    // Critical momentum at the start of the step, i.e. at the end of the
+    // solve which produced the previous solution
+    const real_t tStart = unknowns->GetUnknownDataPreviousTime(id_ncold);
+    const real_t *pc0 = pCrit_hist->FindEnd(tStart);
+    // Without such a solve (first step of a simulation, or after a
+    // restart), the critical momentum is evaluated in the first rebuild
     // of the step, where the unknowns still hold the solution the step
     // starts from
-    const bool firstEvaluation = !hasPCritPrev;
-    hasPCritPrev = true;
-    for(len_t ir=0; ir<nr; ir++){
-        if(newTimeStep && !firstEvaluation)
-            pCrit_prev[ir] = pCrit[ir];
+    const bool firstEvaluation = (pc0 == nullptr);
+    if (!firstEvaluation)
+        for(len_t ir=0; ir<nr; ir++)
+            pCrit_prev[ir] = pc0[ir];
 
+    for(len_t ir=0; ir<nr; ir++){
         real_t fAtPc, dfdpAtPc;
         pCrit[ir] = evaluateCriticalMomentum(ir, fAtPc, dfdpAtPc);
         if (firstEvaluation)
@@ -109,6 +111,19 @@ void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::Unknown
         // set derivative of gamma with respect to pCrit (used for jacobian)
         dGammaDPc[ir] = -(2*pCrit[ir]*dotPc*fAtPc + pCrit[ir]*pCrit[ir]*fAtPc/dt + pCrit[ir]*pCrit[ir]*dotPc*dfdpAtPc);
     }
+
+    // Keep the critical momentum at the start of the step (if it was
+    // evaluated here) and at the end of the step (after the most recent
+    // iteration)
+    if (firstEvaluation) {
+        real_t *pcStart = pCrit_hist->Store(tStart, tStart);
+        for(len_t ir=0; ir<nr; ir++)
+            pcStart[ir] = pCrit_prev[ir];
+    }
+
+    real_t *pcEnd = pCrit_hist->Store(tStart, t);
+    for(len_t ir=0; ir<nr; ir++)
+        pcEnd[ir] = pCrit[ir];
 }
 
 /**
@@ -249,4 +264,9 @@ bool HottailRateTermHighZ::SetJacobianBlock(const len_t /*uqtyId*/, const len_t 
 void HottailRateTermHighZ::Deallocate(){
     if(pCrit_prev != nullptr)
         delete [] pCrit_prev;
+    if(pCrit_hist != nullptr)
+        delete pCrit_hist;
+
+    pCrit_prev = nullptr;
+    pCrit_hist = nullptr;
 }
