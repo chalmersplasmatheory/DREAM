@@ -36,7 +36,8 @@ RunawaySourceTermHandler *SimulationGenerator::ConstructRunawaySourceTermHandler
     bool include_boltz_source = ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_BOLTZMANN;
     bool include_RP_source = (ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI) || (include_boltz_source && runawayGrid==nullptr);
     // Add avalanche growth rate
-    if (ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID || ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_HESSLOW)
+    if (ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID || ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_HESSLOW
+        || ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_MATCHED)
         rsth->AddSourceTerm(eqnSign + "n_re*Gamma_ava", new AvalancheGrowthTerm(grid, unknowns, REFluid, fluidGrid, -1.0) );
 
     else if (include_RP_source) {

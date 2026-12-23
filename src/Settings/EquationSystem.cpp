@@ -180,6 +180,18 @@ void SimulationGenerator::ConstructEquations(
     eqsys->SetPostProcessor(postProcessor);
 
     OptionConstants::eqterm_avalanche_mode ava_mode = (OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
+    if (ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_FLUID_MATCHED) {
+        if (runawayGrid)
+            throw SettingsException("FLUID_MATCHED requires a fluid runaway population.");
+        if (s->GetInteger("eqsys/n_re/Eceff") != OptionConstants::COLLQTY_ECEFF_MODE_FULL ||
+            s->GetInteger("collisions/pstar_mode") != OptionConstants::COLLQTY_PSTAR_MODE_COLLISIONLESS ||
+            s->GetInteger("collisions/lnlambda") != OptionConstants::COLLQTY_LNLAMBDA_ENERGY_DEPENDENT ||
+            (s->GetInteger("collisions/collfreq_type") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED &&
+             s->GetInteger("collisions/collfreq_type") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED_WALKOWIAK))
+            throw SettingsException(
+                "FLUID_MATCHED requires FULL Eceff, collisionless pStar, energy-dependent lnLambda and partial screening."
+            );
+    }
     if (ava_mode == OptionConstants::EQTERM_AVALANCHE_MODE_BOLTZMANN) {
         if (!hottailGrid && !runawayGrid)
             throw SettingsException("Boltzmann avalanche requires a kinetic p-xi grid.");
