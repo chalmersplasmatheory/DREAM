@@ -225,7 +225,7 @@ bool IonRateEquation::SetCSJacobianBlock(
 
     #define NI(J,V) \
         do {\
-            if (nions[rOffset+ir+(J)*Nr] > 1 && std::abs((V)) > 1e-40) { \
+            if (std::abs(nions[rOffset+ir+(J)*Nr]) > 1 && std::abs((V)) > 1e-40) { \
                 jac->SetElement(\
                     rOffset+ir, ir, \
                     (V) * nions[rOffset+ir+(J)*Nr] \
