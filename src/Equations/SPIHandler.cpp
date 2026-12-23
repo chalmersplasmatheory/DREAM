@@ -489,6 +489,31 @@ void SPIHandler::UseStepState(const real_t tStart, const real_t tEnd) {
 }
 
 /**
+ * Returns 'false' if a shard burns out during the given checked step of
+ * the adaptive time stepper: it exists at the start of the interval
+ * (Y_p > 0) and has Y_p <= 0 after the two half steps or after the single
+ * step. Its ablation and deposition then switch off at a time which
+ * differs between the two solutions, which are not smooth in the time
+ * step, and the extrapolation could bring the shard back (depositing its
+ * material again) or make it larger than at the start. (The drift of the
+ * two solutions may differ by whole grid cells, which the extrapolation
+ * handles as any other difference.)
+ */
+bool SPIHandler::AllowExtrapolation(const CheckedStep &step) {
+    const real_t *Y0 = step.Start(id_Yp);
+    const real_t *Yh = step.Half(id_Yp);
+    const real_t *Yf = step.Full(id_Yp);
+    if (Y0 == nullptr)
+        return true;
+
+    for (len_t ip = 0; ip < nShard; ip++)
+        if (Y0[ip] > 0 && std::min(Yh[ip], Yf[ip]) <= 0)
+            return false;
+
+    return true;
+}
+
+/**
  * Evaluate the plasma quantities at the solution the current time step
  * starts from. This is done in the first iteration of the first step from
  * that solution, where the unknowns still hold it.
