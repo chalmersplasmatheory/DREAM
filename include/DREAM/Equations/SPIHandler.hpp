@@ -15,6 +15,7 @@ namespace DREAM { class SPIHandler; }
 #include "DREAM/Constants.hpp"
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/NotImplementedException.hpp"
+#include "DREAM/StepHistory.hpp"
 #include "DREAM/StepStateHolder.hpp"
 #include "DREAM/Constants.hpp"
 #include "DREAM/Equations/RunawayFluid.hpp"
@@ -138,16 +139,14 @@ namespace DREAM{
         // solution the step starts from, a copy of (part of) that solution,
         // and the end time of the step, so that a time step which is retried
         // (as with the adaptive time stepper) uses the same values.
-        static const len_t N_STEP_STARTS = 4;
-        // Number of per-shard arrays kept for each step
+        static const len_t N_STEP_STARTS = 6;
+        // Number of per-shard arrays of real values kept for each step
         static const len_t N_STEP_VALUES = 9;
-        bool stepStartValid[N_STEP_STARTS] = {false};
-        real_t stepStartTime[N_STEP_STARTS] = {0};
-        real_t stepEndTime[N_STEP_STARTS] = {0};
-        real_t *stepStartData[N_STEP_STARTS] = {nullptr};
-        int_t *stepStartShift[N_STEP_STARTS] = {nullptr};
-        int_t *stepStartCarriedShift[N_STEP_STARTS] = {nullptr};
-        len_t stepStartNext = 0;
+        // For each step: copy of the solution the step starts from,
+        // N_STEP_VALUES per-shard arrays, the plasma quantities at the
+        // solution the step starts from, and the drift shifts in grid
+        // cells (of the step and carried from the previous step)
+        StepHistory *stepHist = nullptr;
 
         len_t StepStartFingerprintSize() const { return 4*nShard + 2*nr; }
         bool IsSameStepStart(const real_t*) const;

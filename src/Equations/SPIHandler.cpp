@@ -296,19 +296,14 @@ void SPIHandler::AllocateQuantities(){
     qtotStart  = startProfiles + 3*nr;
     EeffStart  = startProfiles + 4*nr;
 
-    // Quantities evaluated once per time step: copy of the solution the
-    // step starts from, followed by N_STEP_VALUES arrays of length nShard
-    // and the plasma quantities at the solution the step starts from
-    for (len_t k = 0; k < N_STEP_STARTS; k++) {
-        stepStartValid[k] = false;
-        stepStartData[k] = new real_t[StepStartFingerprintSize() + N_STEP_VALUES*nShard + N_START_PROFILES*nr];
-        stepStartShift[k] = new int_t[nShard];
-        stepStartCarriedShift[k] = new int_t[nShard];
-    }
+    // Quantities evaluated once per time step
+    stepHist = new StepHistory(
+        N_STEP_STARTS,
+        StepStartFingerprintSize() + N_STEP_VALUES*nShard + N_START_PROFILES*nr + 2*nShard
+    );
     carriedShift = new int_t[nShard];
     for (len_t ip = 0; ip < nShard; ip++)
         carriedShift[ip] = 0;
-    stepStartNext = 0;
 }
 
 /**
@@ -355,15 +350,10 @@ void SPIHandler::DeallocateQuantities(){
     delete [] startProfiles;
     startProfiles = sigmaStart = tauEEStart = niTotStart = qtotStart = EeffStart = nullptr;
 
-    for (len_t k = 0; k < N_STEP_STARTS; k++) {
-        delete [] stepStartData[k];
-        delete [] stepStartShift[k];
-        delete [] stepStartCarriedShift[k];
-        stepStartData[k] = nullptr;
-        stepStartShift[k] = nullptr;
-        stepStartCarriedShift[k] = nullptr;
-        stepStartValid[k] = false;
-    }
+    delete stepHist;
+    stepHist = nullptr;
+    delete [] carriedShift;
+    carriedShift = nullptr;
 }
 
 /**
@@ -397,40 +387,37 @@ bool SPIHandler::IsSameStepStart(const real_t *d) const {
  * tEnd:   Time at the end of the current time step.
  */
 bool SPIHandler::RestoreStepStart(const real_t tStart, const real_t tEnd) {
-    const len_t nf = StepStartFingerprintSize();
-    for (len_t k = 0; k < N_STEP_STARTS; k++) {
-        if (!stepStartValid[k] || stepStartTime[k] != tStart ||
-            stepEndTime[k] != tEnd || !IsSameStepStart(stepStartData[k]))
-            continue;
+    const real_t *d = stepHist->Find(tStart, tEnd);
+    if (d == nullptr || !IsSameStepStart(d))
+        return false;
 
-        const real_t *v = stepStartData[k] + nf;
-        for (len_t ip = 0; ip < nShard; ip++) {
-            rCoordPPrevious[ip]          = v[0*nShard+ip];
-            thetaCoordPPrevious[ip]      = v[1*nShard+ip];
-            phiCoordPPrevious[ip]        = v[2*nShard+ip];
-            YpdotPrevious[ip]            = v[3*nShard+ip];
-            cosThetaDrift[ip]            = v[4*nShard+ip];
-            shift_r[ip]                  = v[5*nShard+ip];
-            shift_store[ip]              = v[6*nShard+ip];
-            shift_store_major_radius[ip] = v[7*nShard+ip];
-            plasmoidAbsorbtionFactor[ip] = v[8*nShard+ip];
-        }
-        // The analytical drift is evaluated once per time step, while the
-        // prescribed drift is updated in every iteration
-        if (spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_ANALYTICAL)
-            for (len_t ip = 0; ip < nShard; ip++)
-                nbrShiftGridCell[ip] = stepStartShift[k][ip];
-        for (len_t ip = 0; ip < nShard; ip++)
-            carriedShift[ip] = stepStartCarriedShift[k][ip];
-
-        v += N_STEP_VALUES*nShard;
-        for (len_t i = 0; i < N_START_PROFILES*nr; i++)
-            startProfiles[i] = v[i];
-
-        return true;
+    const real_t *v = d + StepStartFingerprintSize();
+    for (len_t ip = 0; ip < nShard; ip++) {
+        rCoordPPrevious[ip]          = v[0*nShard+ip];
+        thetaCoordPPrevious[ip]      = v[1*nShard+ip];
+        phiCoordPPrevious[ip]        = v[2*nShard+ip];
+        YpdotPrevious[ip]            = v[3*nShard+ip];
+        cosThetaDrift[ip]            = v[4*nShard+ip];
+        shift_r[ip]                  = v[5*nShard+ip];
+        shift_store[ip]              = v[6*nShard+ip];
+        shift_store_major_radius[ip] = v[7*nShard+ip];
+        plasmoidAbsorbtionFactor[ip] = v[8*nShard+ip];
     }
 
-    return false;
+    v += N_STEP_VALUES*nShard;
+    for (len_t i = 0; i < N_START_PROFILES*nr; i++)
+        startProfiles[i] = v[i];
+
+    // The analytical drift is evaluated once per time step, while the
+    // prescribed drift is updated in every iteration
+    v += N_START_PROFILES*nr;
+    if (spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_ANALYTICAL)
+        for (len_t ip = 0; ip < nShard; ip++)
+            nbrShiftGridCell[ip] = (int_t)v[ip];
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = (int_t)v[nShard+ip];
+
+    return true;
 }
 
 /**
@@ -441,19 +428,19 @@ bool SPIHandler::RestoreStepStart(const real_t tStart, const real_t tEnd) {
  * tStart: Time of the solution which the current time step starts from.
  */
 bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
-    const len_t nf = StepStartFingerprintSize();
-    for (len_t k = 0; k < N_STEP_STARTS; k++) {
+    for (len_t k = 0; k < stepHist->Count(); k++) {
         // (Not from the solve of the initial state, which ends where it
         // starts, since not all unknowns are initialised there)
-        if (!stepStartValid[k] || stepStartTime[k] != tStart ||
-            stepEndTime[k] == tStart || !IsSameStepStart(stepStartData[k]))
+        if (stepHist->StartTime(k) != tStart || stepHist->EndTime(k) == tStart ||
+            !IsSameStepStart(stepHist->Data(k)))
             continue;
 
-        const real_t *v = stepStartData[k] + nf + N_STEP_VALUES*nShard;
+        const real_t *v = stepHist->Data(k) + StepStartFingerprintSize() + N_STEP_VALUES*nShard;
         for (len_t i = 0; i < N_START_PROFILES*nr; i++)
             startProfiles[i] = v[i];
+        v += N_START_PROFILES*nr;
         for (len_t ip = 0; ip < nShard; ip++)
-            carriedShift[ip] = stepStartCarriedShift[k][ip];
+            carriedShift[ip] = (int_t)v[nShard+ip];
 
         return true;
     }
@@ -474,17 +461,16 @@ bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
  * tEnd:   Time at the end of the step.
  */
 void SPIHandler::UseStepState(const real_t tStart, const real_t tEnd) {
-    for (len_t k = 0; k < N_STEP_STARTS; k++) {
-        if (!stepStartValid[k] || stepStartTime[k] != tStart || stepEndTime[k] != tEnd)
-            continue;
-
-        const real_t *v = stepStartData[k] + StepStartFingerprintSize();
-        for (len_t ip = 0; ip < nShard; ip++) {
-            shift_store[ip]              = v[6*nShard+ip];
-            shift_store_major_radius[ip] = v[7*nShard+ip];
-            nbrShiftGridCell[ip]         = stepStartShift[k][ip];
-        }
+    const real_t *d = stepHist->Find(tStart, tEnd);
+    if (d == nullptr)
         return;
+
+    const real_t *v = d + StepStartFingerprintSize();
+    const real_t *shift = v + N_STEP_VALUES*nShard + N_START_PROFILES*nr;
+    for (len_t ip = 0; ip < nShard; ip++) {
+        shift_store[ip]              = v[6*nShard+ip];
+        shift_store_major_radius[ip] = v[7*nShard+ip];
+        nbrShiftGridCell[ip]         = (int_t)shift[ip];
     }
 }
 
@@ -564,16 +550,13 @@ void SPIHandler::CalculateYpdotPrevious() {
 
 /**
  * Store the quantities which are evaluated once per time step, for the
- * current time step (replacing the oldest stored values).
+ * current time step (replacing those stored for the same step, if any).
  *
  * tStart: Time of the solution which the current time step starts from.
  * tEnd:   Time at the end of the current time step.
  */
 void SPIHandler::StoreStepStart(const real_t tStart, const real_t tEnd) {
-    const len_t k = stepStartNext;
-    stepStartNext = (stepStartNext+1) % N_STEP_STARTS;
-
-    real_t *d = stepStartData[k];
+    real_t *d = stepHist->Store(tStart, tEnd);
     for (len_t ip = 0; ip < nShard; ip++)
         d[ip] = YpPrevious[ip];
     for (len_t i = 0; i < 3*nShard; i++)
@@ -594,16 +577,16 @@ void SPIHandler::StoreStepStart(const real_t tStart, const real_t tEnd) {
         v[6*nShard+ip] = shift_store[ip];
         v[7*nShard+ip] = shift_store_major_radius[ip];
         v[8*nShard+ip] = plasmoidAbsorbtionFactor[ip];
-        stepStartShift[k][ip] = nbrShiftGridCell[ip];
-        stepStartCarriedShift[k][ip] = carriedShift[ip];
     }
     v += N_STEP_VALUES*nShard;
     for (len_t i = 0; i < N_START_PROFILES*nr; i++)
         v[i] = startProfiles[i];
 
-    stepStartTime[k] = tStart;
-    stepEndTime[k] = tEnd;
-    stepStartValid[k] = true;
+    v += N_START_PROFILES*nr;
+    for (len_t ip = 0; ip < nShard; ip++) {
+        v[ip]        = nbrShiftGridCell[ip];
+        v[nShard+ip] = carriedShift[ip];
+    }
 }
 /**
 * Calculates the radius and ablation of each shard
