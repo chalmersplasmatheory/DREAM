@@ -89,6 +89,9 @@ void QuantityData::AllocateData() {
         this->data[i] = 0;
     for (len_t i = 0; i < N_SAVE_OLD_STEPS*nElements; i++)
         this->olddata[0][i] = 0;
+    // Simulations start at t = 0
+    for (len_t i = 0; i < N_SAVE_OLD_STEPS; i++)
+        this->oldtime[i] = 0;
     for (len_t i = 0; i < nElements; i++)
         this->idxVec[i] = (PetscInt)i;
 }
