@@ -67,22 +67,33 @@ void FrozenCurrentCoefficient::PushSolution(
 }
 
 /**
- * Estimate solution with no prior information.
+ * Estimate solution with no prior information, from the current which the
+ * transport should remove during the time step.
+ *
+ * Ip:     Plasma current obtained without transport.
+ * Ipresc: Prescribed plasma current.
  */
 real_t FrozenCurrentCoefficient::EstimateSolutionZeroth(
-	FVM::UnknownQuantityHandler *unknowns, const real_t dt, const real_t Ip
+	FVM::UnknownQuantityHandler *unknowns, const real_t dt, const real_t Ip,
+	const real_t Ipresc
 ) {
 	// Estimate D_I based on formula
 	const len_t nr = this->fluidGrid->GetNr();
 	const real_t *dr = this->fluidGrid->GetRadialGrid()->GetDr();
 
-	real_t Ip_old = unknowns->GetUnknownDataPrevious(this->id_I_p)[0];
-	real_t dIpdt = (Ip - Ip_old) / dt;
+	// (Not the change of Ip during the time step: with a steady current
+	// above the prescribed one, this would give D_I = 0, which the outer
+	// iteration would then accept as converged)
+	real_t dIpdt = (Ip - Ipresc) / dt;
 	real_t VpVol = this->fluidGrid->GetVpVol(nr-1);
 	real_t ja = unknowns->GetUnknownData(this->id_j_tot)[nr-1];
 
 	// assume j(r>a) = 0
 	real_t djdr = ja / dr[nr-1];
+
+	// No current at the edge to diffuse out (avoids 0/0)
+	if (djdr == 0)
+		return this->D_I_max;
 
 	return std::abs(2*M_PI / VpVol * dIpdt / djdr);
 }
@@ -184,7 +195,7 @@ void FrozenCurrentCoefficient::Rebuild(
 		DI = 0;
 	} else if (this->nPoints <= 1) {
 		if (DI == 0)
-			DI = this->EstimateSolutionZeroth(unknowns, dt, Ip);
+			DI = this->EstimateSolutionZeroth(unknowns, dt, Ip, Ipresc);
 		else /*if (this->prevTime != t)*/
 			DI *= Irat;
 	} else {
