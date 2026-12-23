@@ -149,8 +149,10 @@ void FrozenCurrentCoefficient::Rebuild(
 	real_t Ip = unknowns->GetUnknownData(this->id_I_p)[0];
 	real_t DI = unknowns->GetUnknownData(this->id_D_I)[0];
 
-	// New time step?
-	if (this->prevTime != t)
+	// New time step? (The adaptive time stepper solves each step to the
+	// same final time both with two half steps and with one full step, and
+	// the estimates from one do not apply to the other.)
+	if (this->prevTime != t || this->prevDt != dt)
 		ClearSolutions();
 	else
 		PushSolution(DI, Ip);
@@ -184,6 +186,7 @@ void FrozenCurrentCoefficient::Rebuild(
 	
 	this->DI_sol = DI;
 	this->prevTime = t;
+	this->prevDt = dt;
 }
 
 /**

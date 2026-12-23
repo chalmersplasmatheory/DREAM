@@ -110,7 +110,9 @@ TimeStepperAdaptive::TimeStepperAdaptive(
         OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_N_RE,
         OptionConstants::UQTY_ION_SPECIES, OptionConstants::UQTY_WI_ENER,
         OptionConstants::UQTY_NI_DENS, OptionConstants::UQTY_F_HOT,
-        OptionConstants::UQTY_F_RE
+        OptionConstants::UQTY_F_RE,
+        // (Only extrapolated if solved by the Newton solver, not externally)
+        OptionConstants::UQTY_D_I
     };
     for (const char *name : nonNegative)
         if (uqh->HasUnknown(name))
@@ -182,6 +184,10 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
                 stg = STAGE_FULL;
                 // Get solution due to two half steps
                 CopySolution(&this->sol_half);
+                if (this->ext_half != nullptr)
+                    this->unknowns->GetLongVector(
+                        *this->eqsys->GetExternallyIteratedUnknowns(), this->ext_half
+                    );
                 RestoreInitialSolution(3);
                 StartFullStepFromHalfSteps();
                 this->currentTime = this->tAccepted;
@@ -269,6 +275,12 @@ void TimeStepperAdaptive::AllocateSolutions(const len_t size) {
     this->sol_half = new real_t[size];
     this->sol_full = new real_t[size];
     this->keepHalf = new bool[size];
+
+    const len_t EXT_SIZE = this->unknowns->GetLongVectorSize(
+        *this->eqsys->GetExternallyIteratedUnknowns()
+    );
+    if (EXT_SIZE > 0)
+        this->ext_half = new real_t[EXT_SIZE];
 }
 
 /**
@@ -283,6 +295,9 @@ void TimeStepperAdaptive::DeallocateSolutions() {
         delete [] this->sol_full;
     if (this->keepHalf != nullptr)
         delete [] this->keepHalf;
+    if (this->ext_half != nullptr)
+        delete [] this->ext_half;
+    this->ext_half = nullptr;
 }
 
 /**
@@ -550,6 +565,15 @@ void TimeStepperAdaptive::ValidateStep() {
         this->stepSucceeded = UpdateStep();
 
         if (this->stepSucceeded) {
+            // The externally iterated unknowns are not checked or
+            // extrapolated: they keep their values after the two half
+            // steps, with which the kept solution is evaluated
+            if (this->accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP &&
+                this->ext_half != nullptr)
+                this->unknowns->Store(
+                    *this->eqsys->GetExternallyIteratedUnknowns(), this->ext_half
+                );
+
             if (this->accept == OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS)
                 AcceptSolution(this->sol_half);
             else if (this->accept == OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED) {
@@ -632,6 +656,12 @@ void TimeStepperAdaptive::StartFullStepFromHalfSteps() {
 
     this->unknowns->Store(this->nontrivials, this->sol_half, false);
     this->solver->SetInitialGuess(this->sol_half);
+
+    // The same for the externally iterated unknowns
+    if (this->ext_half != nullptr)
+        this->unknowns->Store(
+            *this->eqsys->GetExternallyIteratedUnknowns(), this->ext_half, false
+        );
 }
 
 /**

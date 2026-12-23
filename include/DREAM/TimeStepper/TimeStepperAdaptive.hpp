@@ -142,6 +142,9 @@ namespace DREAM {
         // Elements which keep their value after the two half steps in
         // the extrapolated solution
         bool *keepHalf=nullptr;
+        // Values of the externally iterated unknowns (e.g. the frozen
+        // current coefficient) after the two half steps
+        real_t *ext_half=nullptr;
 
         // PRIVATE METHODS
         ts_stage AdvanceStage();

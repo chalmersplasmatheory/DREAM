@@ -10,7 +10,8 @@ namespace DREAM {
 		FVM::Grid *fluidGrid = nullptr;
 		FVM::Interpolator1D *I_p_presc=nullptr;
 		len_t id_D_I, id_I_p, id_j_tot;
-		real_t prevTime=-1;
+		// Time and time step of the most recent solve
+		real_t prevTime=-1, prevDt=-1;
 
 		const int nMaxPoints = 4;
 		int nPoints = 0;
