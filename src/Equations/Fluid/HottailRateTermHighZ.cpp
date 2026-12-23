@@ -63,6 +63,7 @@ bool HottailRateTermHighZ::GridRebuilt(){
 
     Deallocate();
     pCrit_prev = new real_t[nr];
+    hasPCritPrev = false;
 
     return true;
 }
@@ -78,12 +79,29 @@ void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::Unknown
     bool newTimeStep = (t!=tPrev);
     if(newTimeStep)
         tPrev = t;
+    // Without a critical momentum from a previous step (first step of a
+    // simulation, or after a restart), it is evaluated in the first rebuild
+    // of the step, where the unknowns still hold the solution the step
+    // starts from
+    const bool firstEvaluation = !hasPCritPrev;
+    hasPCritPrev = true;
     for(len_t ir=0; ir<nr; ir++){
-        if(newTimeStep)
+        if(newTimeStep && !firstEvaluation)
             pCrit_prev[ir] = pCrit[ir];
 
         real_t fAtPc, dfdpAtPc;
         pCrit[ir] = evaluateCriticalMomentum(ir, fAtPc, dfdpAtPc);
+        if (firstEvaluation)
+            pCrit_prev[ir] = pCrit[ir];
+
+        // No generation without a time step (dt = 0 when an equation
+        // is only evaluated)
+        if (dt <= 0) {
+            gamma[ir] = 0;
+            dGammaDPc[ir] = 0;
+            continue;
+        }
+
         real_t dotPc = (pCrit[ir] - pCrit_prev[ir]) / dt;
         if (dotPc > 0) // ensure non-negative runaway rate
             dotPc = 0;
@@ -210,7 +228,7 @@ bool HottailRateTermHighZ::SetJacobianBlock(const len_t /*uqtyId*/, const len_t 
         real_t dPc = evaluatePartialCriticalMomentum(ir, derivId);
         real_t dGamma = dPc * dGammaDPc[ir];
 
-        if(derivId==id_tau){ // add contribution from explicit tau dependence in f
+        if(derivId==id_tau && dt > 0){ // add contribution from explicit tau dependence in f
             real_t dotPc = (pCrit[ir] - pCrit_prev[ir]) / dt;
             if (dotPc > 0) // ensure non-negative runaway rate
                 dotPc = 0;
