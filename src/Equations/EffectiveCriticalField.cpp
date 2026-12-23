@@ -344,17 +344,19 @@ void EffectiveCriticalField::FindPExInterval(
     else if ( F_ex_guess > F_ex_lower) // Minimum located at p<p_ex_guess
         while(F_ex_guess > F_ex_lower){
             p_ex_upper = p_ex_guess;
+            F_ex_upper = F_ex_guess;
             p_ex_guess = p_ex_lower;
+            F_ex_guess = F_ex_lower;
             p_ex_lower /= 1.2;
-            F_ex_guess = F_ex_lower; //UAtPFunc(*p_ex_guess,params);
             F_ex_lower = UAtPFunc(p_ex_lower,params);
         }
     else // Minimum at p>p_ex_guess
         while( (F_ex_guess > F_ex_upper) && (p_ex_upper < p_upper_threshold)){
             p_ex_lower = p_ex_guess;
+            F_ex_lower = F_ex_guess;
             p_ex_guess = p_ex_upper;
+            F_ex_guess = F_ex_upper;
             p_ex_upper *= 1.2;
-            F_ex_guess = F_ex_upper;//UAtPFunc(*p_ex_guess,params);
             F_ex_upper = UAtPFunc(p_ex_upper,params);
         }
 }
