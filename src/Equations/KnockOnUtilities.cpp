@@ -13,6 +13,9 @@
  *   due to gyro-, orbit- and FVM averaging).
  */
 #include "DREAM/Equations/KnockOnUtilities.hpp"
+#include "MollerSharedTable.hpp"
+#include <cstdio>
+#include "DREAM/Equations/KnockOnFieldDistribution.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -563,15 +566,15 @@ std::vector<TargetPiece> BuildTargetPieces(
         const real_t rowWidth = mgK->GetDp2(j);
         AddTargetPieces(targets, {lower, upper}, j - firstRow, rowWidth, xiT);
 
-        // Fold the passing part of the void row crossing -xiT into the row
-        // crossing +xiT. The receiving width preserves the integrated
-        // outgoing source when those two rows have different widths.
+        // DREAM can mark a negative cell as void when its upper face
+        // lies exactly at -xiT. Fold all of its passing part, even in
+        // that case. Use the receiving width to preserve the integral.
         if (xiT > 0 && lower <= xiT && xiT < upper) {
             for (len_t k = 0; k < mgK->GetNp2(); ++k) {
-                if (mgK->GetP2_f(k) < -xiT && mgK->GetP2_f(k + 1) > -xiT
-                    && gridK->GetVpOverP2AtZero(ir)[k] == 0) {
+                if (mgK->GetP2_f(k) < -xiT && gridK->GetVpOverP2AtZero(ir)[k] == 0) {
+                    const real_t end = std::min(mgK->GetP2_f(k + 1), -xiT);
                     AddTargetPieces(
-                        targets, {mgK->GetP2_f(k), -xiT}, j - firstRow, rowWidth, xiT
+                        targets, {mgK->GetP2_f(k), end}, j - firstRow, rowWidth, xiT
                     );
                 }
             }
@@ -635,6 +638,145 @@ real_t NormalizeDeltaColumn(const FVM::MomentumGrid *mg, len_t ir, real_t xiStar
 }
 
 }  // namespace
+
+// Use the same physical pieces and row assignment as SetFieldDistributionColumn.
+// Both incident and receiving intervals are split before converting to magnitudes.
+std::unique_ptr<KnockOnUtilities::SharedTable> KnockOnUtilities::TrySharedTable(
+    len_t ir, const FVM::Grid *target, const FVM::Grid *primary,
+    const FieldDistribution &field, const std::vector<len_t> &incidentPitch, bool timing
+) {
+    const auto *mg = target->GetMomentumGrid(ir);
+    const auto *incident = primary->GetMomentumGrid(ir);
+    const real_t top = field.GetBetaMax();
+    real_t xiT = std::sqrt(top);
+    // Geometry forms sqrt((Bmax-Bmin)/Bmax), while RadialGrid forms
+    // sqrt(1-Bmin/Bmax). On aligned grids the last few bits can differ.
+    // Use the common native face for splitting ONLY when both signs on
+    // both grids are aligned and any displacement is negligible even
+    // relative to the narrower adjacent cell. Keep the field CDF intact.
+    const real_t gridXi = target->GetRadialGrid()->GetXi0TrappedBoundary(ir);
+    const real_t gap = std::abs(xiT-gridXi);
+    if (gap>0 && 0<gridXi && gridXi<1 &&
+        gap<=8*std::numeric_limits<real_t>::epsilon()*gridXi &&
+        gridXi==primary->GetRadialGrid()->GetXi0TrappedBoundary(ir)) {
+        auto aligned = [&](const FVM::MomentumGrid *grid, real_t face) {
+            for (len_t j=1; j<grid->GetNp2(); ++j)
+                if (grid->GetP2_f(j)==face)
+                    return gap<=1e-10*std::min(grid->GetDp2(j-1),grid->GetDp2(j));
+            return false;
+        };
+        if (aligned(incident,-gridXi) && aligned(incident,gridXi) &&
+            aligned(mg,-gridXi) && aligned(mg,gridXi)) {
+            xiT = gridXi;
+            if (timing)
+                std::fprintf(stderr, "Shared Moller: aligned native faces surface=%zu gap=%.5g.\n",
+                    size_t(ir), gap);
+        }
+    }
+    auto F = field.GetCumulative();
+    if (top == 0) F = {0, 1};
+    if (F.size() < 2 || F.front() != 0 || F.back() != 1)
+        return nullptr;
+    for (size_t j=1; j<F.size(); ++j)
+        if (!(F[j] > F[j-1])) return nullptr;
+    ko::Field measure(top, std::move(F));
+    if (measure.literal && top > 0) {
+        if (timing)
+            std::fprintf(stderr, "Shared Moller: numerical CDF fallback on surface %zu (rough %d, limited %d).\n",
+                size_t(ir), int(measure.rough), measure.limited);
+        return nullptr;
+    }
+    ko::Grid in{int(incidentPitch.size()), {}}, out{int(mg->GetNp2()), {}};
+    const auto add = [](ko::Grid &grid, len_t row, real_t a, real_t b, bool trapped) {
+        if (!(a < b)) return;
+        const int sign = trapped ? 0 : (b <= 0 ? -1 : 1);
+        const ko::Band band = b <= 0 ? ko::Band{-b,-a} : ko::Band{a,b};
+        grid.pieces.push_back({band,sign,int(row)});
+    };
+    for (len_t l=0; l<incidentPitch.size(); ++l) {
+        const auto i = incidentPitch[l];
+        const auto cuts = Quadrature::SplitPoints(
+            {incident->GetP2_f(i), incident->GetP2_f(i+1)}, {-xiT,0,xiT}
+        );
+        for (len_t k=1; k<cuts.size(); ++k) {
+            const real_t a = cuts[k-1], b = cuts[k];
+            if (a >= -xiT && b <= 0) continue;
+            add(in, l, a, b, a >= 0 && b <= xiT);
+        }
+    }
+    for (const auto &p : BuildTargetPieces(ir,target,0,mg->GetNp2(),xiT))
+        add(out, p.row, p.cell.lower, p.cell.upper, p.trapped);
+    return std::make_unique<SharedTable>(std::move(measure),in,out);
+}
+
+/**
+ * Use the same physical pitch pieces as the direct orbit quadrature.
+ * Combine both signs once if either particle is trapped. When both are
+ * trapped the four sign combinations occur in two identical pairs.
+ * Return the raw measure ratio so normalization errors remain testable.
+ */
+real_t KnockOnUtilities::SetFieldDistributionColumn(
+    len_t ir, real_t chi, len_t l, const FVM::Grid *target, const FVM::Grid *primary,
+    const FieldDistribution &field, const Quadrature::GaussLegendreRule &fieldRule,
+    const Quadrature::GaussLegendreRule &pitchRule, real_t *column, PitchSlopes *slopes
+) {
+    const auto *mg = target->GetMomentumGrid(ir);
+    std::fill_n(column, mg->GetNp2(), 0);
+    if (primary && primary->GetVpOverP2AtZero(ir)[l] == 0)
+        return 0;
+    const real_t xiT = std::sqrt(field.GetBetaMax());
+    const auto pieces = BuildTargetPieces(ir, target, 0, mg->GetNp2(), xiT);
+    if (!primary) {
+        const real_t pole = l == 0 ? 1 : -1;
+        for (const auto &piece : pieces) {
+            real_t mass = field.PoleMass(chi, pole, piece.cell);
+            if (piece.trapped)
+                mass += field.PoleMass(chi, -pole, piece.cell);
+            column[piece.row] += mass / mg->GetDp2(piece.row);
+        }
+        return NormalizeDeltaColumn(mg, ir, chi, column);
+    }
+
+    const auto *incident = primary->GetMomentumGrid(ir);
+    const real_t centre = incident->GetP2(l);
+    if (slopes) {
+        slopes->left.assign(mg->GetNp2(), 0);
+        slopes->right.assign(mg->GetNp2(), 0);
+    }
+    const auto cuts =
+        Quadrature::SplitPoints({incident->GetP2_f(l), incident->GetP2_f(l + 1)}, {-xiT, 0, xiT});
+    for (len_t i = 1; i < cuts.size(); ++i) {
+        const Quadrature::Interval cell{cuts[i - 1], cuts[i]};
+        if (cell.lower >= -xiT && cell.upper <= 0)
+            continue;
+        const bool trapped = cell.lower >= 0 && cell.upper <= xiT;
+        for (const auto &piece : pieces) {
+            const int multiplicity = trapped && piece.trapped ? 2 : 1;
+            if (slopes) {
+                const auto moments = field.CellMoments(
+                    chi, cell, piece.cell, trapped || piece.trapped, fieldRule, pitchRule, centre
+                );
+                const real_t weight = multiplicity / mg->GetDp2(piece.row);
+                slopes->left[piece.row] += weight * moments.left;
+                slopes->right[piece.row] += weight * moments.right;
+                column[piece.row] += multiplicity * moments.mass / mg->GetDp2(piece.row);
+            } else {
+                const real_t mass = field.CellMass(
+                    chi, cell, piece.cell, trapped || piece.trapped, fieldRule, pitchRule
+                );
+                column[piece.row] += multiplicity * mass / mg->GetDp2(piece.row);
+            }
+        }
+    }
+    const real_t nativeVolume = incident->GetDp2(l) * primary->GetVpOverP2AtZero(ir)[l];
+    const real_t norm = NormalizeDeltaColumn(mg, ir, chi, column);
+    if (slopes)
+        for (len_t j = 0; j < mg->GetNp2(); ++j) {
+            slopes->left[j] /= norm;
+            slopes->right[j] /= norm;
+        }
+    return field.GetOrbitScale() * norm / nativeVolume;
+}
 
 // Explicit-pitch, unnormalized interface: no grid-centre substitution or
 // primary-volume division. Also used by the independent numerical tests.

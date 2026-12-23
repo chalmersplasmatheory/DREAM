@@ -18,9 +18,13 @@ class MollerBoltzmannOperator : public UnitTest {
     bool CheckBO_HotRunawayGlobalProductionIdentity();
     bool CheckBO_TimeCachingRegression(const Fixture&);
     bool CheckBO_MatrixAssemblyAndFluidIdentity(const Fixture&);
+    bool CheckBO_FixedPattern(const Fixture&);
     bool CheckBO_NonNegativity(const Fixture&);
     bool CheckBO_RadiusLocality(const Fixture&);
     bool CheckBO_IsotropicZeroCurrentAndReflection();
+    bool CheckBO_ChiuHarveyGain();
+    bool CheckBO_RosenbluthPutvinskiGain();
+    bool CheckBO_SharedExternalGain();
 };
 } // namespace DREAMTESTS::_DREAM
 #endif
