@@ -3,6 +3,7 @@
 
 #include "DREAM/Equations/Fluid/HottailRateTerm.hpp"
 #include "DREAM/IonHandler.hpp"
+#include "DREAM/StepHistory.hpp"
 #include "FVM/Equation/EquationTerm.hpp"
 #include "FVM/Grid/Grid.hpp"
 #include <gsl/gsl_roots.h>
@@ -20,13 +21,18 @@ namespace DREAM {
 
         real_t *pCrit_prev = nullptr;
 
+        // Critical momentum at the end of the most recent steps. The
+        // critical momentum at the start of a step is taken from the step
+        // which ended at the time of the solution the step starts from (the
+        // adaptive time stepper takes trial steps from different starting
+        // points to the same end time).
+        static const len_t N_PCRIT_HISTORY = 6;
+        StepHistory *pCrit_hist = nullptr;
+
         gsl_root_fdfsolver *fdfsolver;
         gsl_function_fdf gsl_func;
         PcParams gsl_params;
 
-        real_t tPrev = -1.0;
-        // Whether pCrit holds the critical momentum of a previous rebuild
-        bool hasPCritPrev = false;
         real_t dt;
         const real_t RELTOL_FOR_PC = 1e-10;
         const real_t ABSTOL_FOR_PC = 0.0;

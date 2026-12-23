@@ -170,9 +170,6 @@ void SimulationGenerator::ConstructEquation_n_re(
         eqsys->GetREFluid(), eqsys->GetIonHandler(), eqsys->GetAnalyticHottailDistribution(), oqty_terms, s
     );
 	eqsys->AddRunawaySourceTermHandler(rsth);
-	// The analytic hot-tail rate keeps the critical momentum of the last step
-	if (oqty_terms->n_re_hottail_rate != nullptr)
-		eqsys->AddNotRollbackSafe("analytic hot-tail generation");
 
     rsth->AddToOperators(Op_nRE, Op_n_tot, Op_n_i);
     desc_sources += rsth->GetDescription();

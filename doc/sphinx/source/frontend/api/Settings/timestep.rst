@@ -100,8 +100,7 @@ plasma, and the solution kept is more accurate than that of a single step.
    restored when a step is retried. The adaptive time stepper therefore stops
    with an error if it is used together with shattered pellet injection, the
    adaptive MHD-like transport, the adaptive hyperresistivity, prescribed
-   distribution functions, the frozen current mode, or the analytic hot-tail
-   generation.
+   distribution functions, or the frozen current mode.
 
 Basic usage
 ***********
