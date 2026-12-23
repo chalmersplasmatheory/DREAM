@@ -41,6 +41,20 @@ DISTRIBUTION_MODE_NUMERICAL = 1
 DISTRIBUTION_MODE_ANALYTICAL = 2
 DISTRIBUTION_MODE_PRESCRIBED = 3
 
+# Quasilinear diffusion modes
+QL_DIFFUSION_MODE_NEGLECT = 1
+QL_DIFFUSION_MODE_INCLUDE = 2
+
+# Wave spectrum types
+WAVE_SPECTRUM_UNIFORM = 1
+WAVE_SPECTRUM_GAUSSIAN = 2
+WAVE_SPECTRUM_CUSTOM = 3
+
+# Resonance harmonic modes
+QL_HARMONIC_N_MINUS_1 = 1
+QL_HARMONIC_N_PLUS_1 = 2
+QL_HARMONIC_BOTH = 3
+
 class DistributionFunction(UnknownQuantity):
     
 
@@ -66,6 +80,7 @@ class DistributionFunction(UnknownQuantity):
         self.ripplemode = RIPPLE_MODE_NEGLECT
         self.synchrotronmode = SYNCHROTRON_MODE_NEGLECT
         self.timevaryingbmode = TIME_VARYING_B_MODE_NEGLECT
+        self.quasilinearmode = QL_DIFFUSION_MODE_NEGLECT
         self.transport = TransportSettings(kinetic=True)
         self.fullIonJacobian = True
 
@@ -420,6 +435,53 @@ class DistributionFunction(UnknownQuantity):
             data['ripplemode'] = self.ripplemode
             data['synchrotronmode'] = self.synchrotronmode
             data['timevaryingbmode'] = self.timevaryingbmode
+            data['quasilinearmode'] = self.quasilinearmode
+            
+            # Add quasilinear diffusion parameters if enabled
+            if self.quasilinearmode == QL_DIFFUSION_MODE_INCLUDE:
+                data['quasilinear'] = {
+                    'density': getattr(self, 'ql_density', 5e18),
+                    'use_precomputed_matrix': getattr(self, 'ql_use_precomputed_matrix', 0),
+                    'spectrum_type': getattr(self, 'wave_spectrum_type', WAVE_SPECTRUM_UNIFORM),
+                    'num_k': getattr(self, 'ql_num_k', 100),
+                    'num_ktheta': getattr(self, 'ql_num_ktheta', 20),
+                    'k_min': getattr(self, 'ql_k_min', 35.0),
+                    'k_max': getattr(self, 'ql_k_max', 45.0),
+                    'ktheta_min': getattr(self, 'ql_ktheta_min', 0.1),
+                    'ktheta_max': getattr(self, 'ql_ktheta_max', 0.3),
+                    'amplitude': getattr(self, 'ql_amplitude', 1e-10),
+                    'harmonic_mode': getattr(self, 'ql_harmonic_mode', QL_HARMONIC_N_MINUS_1),
+                    'use_simple_dispersion': getattr(self, 'ql_use_simple_dispersion', 1),
+                    'kpar_scaling': getattr(self, 'ql_kpar_scaling', 1),
+                    # Wave-spectrum parametrization (1 = (k,theta_k) legacy,
+                    # 2 = (omega,k_parallel) physical)
+                    'parametrization': getattr(self, 'ql_parametrization', 1),
+                    'frequency_min': getattr(self, 'ql_frequency_min', 466e6),
+                    'frequency_max': getattr(self, 'ql_frequency_max', 486e6),
+                    'num_omega': getattr(self, 'ql_num_omega', 20),
+                    'kpar_min': getattr(self, 'ql_kpar_min', -41.66),
+                    'kpar_max': getattr(self, 'ql_kpar_max', -35.40),
+                    'num_kpar': getattr(self, 'ql_num_kpar', 40),
+                    'reference_B': getattr(self, 'ql_reference_B', 0.0),
+                    'reference_density': getattr(self, 'ql_reference_density', 0.0),
+                    'num_psi': getattr(self, 'ql_num_psi', 96),
+                    'apply_parallel_cutoff': getattr(self, 'ql_apply_cutoff', 1),
+                    # Periodic injection parameters (QUADRE-style)
+                    'start_inject_time': getattr(self, 'ql_start_inject_time', -1.0),
+                    'inject_cycle_duration': getattr(self, 'ql_inject_cycle_duration', 0.0),
+                    'ramp_time': getattr(self, 'ql_ramp_time', 0.0)
+                }
+                
+                # Only write the dump path when it is set: an empty string in
+                # the settings file is read back as a null char* by the HDF5
+                # layer and crashes the C++ reader.
+                if getattr(self, 'ql_dump_file', ''):
+                    data['quasilinear']['spectrum_dump_file'] = self.ql_dump_file
+
+                # Only save precomputed_file if actually using pre-computed matrix
+                if getattr(self, 'ql_use_precomputed_matrix', 0) == 1:
+                    data['quasilinear']['precomputed_file'] = getattr(self, 'ql_precomputed_file', '')
+            
             data['transport'] = self.transport.todict()
             data['fullIonJacobian'] = self.fullIonJacobian
 
@@ -550,5 +612,173 @@ class DistributionFunction(UnknownQuantity):
         if (self.T0.ndim != 1) or (self.rT0.ndim != 1) or (self.T0.size != self.rT0.size):
             raise EquationException("{}: Invalid number of elements of temperature profile: {}. Corresponding radial grid has {} elements."
                 .format(self.name, self.T0.size, self.rT0.size))
+
+
+    def setQuasilinearDiffusion(self, enabled=True,
+                               density=5e18,
+                               spectrum_type='uniform',
+                               num_k=100, num_ktheta=20,
+                               k_min=None, k_max=None,
+                               ktheta_min=None, ktheta_max=None,
+                               amplitude=1e-10,
+                               harmonic_mode='n_minus_1',
+                               use_simple_dispersion=False,
+                               kpar_scaling='toroidal',
+                               # Wave-spectrum parametrization:
+                               #   'k_theta'    : legacy, each mode is a (k,theta_k)
+                               #                  point and omega follows the
+                               #                  local dispersion relation;
+                               #   'omega_kpar' : the antenna frequency is fixed
+                               #                  (or a band), k_parallel follows the
+                               #                  toroidal mode number and k_perp is
+                               #                  obtained from the local dispersion.
+                               parametrization='k_theta',
+                               frequency_min=466e6, frequency_max=486e6,
+                               num_omega=20,
+                               kpar_min=None, kpar_max=None, num_kpar=40,
+                               reference_B=None, reference_density=None, num_psi=96,
+                               apply_parallel_cutoff=True,
+                               spectrum_dump_file='',
+                               # Pre-computed matrix mode
+                               use_precomputed_matrix=False,
+                               precomputed_file='',
+                               # Periodic wave injection (QUADRE-style)
+                               start_inject_time=-1.0,
+                               inject_cycle_duration=0.0,
+                               ramp_time=0.0,
+                               # QUADRE-style convenience parameters
+                               quadre_params=None):
+        """
+        Enable/disable quasilinear diffusion from external waves.
+        
+        Parameters:
+            enabled:         If True, enables quasilinear diffusion
+            density:         Electron density [m^-3] for dispersion relation calculation
+            spectrum_type:   Type of wave spectrum ('uniform', 'gaussian', or 'custom')
+            num_k:           Number of wavenumber grid points
+            num_ktheta:      Number of angle grid points
+            k_min:           Minimum wavenumber (m^-1)
+            k_max:           Maximum wavenumber (m^-1)
+            ktheta_min:      Minimum angle (rad)
+            ktheta_max:      Maximum angle (rad)
+            amplitude:       Wave amplitude (normalized to n_e m_e c^2)
+            harmonic_mode:   Resonance harmonic mode ('n_minus_1', 'n_plus_1', or 'both')
+            use_simple_dispersion: If True, use simplified whistler dispersion relation
+                                   (ω = k|k_∥| * w) instead of full PDRF calculation.
+                                   Much faster but less accurate. Useful for debugging.
+            kpar_scaling:    How the parallel wavenumber varies with position.
+                                   'toroidal' (default): the spectrum is interpreted at
+                                   B = B0 (magnetic axis) and k_∥ is scaled with the local
+                                   field, k_∥(r,θ) = k_∥,core B(r,θ)/B0, i.e. k_∥ R = const.
+                                   'none': k_∥ is kept at the value given in the spectrum
+                                   (interpreted as the local, resonant value).
+            use_precomputed_matrix: If True, load pre-computed diffusion matrix from HDF5 file
+            precomputed_file: Path to HDF5 file containing pre-computed matrix
+            start_inject_time: Time to start wave injection in seconds. 
+                               -1.0 means start immediately (default).
+            inject_cycle_duration: Duration of one injection cycle in seconds.
+                                   0.0 means continuous injection (default).
+                                   Non-zero enables 50% duty cycle periodic injection.
+            ramp_time:      Ramp-up time in seconds at the start of each ON cycle.
+                            Amplitude increases linearly from 0 to full over this duration.
+                            0.0 means immediate step (default).
+            quadre_params:   Dictionary with QUADRE-style parameters for convenience:
+                             {'k_main': 54.58, 'ktheta_main': 2.42, 
+                              'k_range': [50.61, 58.55], 'ktheta_range': [2.35, 2.49]}
+        
+        Example (using QUADRE parameters):
+            ds.eqsys.f_hot.setQuasilinearDiffusion(
+                enabled=True,
+                quadre_params={
+                    'k_main': 54.58,
+                    'ktheta_main': 2.42,
+                    'k_range': [50.61, 58.55],
+                    'ktheta_range': [2.35, 2.49]
+                },
+                num_k=8,
+                num_ktheta=20,
+                amplitude=1e-10,
+                harmonic_mode='both'
+            )
+        """
+        if not enabled:
+            self.quasilinearmode = QL_DIFFUSION_MODE_NEGLECT
+            return
+        
+        self.quasilinearmode = QL_DIFFUSION_MODE_INCLUDE
+
+        # Store electron density
+        self.ql_density = density
+
+        # Set pre-computed matrix mode
+        self.ql_use_precomputed_matrix = 1 if use_precomputed_matrix else 0
+        self.ql_precomputed_file = precomputed_file
+        
+        # Handle QUADRE-style parameters
+        if quadre_params is not None:
+            if 'k_range' in quadre_params:
+                k_min = quadre_params['k_range'][0]
+                k_max = quadre_params['k_range'][1]
+            if 'ktheta_range' in quadre_params:
+                ktheta_min = quadre_params['ktheta_range'][0]
+                ktheta_max = quadre_params['ktheta_range'][1]
+        
+        # Set spectrum type
+        if spectrum_type == 'uniform':
+            self.wave_spectrum_type = WAVE_SPECTRUM_UNIFORM
+        elif spectrum_type == 'gaussian':
+            self.wave_spectrum_type = WAVE_SPECTRUM_GAUSSIAN
+        elif spectrum_type == 'custom':
+            self.wave_spectrum_type = WAVE_SPECTRUM_CUSTOM
+        else:
+            raise EquationException(f"Unknown spectrum type: {spectrum_type}")
+        
+        # Store parameters
+        self.ql_num_k = num_k
+        self.ql_num_ktheta = num_ktheta
+        self.ql_k_min = k_min if k_min is not None else 35.0
+        self.ql_k_max = k_max if k_max is not None else 45.0
+        self.ql_ktheta_min = ktheta_min if ktheta_min is not None else 0.1
+        self.ql_ktheta_max = ktheta_max if ktheta_max is not None else 0.3
+        self.ql_amplitude = amplitude
+        self.ql_use_simple_dispersion = 1 if use_simple_dispersion else 0  # Convert bool to int for HDF5 serialization
+        # k_parallel scaling: 'toroidal' = k_par ∝ B (spectrum given at B = B0),
+        # 'none' = constant k_par (spectrum given at the resonant location)
+        self.ql_kpar_scaling = 0 if kpar_scaling in (None, False, 'none', 0) else 1
+
+        # Wave-spectrum parametrization
+        if parametrization in (2, 'omega_kpar', 'omega-kpar', 'physical'):
+            self.ql_parametrization = 2
+        elif parametrization in (1, 'k_theta', 'ktheta', 'legacy'):
+            self.ql_parametrization = 1
+        else:
+            raise EquationException(f"Unknown wave-spectrum parametrization: {parametrization}")
+
+        self.ql_frequency_min = frequency_min
+        self.ql_frequency_max = frequency_max
+        self.ql_num_omega = num_omega
+        self.ql_kpar_min = kpar_min if kpar_min is not None else -41.66
+        self.ql_kpar_max = kpar_max if kpar_max is not None else -35.40
+        self.ql_num_kpar = num_kpar
+        self.ql_reference_B = reference_B if reference_B is not None else 0.0
+        self.ql_reference_density = reference_density if reference_density is not None else 0.0
+        self.ql_num_psi = num_psi
+        self.ql_apply_cutoff = 1 if apply_parallel_cutoff else 0
+        self.ql_dump_file = spectrum_dump_file
+        
+        # Set periodic injection parameters
+        self.ql_start_inject_time = start_inject_time
+        self.ql_inject_cycle_duration = inject_cycle_duration
+        self.ql_ramp_time = ramp_time
+        
+        # Set harmonic mode
+        if harmonic_mode == 'n_minus_1':
+            self.ql_harmonic_mode = QL_HARMONIC_N_MINUS_1
+        elif harmonic_mode == 'n_plus_1':
+            self.ql_harmonic_mode = QL_HARMONIC_N_PLUS_1
+        elif harmonic_mode == 'both':
+            self.ql_harmonic_mode = QL_HARMONIC_BOTH
+        else:
+            raise EquationException(f"Unknown harmonic mode: {harmonic_mode}")
 
 
