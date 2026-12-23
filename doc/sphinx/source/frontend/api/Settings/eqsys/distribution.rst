@@ -779,7 +779,7 @@ forms for :math:`h(r,p,\xi_0)` are currently supported in DREAM:
 +----------------------------------+-----------------------------------------+
 | ``FROZEN_CURRENT_MODE_CONSTANT`` | :math:`1`                               |
 +----------------------------------+-----------------------------------------+
-| ``FROZEN_CURRENT_MODE_BETAPAR``  | :math:`\beta_\parallel = v_\parallel/c` |
+| ``FROZEN_CURRENT_MODE_BETAPAR``  | :math:`\lvert v_\parallel\rvert/c`      |
 +----------------------------------+-----------------------------------------+
 
 Example
