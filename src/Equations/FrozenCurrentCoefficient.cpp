@@ -93,6 +93,12 @@ real_t FrozenCurrentCoefficient::EstimateSolutionZeroth(
 real_t FrozenCurrentCoefficient::EstimateSolutionLinear(
 	const real_t Ipresc
 ) {
+	// The current does not depend on D_I between the last two estimates
+	// (e.g. when both are at the upper bound), so no better estimate
+	// can be found
+	if (this->Ip[0] == this->Ip[1])
+		return this->D_I[0];
+
 	return
 		this->D_I[0] +
 			(this->D_I[0] - this->D_I[1]) *
@@ -112,31 +118,44 @@ real_t FrozenCurrentCoefficient::EstimateSolutionQuadratic(
 	if (std::abs(this->Ip[0]-Ipresc) < 1e-4*std::abs(Ipresc))
 		return EstimateSolutionLinear(Ipresc);
 
-	real_t Dk = this->D_I[0], Dk1 = this->D_I[1], Dk2 = this->D_I[2];
+	const real_t
+		D0 = this->D_I[0], D1 = this->D_I[1], D2 = this->D_I[2],
+		I0 = this->Ip[0],  I1 = this->Ip[1],  I2 = this->Ip[2];
 
-	real_t Ip  = (this->Ip[0]-this->Ip[1]) / (Dk-Dk1);
-	real_t Ip2 = (this->Ip[1]-this->Ip[2]) / (Dk1-Dk2);
-	real_t Ipp = (Ip-Ip2) / (Dk-Dk1);
-
-	real_t sq = Ip*Ip + 2*Ipp*(this->Ip[0]-Ipresc);
-
-	// No real solutions or double root
-	if (sq <= 0)
+	// The parabola through the last three estimates cannot be formed
+	if (D0 == D1 || D1 == D2 || D0 == D2)
 		return EstimateSolutionLinear(Ipresc);
-	
-	real_t rt = sqrt(sq);
-	real_t Dp = Dk + (Ip + rt) / Ipp;
-	real_t Dm = Dk + (Ip - rt) / Ipp;
 
-	// No positive solutions
-	if (Dp < 0 && Dm < 0)
+	// Parabola through the three estimates (in Newton form),
+	//   I(D) = I0 + a*(D-D0) + c*(D-D0)*(D-D1),
+	// so that I(D0+x) = Ipresc is the quadratic equation
+	//   c*x^2 + b*x + (I0-Ipresc) = 0,
+	// where b = dI/dD at D0.
+	const real_t a = (I0-I1) / (D0-D1);
+	const real_t c = (a - (I1-I2)/(D1-D2)) / (D0-D2);
+	const real_t b = a + c*(D0-D1);
+
+	const real_t disc = b*b - 4*c*(I0-Ipresc);
+
+	// Linear dependence, or no real solutions
+	if (c == 0 || disc < 0)
 		return EstimateSolutionLinear(Ipresc);
-	else if (Dm <= 0)
-		return Dp;
-	else if (Dp <= 0)
-		return Dm;
+
+	// The two roots (written so as to avoid cancellation)
+	const real_t q = -0.5*(b + (b >= 0 ? 1 : -1)*sqrt(disc));
+	const real_t x1 = q / c;
+	const real_t x2 = (q != 0 ? (I0-Ipresc) / q : x1);
+
+	// Take the non-negative solution closest to the latest estimate
+	const real_t Da = D0 + x1, Db = D0 + x2;
+	if (Da < 0 && Db < 0)
+		return EstimateSolutionLinear(Ipresc);
+	else if (Da < 0)
+		return Db;
+	else if (Db < 0)
+		return Da;
 	else
-		return std::min(Dm, Dp);
+		return (std::abs(x1) <= std::abs(x2) ? Da : Db);
 }
 
 /**
