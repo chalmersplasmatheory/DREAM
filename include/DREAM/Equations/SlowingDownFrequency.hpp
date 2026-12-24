@@ -39,6 +39,10 @@ namespace DREAM {
                 CoulombLogarithm *lnLee,CoulombLogarithm *lnLei,
                 enum OptionConstants::momentumgrid_type mgtype,  struct collqty_settings *cqset);
         ~SlowingDownFrequency();
+        // Single-ion contribution, before the dimensional frequency prefactor.
+        real_t GetStoppingIncrement(len_t iz, len_t q, real_t p, OptionConstants::collqty_collfreq_mode mode) {
+            return evaluateStoppingTermAtP(iz,q,p,mode);
+        }
         virtual real_t evaluatePreFactorAtP(real_t p, OptionConstants::collqty_collfreq_mode collfreq_mode) override;
         real_t GetMeanExcitationEnergy(len_t iz, len_t Z0)
             {len_t ind = ionIndex[iz][Z0]; return atomicParameter[ind];}

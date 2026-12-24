@@ -14,6 +14,8 @@
 #include "DREAM/NotImplementedException.hpp"
 #include "FVM/TimeKeeper.hpp"
 #include <limits>
+#include "DREAM/Equations/ThermalResponse.hpp"
+#include "DREAM/Equations/RepresentedConductivity.hpp"
 
 using namespace DREAM;
 
@@ -42,11 +44,13 @@ RunawayFluid::RunawayFluid(
     OptionConstants::eqterm_avalanche_mode ava_mode,
     OptionConstants::eqterm_compton_mode compton_mode,
     FVM::Interpolator1D *compton_photon_flux, 
-    real_t integratedComptonSpectrum, real_t C1_Compton, real_t C2_Compton, real_t C3_Compton
-) : nuS(nuS), nuD(nuD), lnLambdaEE(lnLee), extrapolateDreicer(extrapolateDreicer),
+    real_t integratedComptonSpectrum, real_t C1_Compton, real_t C2_Compton, real_t C3_Compton, int_t bulkLog, bool matched
+) : matchedResponse(matched), nuS(nuS), nuD(nuD), lnLambdaEE(lnLee), extrapolateDreicer(extrapolateDreicer),
     lnLambdaEI(lnLei), unknowns(u), ions(ions), analyticRE(distRE), 
     collSettingsForPc(cqsetForPc), collSettingsForEc(cqsetForEc), 
-    cond_mode(cond_mode), dreicer_mode(dreicer_mode), Eceff_mode(Eceff_mode), 
+    cond_mode(cond_mode),
+    bulkLnLambda(bulkLog == 0 ? cqsetForPc->lnL_type : static_cast<OptionConstants::collqty_lnLambda_type>(bulkLog)),
+    dreicer_mode(dreicer_mode), Eceff_mode(Eceff_mode),
     ava_mode(ava_mode), compton_mode(compton_mode), compton_photon_flux(compton_photon_flux),
     integratedComptonSpectrum(integratedComptonSpectrum), 
     C1_Compton(C1_Compton), C2_Compton(C2_Compton), C3_Compton(C3_Compton)
@@ -156,8 +160,18 @@ void RunawayFluid::Rebuild(const real_t t){
     #define TIME(NAME, STM) \
         do { this->timeKeeper->StartTimer( timer ## NAME ); (STM); this->timeKeeper->StopTimer( timer ## NAME ); } while (false)
 
-    if(!parametersHaveChanged())
+    if (!parametersHaveChanged()) {
+        // Only the finite-collisionality correction depends on enclosed current.
+        if ((cond_mode == OptionConstants::CONDUCTIVITY_MODE_SAUTER_COLLISIONAL ||
+             cond_mode == OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL)
+            && !std::isinf(rGrid->GetR0()) && unknowns->HasChanged(id_jtot)) {
+            for (len_t ir = 0; ir < nr; ir++)
+                electricConductivity[ir] = useThermalResponse() ?
+                    evaluateThermalResponse(ir) : evaluateSauterElectricConductivity(ir, false);
+        }
+        this->timeKeeper->StopTimer(timerTot);
         return;
+    }
         
     if(gridRebuilt){
         nr = rGrid->GetNr();
@@ -220,6 +234,10 @@ void RunawayFluid::CalculateDerivedQuantities(){
         }
 
         switch(cond_mode) {
+            case OptionConstants::CONDUCTIVITY_MODE_RESPONSE:
+            case OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL:
+                electricConductivity[ir] = evaluateThermalResponse(ir);
+                break;
             case OptionConstants::CONDUCTIVITY_MODE_BRAAMS: 
                 electricConductivity[ir] = evaluateBraamsElectricConductivity(ir);
                 break;
@@ -239,6 +257,8 @@ void RunawayFluid::CalculateDerivedQuantities(){
  * Is called to specify that the grid has been rebuilt, and that reallocation of all stored quantities is needed.
  */
 void RunawayFluid::GridRebuilt(){
+    responseData.clear();
+    pitchSpectra.clear();
     gridRebuilt = true;
     lnLambdaEE->GridRebuilt();
     lnLambdaEI->GridRebuilt();
@@ -837,6 +857,13 @@ real_t RunawayFluid::evaluateNeoclassicalConductivityCorrection(len_t ir, bool c
  * choosing conductivity formula based on cond_mode setting
  */
 real_t RunawayFluid::evaluatePartialContributionConductivity(len_t ir, len_t derivId, len_t n){
+    if (useThermalResponse()) {
+        const len_t nz=ions->GetNzs(), offset=(nz+2)*ir;
+        if (derivId==id_Tcold) return responsePartials.at(offset+nz);
+        if (derivId==id_ncold) return responsePartials.at(offset+nz+1);
+        if (derivId==id_ni && n<nz) return responsePartials.at(offset+n);
+        return 0;
+    }
     switch(cond_mode) {
         case OptionConstants::CONDUCTIVITY_MODE_BRAAMS: 
             return evaluatePartialContributionBraamsConductivity(ir, derivId, n);
@@ -876,11 +903,12 @@ real_t RunawayFluid::evaluatePartialContributionSauterConductivity(len_t ir, len
             return 0;
         real_t nZ0Z0 = ions->GetNZ0Z0(ir);
         real_t h = 1e-6*Zeff;
-        real_t sigma = evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff+h,ncold[ir],collisionless);
-        real_t dsigma = Z0/nfree * (Z0 - nZ0Z0/nfree) * ( -sigma
-            + evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff-h,ncold[ir],collisionless) ) / (2*h);
-        real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
-        dsigma -= sigma/lnLT *  Z0/nfree; // d/dni lnLambda
+        const real_t dsigmaZ = (evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff+h,ncold[ir],collisionless)
+            - evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff-h,ncold[ir],collisionless)) / (2*h);
+        const real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
+        const real_t sigma = evaluateSauterElectricConductivity(ir,Tcold[ir],Zeff,ncold[ir],collisionless);
+        // Keep n_cold fixed. n_free=sum(q*n_q) enters the Braams denominator via lnLambda_T.
+        const real_t dsigma = Z0/nfree * ((Z0 - nZ0Z0/nfree)*dsigmaZ + 0.5*sigma/lnLT);
         return dsigma;
     } else 
         return 0;
@@ -905,9 +933,11 @@ real_t RunawayFluid::evaluatePartialContributionBraamsConductivity(len_t ir, len
             return 0;
         real_t nZ0Z0 = ions->GetNZ0Z0(ir);
         real_t h = 1e-6*Zeff;
-        return Z0/nfree * (Z0 - nZ0Z0/nfree) * 
-            ( evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff+h)
-            - evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff-h) ) / (2*h);
+        const real_t dsigmaZ = (evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff+h)
+            - evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff-h)) / (2*h);
+        const real_t lnLT = lnLambdaEE->evaluateLnLambdaT(Tcold[ir],nfree);
+        const real_t sigma = evaluateBraamsElectricConductivity(ir,Tcold[ir],Zeff);
+        return Z0/nfree * ((Z0 - nZ0Z0/nfree)*dsigmaZ + 0.5*sigma/lnLT);
     } else 
         return 0;
 }
@@ -988,4 +1018,101 @@ void RunawayFluid::PrintTimings() {
  */
 void RunawayFluid::SaveTimings(SFile *sf, const std::string& path) {
     this->timeKeeper->SaveTimings(sf, path);
+}
+
+/**
+ * Conductivity of a Maxwellian bulk, separate from the kinetic tail.
+ * The reference is the existing thermal-log Braams table. Apply the ratio
+ * of two Maxwell-Juttner responses and optionally the finite-nu Redl fit.
+ */
+real_t RunawayFluid::evaluateThermalResponse(len_t ir) {
+    namespace TR = ThermalResponse;
+    const auto type=collSettingsForPc->collfreq_type;
+    const auto logMode=bulkLnLambda;
+    const bool constant=logMode==OptionConstants::COLLQTY_LNLAMBDA_CONSTANT;
+    const bool energy=logMode==OptionConstants::COLLQTY_LNLAMBDA_ENERGY_DEPENDENT;
+    const bool screened=type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED ||
+        type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED_WALKOWIAK;
+    const len_t nz=ions->GetNzs();
+    if (responseData.empty()) {
+        if (!screened && type!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_COMPLETELY_SCREENED)
+            throw DREAMException("Thermal response supports completely screened or partially screened ions.");
+        if (screened && collSettingsForPc->screened_diffusion!=OptionConstants::COLLQTY_SCREENED_DIFFUSION_MODE_MAXWELLIAN)
+            throw DREAMException("Partial screening in the thermal response requires Maxwellian diffusion.");
+        if (!constant && !energy && logMode!=OptionConstants::COLLQTY_LNLAMBDA_THERMAL)
+            throw DREAMException("Unsupported Coulomb log for the thermal response.");
+        responseData.assign(TR::size(nz),0.);
+        responseDensities.resize(nz);
+        responsePartials.resize(nr*(nz+2));
+        if (matchedResponse) {
+            representedConductivity.resize(nr);
+            representedPartials.resize(nr*(nz+2));
+            pitchSpectra.resize(nr);
+        }
+        for(int k=0;k<TR::M;k++) responseData[nz+k]=TR::energy(k);
+        for(len_t j=0;j<nz;j++) {
+            len_t iz,q;
+            ions->GetIonIndices(j,iz,q);
+            responseData[j]=q;
+            if (!screened || q==ions->GetZ(iz)) continue;
+            for(int k=0;k<TR::M;k++) {
+                const double p=std::sqrt(2*responseData[nz+k]/Constants::mc2inEV);
+                const double g=std::sqrt(1.+p*p);
+                TR::pitch(responseData.data(),nz,j)[k]=g*nuD->GetScreenedIncrement(iz,q,p,type);
+                TR::radial(responseData.data(),nz,j)[k]=.5*g*g*g*nuS->GetStoppingIncrement(
+                    iz,q,p,OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL
+                );
+            }
+        }
+    }
+    for(len_t j=0;j<nz;j++) {
+        len_t iz,q;
+        ions->GetIonIndices(j,iz,q);
+        responseDensities[j]=ions->GetIonDensity(ir,iz,q);
+    }
+    const double T=Tcold[ir], ne=ions->GetFreeElectronDensityFromQuasiNeutrality(ir), Z=ions->GetZeff(ir);
+    if (!(T>0 && T<=TR::maxTemperature() && ne>0 && Z>=1 && std::isfinite(ne) && std::isfinite(Z)))
+        throw DREAMException("Thermal response needs positive free density, Zeff >= 1 and 0 < T/(m_e c^2) <= 0.1.");
+    const double L=lnLambdaEE->evaluateLnLambdaT(T,ne);
+    const double L0=constant?lnLambdaEE->evaluateLnLambdaC(ir):L;
+    if (!(L>0 && L0>0)) throw DREAMException("Invalid thermal Coulomb logarithm.");
+    const double theta=T*Constants::ec/(Constants::me*Constants::c*Constants::c);
+    const double x=1./(1.+Z);
+    const double sigma=evaluateBraamsElectricConductivity(ir);
+    const double bar=gsl_interp2d_eval(gsl_cond,conductivityTmc2,conductivityX,conductivityBraams,theta,x,gsl_xacc,gsl_yacc);
+    const double dt=gsl_interp2d_eval_deriv_x(gsl_cond,conductivityTmc2,conductivityX,conductivityBraams,theta,x,gsl_xacc,gsl_yacc);
+    const double dx=gsl_interp2d_eval_deriv_y(gsl_cond,conductivityTmc2,conductivityX,conductivityBraams,theta,x,gsl_xacc,gsl_yacc);
+    TR::Reference ref{sigma,1.5-1./L+theta*dt/bar,.5/L,-1./Z-x*x*dx/bar,0.};
+    try {
+        if (cond_mode==OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL && !std::isinf(rGrid->GetR0())) {
+            const real_t *jtot=unknowns->GetUnknownData(id_jtot);
+            const double muI=Constants::mu0*TotalPlasmaCurrentFromJTot::EvaluateIpInsideR(ir,rGrid,jtot);
+            const double qR=std::abs(rGrid->SafetyFactorNormalized(ir,muI));
+            TR::redl(ref,T,ncold[ir],Z,1.-rGrid->GetEffPassFrac(ir),rGrid->GetR(ir)/rGrid->GetR0(),qR);
+        }
+        const TR::SpeedIntegrals speed(T);
+        TR::AtomicProjection atoms(speed,T,ne,screened,nz,responseDensities.data(),responseData.data());
+        if (matchedResponse) {
+            // The test-particle response must use the kinetic log even when
+            // the target bulk has an independent override.
+            if (pitchSpectra[ir].empty())
+                pitchSpectra[ir] = TR::angularSpectrum(rGrid,ir);
+            representedConductivity[ir] = TR::represented(
+                T,ncold[ir],ne,Z,L,lnLambdaEE->evaluateLnLambdaC(ir),collSettingsForPc->lnL_type,
+                atoms,pitchSpectra[ir],representedPartials.data()+ir*(nz+2)
+            );
+        }
+        return TR::evaluate(ref,T,ncold[ir],ne,Z,L,L0,constant,energy,atoms,
+            responsePartials.data()+ir*(nz+2));
+    } catch (const std::runtime_error &ex) {
+        throw DREAMException("Thermal response at radial cell %zu: %s",ir,ex.what());
+    }
+}
+
+real_t RunawayFluid::evaluatePartialContributionRepresented(len_t ir, len_t derivId, len_t n) const {
+    const len_t nz = ions->GetNzs(), offset = ir*(nz+2);
+    if (derivId == id_Tcold) return representedPartials.at(offset+nz);
+    if (derivId == id_ncold) return representedPartials.at(offset+nz+1);
+    if (derivId == id_ni && n < nz) return representedPartials.at(offset+n);
+    return 0;
 }

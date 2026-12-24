@@ -3,6 +3,7 @@
  */
 
 #include "DREAM/Settings/SimulationGenerator.hpp"
+#include "DREAM/DREAMException.hpp"
 
 using namespace DREAM;
 using namespace std;
@@ -24,6 +25,31 @@ void SimulationGenerator::ConstructRunawayFluid(FVM::Grid *g,
     OptionConstants::momentumgrid_type gridtype, 
     EquationSystem *eqsys, Settings *s
 ) {
+    const int_t bulkLog = s->GetInteger("eqsys/j_ohm/bulkLnLambda");
+    const auto mode = s->GetInteger("eqsys/j_ohm/conductivityMode");
+    const bool matched = s->GetInteger("eqsys/j_ohm/correctedConductivity")
+        == OptionConstants::CORRECTED_CONDUCTIVITY_RESPONSE;
+    if (matched) {
+        if (mode != OptionConstants::CONDUCTIVITY_MODE_RESPONSE &&
+            mode != OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL)
+            throw DREAMException("The response correction requires a RESPONSE target.");
+        if (s->GetInteger("eqsys/f_hot/mode") != OptionConstants::UQTY_DISTRIBUTION_MODE_NUMERICAL ||
+            !eqsys->HasHotTailGrid() || eqsys->GetHotTailGrid()->GetNp2(0) < 2 ||
+            eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+            s->GetInteger(MODNAME "/collfreq_mode") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL)
+            throw DREAMException("The response correction requires a pitch-resolved FULL p/xi hot grid.");
+        if (s->GetInteger(MODNAME "/bremsstrahlung_mode") != OptionConstants::EQTERM_BREMSSTRAHLUNG_MODE_NEGLECT)
+            throw DREAMException("The response correction does not include bremsstrahlung drag.");
+    }
+    if (bulkLog != 0) {
+        if (mode != OptionConstants::CONDUCTIVITY_MODE_RESPONSE &&
+            mode != OptionConstants::CONDUCTIVITY_MODE_RESPONSE_REDL)
+            throw DREAMException("A bulk Coulomb log requires a RESPONSE conductivity mode.");
+        if (bulkLog != OptionConstants::COLLQTY_LNLAMBDA_CONSTANT &&
+            bulkLog != OptionConstants::COLLQTY_LNLAMBDA_ENERGY_DEPENDENT &&
+            bulkLog != OptionConstants::COLLQTY_LNLAMBDA_THERMAL)
+            throw DREAMException("Unsupported bulk Coulomb logarithm.");
+    }
     struct CollisionQuantity::collqty_settings *cqsetForPc = new CollisionQuantity::collqty_settings;
     struct CollisionQuantity::collqty_settings *cqsetForEc = new CollisionQuantity::collqty_settings;
 
@@ -38,7 +64,7 @@ void SimulationGenerator::ConstructRunawayFluid(FVM::Grid *g,
     cqsetForPc->bremsstrahlung_mode = OptionConstants::EQTERM_BREMSSTRAHLUNG_MODE_NEGLECT;
     cqsetForEc->bremsstrahlung_mode = OptionConstants::EQTERM_BREMSSTRAHLUNG_MODE_STOPPING_POWER;
 
-    OptionConstants::conductivity_mode cond_mode      = (enum OptionConstants::conductivity_mode)    s->GetInteger("eqsys/j_ohm/conductivityMode");
+    const auto cond_mode = static_cast<OptionConstants::conductivity_mode>(mode);
     OptionConstants::eqterm_dreicer_mode dreicer_mode = (enum OptionConstants::eqterm_dreicer_mode)  s->GetInteger("eqsys/n_re/dreicer");
     OptionConstants::collqty_Eceff_mode Eceff_mode    = (enum OptionConstants::collqty_Eceff_mode)   s->GetInteger("eqsys/n_re/Eceff");
     OptionConstants::eqterm_avalanche_mode ava_mode   = (enum OptionConstants::eqterm_avalanche_mode)s->GetInteger("eqsys/n_re/avalanche");
@@ -73,7 +99,7 @@ void SimulationGenerator::ConstructRunawayFluid(FVM::Grid *g,
         g, unknowns, nuS, nuD, lnLEE, extrapolateDreicer, 
         lnLEI, ih, distRE, cqsetForPc, cqsetForEc,
         cond_mode,dreicer_mode,Eceff_mode,ava_mode,compton_mode,compton_photon_flux, 
-        integratedComptonSpectrum, C1_Compton, C2_Compton, C3_Compton
+        integratedComptonSpectrum, C1_Compton, C2_Compton, C3_Compton, bulkLog, matched
     );
     distRE->SetREFluid(REF);
     eqsys->SetAnalyticDists(distRE, distHT);
