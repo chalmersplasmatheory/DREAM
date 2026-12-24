@@ -15,6 +15,7 @@ from .Output.IonMetaData import IonMetaData
 from .Output.OtherQuantityHandler import OtherQuantityHandler
 from .Output.SolverLinear import SolverLinear
 from .Output.SolverNonLinear import SolverNonLinear
+from .Output.TimeStepperInfo import TimeStepperInfo
 from .Output.Timings import Timings
 
 from .Settings import Solver as SettingsSolver
@@ -44,6 +45,7 @@ class DREAMOutput:
         self.other = None
         self.settings = None
         self.solver = None
+        self.timestepper = None
         self.timings = None
 
         self.filename = None
@@ -156,6 +158,10 @@ class DREAMOutput:
         # Solver statistics
         if 'solver' in od:
             self.solver = self._getsolver(od['solver'], output=self)
+
+        # Information about the time steps (adaptive time stepper)
+        if 'timestepper' in od:
+            self.timestepper = TimeStepperInfo(od['timestepper'], output=self)
 
         # Timing information
         if 'timings' in od:
