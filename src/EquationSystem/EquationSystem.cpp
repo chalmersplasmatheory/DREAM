@@ -287,28 +287,31 @@ void EquationSystem::Solve() {
             // Post-process solution (should be done before saving any
             // time step)
             this->postProcessor->Process(tNext);
-
-            if (timestepper->IsSaveStep()) {
-                this->TimestepFinished();
-
-                // true = Really save the step (if it's false, we just
-                // indicate that we have taken another timestep). This
-                // should only be true for time steps which we want to
-                // push to the output file.
-                unknowns.SaveStep(tNext, true);
-                this->times.push_back(tNext);
-
-                otherQuantityHandler->StoreAll(tNext);
-            } else
-                unknowns.SaveStep(tNext, false);
-
-            timestepper->PrintProgress();
         } catch (DREAM::QuitException& ex) {
             // Rethrow quit exception
             throw ex;
         } catch (FVM::FVMException& ex) {
             timestepper->HandleException(ex);
+            continue;
         }
+
+        // A step which has been saved cannot be rolled back, so errors
+        // from here on are not handled by the time stepper
+        if (timestepper->IsSaveStep()) {
+            this->TimestepFinished();
+
+            // true = Really save the step (if it's false, we just
+            // indicate that we have taken another timestep). This
+            // should only be true for time steps which we want to
+            // push to the output file.
+            unknowns.SaveStep(tNext, true);
+            this->times.push_back(tNext);
+
+            otherQuantityHandler->StoreAll(tNext);
+        } else
+            unknowns.SaveStep(tNext, false);
+
+        timestepper->PrintProgress();
     }
 
     cout << endl;

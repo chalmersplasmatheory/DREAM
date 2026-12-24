@@ -10,12 +10,21 @@ namespace DREAM {
     private:
         // Final time, and the time step to use for the next interval
         real_t tMax, dt;
+        // Maximum and minimum allowed time step (0 = no limit)
+        real_t dtMax, dtMin;
+        // Minimum time between two saved time steps (0 = save all),
+        // and the time of the most recently saved step
+        real_t minSaveDt, lastSaveTime=0;
         // Time of the most recently accepted solution
         real_t tAccepted=0;
         // Start time of the solve currently being taken
         real_t currentTime=0;
-        // Length and end time of the current interval
-        real_t dtInterval=0, tIntervalEnd=0;
+        // Length, start and end time of the current interval
+        real_t dtInterval=0, tIntervalStart=0, tIntervalEnd=0;
+        // A final interval longer than the time step by at most this
+        // fraction is taken in one step (instead of a last step which is
+        // only a round-off error long)
+        const real_t FINAL_STEP_TOLERANCE=1e-6;
         len_t currentStep = 1;
 
         // List of non-trivial unknowns
@@ -31,21 +40,55 @@ namespace DREAM {
         // True if the most recent solve threw an exception (and the
         // solution has been rolled back to the last accepted step)
         bool solveFailed = false;
+        // True if the most recent attempt at the current interval was
+        // rejected (or threw), in which case the time step may not be
+        // increased when it is accepted
+        bool lastRejected = false;
+        // Set when the time stepper stops the simulation (a step of the
+        // minimum length was rejected), so that the exception is not
+        // handled as a solver failure
+        bool abortRun = false;
         // True before the first time step has been taken
         bool firstStep = true;
 
-        // The "step" stabilizer is an additional factor which can
-        // help in stabilizing the adaptive time step evolution
-        const bool INCLUDE_STEP_STABILIZER=false;
         // Maximum number of times the solver may throw an exception
         // before a step is accepted, without us rethrowing it
         const len_t MAX_STEPS_WITH_EXCEPTION=5;
         // Factor by which the time step is reduced when an exception
         // is caught.
         const real_t STEP_REDUCTION_AT_EXCEPTION=0.2;
+        // Safety factor applied to the estimated optimal time step
+        const real_t STEP_SAFETY_FACTOR=0.9;
+        // Maximum factors by which the time step may be increased and
+        // decreased in a single update
+        const real_t STEP_MAX_INCREASE=5.0;
+        const real_t STEP_MAX_DECREASE=0.2;
         // Order of the local truncation error of the time discretization
         // (backward Euler: error ~ dt^2)
         const real_t ERROR_ORDER=2.0;
+        // Exponents of the PI controller (times 1/ERROR_ORDER) for the error
+        // of the current and of the previous accepted step, and the smallest
+        // previous error used (Hairer & Wanner, Solving Ordinary
+        // Differential Equations II, Sec. IV.2)
+        const real_t PI_ALPHA=0.7, PI_BETA=0.4;
+        const real_t PI_MIN_ERROR=1e-4;
+
+        // Upper limit after a failure of the solver: the failed time step
+        // 'dtUpper' is kept as an upper limit, and the time step is only
+        // increased to the geometric mean of the last accepted time step and
+        // 'dtUpper' (or kept, if they are closer than UPPER_MIN_RATIO). The
+        // limit is kept fixed for UPPER_HOLD_STEPS accepted steps, then
+        // increased by UPPER_RELAXATION per accepted step, and forgotten
+        // after UPPER_MAX_STEPS accepted steps: each failure costs the
+        // maximum number of solver iterations.
+        const real_t UPPER_MIN_RATIO=1.5;
+        const len_t UPPER_HOLD_STEPS=20;
+        const real_t UPPER_RELAXATION=1.02;
+        const len_t UPPER_MAX_STEPS=100;
+        real_t dtUpper=0;           // 0 = no limit
+        len_t stepsSinceFailure=0;
+        // Length and error of the most recently accepted checked step
+        real_t dtLastAccepted=0, errLastAccepted=0;
 
         // Set to true if the most recently taken time step was
         // accepted (i.e. if the two half-steps + the full step
@@ -76,7 +119,7 @@ namespace DREAM {
         // Total length of progress bar (including percentage)
         const len_t PROGRESSBAR_LENGTH = 80;
 
-        len_t sol_size=0, sol_init_size=0;
+        len_t sol_size=0;
         // Initial solution (before taking the first half step)
         real_t *sol_init=nullptr;
         // Solution obtained by taking two half steps, each of size dt/2
@@ -84,19 +127,15 @@ namespace DREAM {
         // Solution obtained by taking a single step of size dt
         real_t *sol_full=nullptr;
 
-        // Maximum error in previous time step
-        real_t oldMaxErr = 1;
-
         // PRIVATE METHODS
         ts_stage AdvanceStage();
         ts_stage BeginInterval(bool forceCheck);
-        void AllocateSolutionFull(const len_t);
         void AllocateSolutions(const len_t);
         void CopySolution(real_t**);
-        void CopySolutionFull(real_t**);
-        void DeallocateSolutionFull();
         void DeallocateSolutions();
         void RestoreInitialSolution(const len_t, bool pushinit=true);
+        real_t LimitByUpperStep(const real_t);
+        void SetUpperStep(const real_t);
         bool ShouldCheckError();
         bool UpdateStep();
 
@@ -106,7 +145,8 @@ namespace DREAM {
         TimeStepperAdaptive(
             const real_t tMax, const real_t dt0, FVM::UnknownQuantityHandler*,
             EquationSystem*, std::vector<len_t>&, std::vector<UnknownQuantityEquation*>*,
-			ConvergenceChecker*, int_t checkEvery=0, bool verbose=false, bool constantStep=false
+			ConvergenceChecker*, int_t checkEvery=0, bool verbose=false, bool constantStep=false,
+			const real_t dtMax=0, const real_t dtMin=0, const real_t minSaveDt=0
         );
         ~TimeStepperAdaptive();
 
