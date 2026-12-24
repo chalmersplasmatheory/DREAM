@@ -389,6 +389,9 @@ void SimulationGenerator::ConstructEquation_f_prescribed(
 	);
 
 	op->AddTerm(new PrescribedKineticParameter(grid, data));
+	// The data interpolated to the grid is reused whenever the nearest time
+	// point is the first one, also when a retried step goes back to it
+	eqsys->AddNotRollbackSafe("prescribed distribution function");
     eqsys->SetOperator(id_f, id_f, op, "Prescribed");
 }
 

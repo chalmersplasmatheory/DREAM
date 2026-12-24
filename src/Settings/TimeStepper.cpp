@@ -158,6 +158,16 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
     if (dt == 0)
         dt = 1;
 
+	// The adaptive stepper retries time steps from an earlier solution, so
+	// models keeping state from one time step to the next must restore it
+	if (!eqsys->GetNotRollbackSafe().empty())
+		throw SettingsException(
+			MODULENAME ": The adaptive time stepper cannot yet be used with: %s. "
+			"These models keep state from one time step to the next which is "
+			"not restored when the stepper retries a time step.",
+			eqsys->GetNotRollbackSafe().c_str()
+		);
+
 	if (accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP &&
 		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS &&
 		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED)

@@ -19,6 +19,7 @@ namespace DREAM { class EquationSystem; class Simulation; }
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/Settings/Settings.hpp"
 #include "DREAM/Solver/Solver.hpp"
+#include "DREAM/StepStateHolder.hpp"
 #include "DREAM/TimeStepper/TimeStepper.hpp"
 #include "DREAM/UnknownQuantityEquation.hpp"
 #include "DREAM/Equations/SPIHandler.hpp"
@@ -80,6 +81,13 @@ namespace DREAM {
         OtherQuantityHandler *otherQuantityHandler=nullptr;
 
         std::string initializerFile;
+        // Models used in this equation system which keep state from one
+        // time step to the next that is not restored when a time step is
+        // retried (as the adaptive time stepper does)
+        std::string notRollbackSafe;
+        // Models which keep information for each time step (see
+        // StepStateHolder)
+        std::vector<StepStateHolder*> stepStateHolders;
         std::vector<std::string> initializerFileIgnore;
         int_t initializerFileIndex=-1;
 
@@ -123,6 +131,28 @@ namespace DREAM {
         PostProcessor *GetPostProcessor() { return this->postProcessor; }
         RunawayFluid *GetREFluid() { return this->REFluid; }
         SPIHandler *GetSPIHandler() { return this->SPI; }
+
+        /**
+         * Register a model which keeps state from one time step to the next
+         * that is not restored when a time step is retried. Such models
+         * cannot yet be used with the adaptive time stepper.
+         */
+        void AddNotRollbackSafe(const std::string &model) {
+            if (this->notRollbackSafe.find(model) != std::string::npos)
+                return;
+            if (!this->notRollbackSafe.empty())
+                this->notRollbackSafe += ", ";
+            this->notRollbackSafe += model;
+        }
+        const std::string &GetNotRollbackSafe() const { return this->notRollbackSafe; }
+
+        /**
+         * Register a model which keeps information for each time step,
+         * which the adaptive time stepper tells which step its kept
+         * solution comes from (see StepStateHolder).
+         */
+        void AddStepStateHolder(StepStateHolder *h) { this->stepStateHolders.push_back(h); }
+        const std::vector<StepStateHolder*> &GetStepStateHolders() const { return this->stepStateHolders; }
         BootstrapCurrent *GetBootstrap() { return this->bootstrap; }
         const MollerKernelHandler *GetMollerKernelHandler() { return this->mollerKH; }
         Settings *GetSettings() { return this->settings; }

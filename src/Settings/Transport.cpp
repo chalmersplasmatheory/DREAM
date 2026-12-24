@@ -263,6 +263,12 @@ void SimulationGenerator::ConstructEquation_D_I(
 		true	// Solved externally
 	);
 
+	// The coefficient is found from the previous iterations (labelled by
+	// the time at the end of the step only), and is solved externally, so
+	// that it is neither checked nor extrapolated by the adaptive time
+	// stepper
+	eqsys->AddNotRollbackSafe("frozen current mode");
+
 	real_t v = 0;
 	eqsys->SetInitialValue(eqsys->GetUnknownID(OptionConstants::UQTY_D_I), &v);
 }
@@ -458,6 +464,8 @@ bool SimulationGenerator::ConstructTransportTerm(
         if (heat) {
 			hasNonTrivialTransport = true;
 
+			// The on/off state of the transport is kept between time steps
+			eqsys->AddNotRollbackSafe("adaptive MHD-like transport");
 			HeatTransportRRAdaptiveMHDLike *hrr = new HeatTransportRRAdaptiveMHDLike(
 				grid, eqsys->GetUnknownHandler(),
 				grad_j_tot_max, gradient_normalized,
@@ -478,6 +486,8 @@ bool SimulationGenerator::ConstructTransportTerm(
 		} else if (!kinetic) {
 			hasNonTrivialTransport = true;
 
+			// The on/off state of the transport is kept between time steps
+			eqsys->AddNotRollbackSafe("adaptive MHD-like transport");
 			RunawayTransportRRAdaptiveMHDLike *rrr = new RunawayTransportRRAdaptiveMHDLike(
 				grid, eqsys->GetUnknownHandler(),
 				grad_j_tot_max, gradient_normalized,
