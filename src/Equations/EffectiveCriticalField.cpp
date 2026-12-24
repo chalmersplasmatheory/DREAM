@@ -280,8 +280,13 @@ real_t EffectiveCriticalField::FindUExtremumAtE(real_t Eterm, void *par){
 
     // If the extremum is at a larger momentum than p_upper_threshold (or doesn't exist at all), 
     // we will define Eceff as the value where U(p_upper_threshold) = 0. 
-    if(p_ex_up > p_upper_threshold)
+    if(p_ex_up > p_upper_threshold){
+        // Start the next search from the threshold too, rather than from the
+        // momentum of an earlier minimization (for another field, or in
+        // another radial cell)
+        params->p_optimum = p_upper_threshold;
         return UAtPFunc(p_upper_threshold,params);
+    }
 
     gsl_min_fminimizer_set_with_values(
         gsl_fmin, &F, 
