@@ -150,6 +150,26 @@ const real_t ConvergenceChecker::GetErrorScale(const len_t uqty) {
 }
 
 /**
+ * Returns the absolute tolerance of the specified unknown quantity.
+ *
+ * uqty: ID of unknown quantity to get the tolerance for.
+ */
+real_t ConvergenceChecker::GetAbsoluteTolerance(const len_t uqty) const {
+    auto it = this->absTols.find(uqty);
+    return (it == this->absTols.end() ? 0 : it->second);
+}
+
+/**
+ * Returns the relative tolerance of the specified unknown quantity.
+ *
+ * uqty: ID of unknown quantity to get the tolerance for.
+ */
+real_t ConvergenceChecker::GetRelativeTolerance(const len_t uqty) const {
+    auto it = this->relTols.find(uqty);
+    return (it == this->relTols.end() ? 0 : it->second);
+}
+
+/**
  * Check if the solution is converged. This method returns true if, for
  * every non-trivial unknown quantity,
  *
