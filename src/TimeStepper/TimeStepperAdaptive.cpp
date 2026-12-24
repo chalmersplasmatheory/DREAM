@@ -83,16 +83,19 @@ using namespace std;
  * accept:       Solution to keep after an accepted checked step: that of
  *               the full step, that of the two half steps, or the
  *               extrapolation of the two.
+ * saveStepInfo: If true, the intervals taken (time step, outcome, largest
+ *               error and what set the next time step) are written to the
+ *               output.
  */
 TimeStepperAdaptive::TimeStepperAdaptive(
     const real_t tMax, const real_t dt0, FVM::UnknownQuantityHandler *uqh,
     EquationSystem *eqsys, vector<len_t>& nontrivials, vector<UnknownQuantityEquation*> *eqns,
 	ConvergenceChecker *cc, int_t checkEvery, bool verbose, bool constantStep,
 	const real_t dtMax, const real_t dtMin, const real_t minSaveDt,
-	enum OptionConstants::timestepper_adaptive_accept accept
+	enum OptionConstants::timestepper_adaptive_accept accept, bool saveStepInfo
 ) : TimeStepper(uqh, eqsys), tMax(tMax), dt(dt0), dtMax(dtMax), dtMin(dtMin),
   minSaveDt(minSaveDt), accept(accept),
-  nontrivials(nontrivials), checkEvery(checkEvery), verbose(verbose),
+  nontrivials(nontrivials), checkEvery(checkEvery), saveStepInfo(saveStepInfo), verbose(verbose),
   constantStep(constantStep) {
     
     if (dtMax > 0 && dtMin > dtMax)
@@ -244,6 +247,7 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::BeginInterval(bool forceCheck
 
     this->currentTime = this->tAccepted;
     this->unknowns->SaveStep(this->tAccepted, false);
+    this->intervalRecorded = false;
 
     if (forceCheck || ShouldCheckError()) {
         this->stepsSinceCheck = 0;
@@ -391,6 +395,7 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
     // accepted step?
     if (this->nExceptions >= MAX_STEPS_WITH_EXCEPTION) {
         DREAM::IO::PrintError("TimeStepper: Caught exception for the last time. Rethrowing...");
+        RecordFailure(LIMIT_NONE);
         throw ex;
     }
 
@@ -438,13 +443,18 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
             "TimeStepper: Exception caught with the minimum time step (%e). Rethrowing...",
             this->dtMin
         );
+        RecordFailure(LIMIT_DTMIN);
         throw ex;
     }
     this->dt = max(this->dtInterval*STEP_REDUCTION_AT_EXCEPTION, this->dtMin);
+    const step_limit failureLimit =
+        (this->dt > this->dtInterval*STEP_REDUCTION_AT_EXCEPTION) ? LIMIT_DTMIN : LIMIT_FAILURE;
 
     // The solver may fail again if the time step is increased back to
     // the same length
     SetUpperStep(this->dtInterval);
+
+    RecordFailure(failureLimit);
 
     if (this->verbose) {
         DREAM::IO::PrintInfo("Caught exception. Reducing time step to %e", this->dt);
@@ -575,8 +585,11 @@ void TimeStepperAdaptive::ValidateStep() {
                     );
             }
         }
-    } else
+    } else {
         this->stepSucceeded = (this->currentStage == STAGE_NORMAL);
+        if (this->stepSucceeded)
+            RecordInterval(OUTCOME_UNCHECKED);
+    }
 
     // The exception counter is only reset once a step has been
     // accepted, so that the retry budget covers the whole interval
@@ -845,9 +858,11 @@ bool TimeStepperAdaptive::UpdateStep() {
     }
 
     real_t dt;
+    step_limit limit = LIMIT_ERROR;
     if (this->constantStep) {      // "debug" mode
         dt = this->dt;
         converged = true;
+        limit = LIMIT_CONSTANT;
     } else {
         // PI controller: after an accepted step, the error of the previous
         // accepted step is also used, which damps the changes of the time
@@ -875,7 +890,13 @@ bool TimeStepperAdaptive::UpdateStep() {
 
         // Do not increase the time step directly after a rejected step
         const real_t facMax = this->lastRejected ? 1.0 : STEP_MAX_INCREASE;
-        fac = min(facMax, max(STEP_MAX_DECREASE, fac));
+        if (fac >= facMax) {
+            fac = facMax;
+            limit = (this->lastRejected ? LIMIT_NO_INCREASE : LIMIT_MAX_INCREASE);
+        } else if (fac <= STEP_MAX_DECREASE) {
+            fac = STEP_MAX_DECREASE;
+            limit = LIMIT_MAX_DECREASE;
+        }
 
         dt = fac * this->dtInterval;
 
@@ -891,15 +912,29 @@ bool TimeStepperAdaptive::UpdateStep() {
             this->errLastAccepted = maxErr;
         }
 
+        const real_t dtUnlimited = dt;
         dt = LimitByUpperStep(dt);
+        if (dt < dtUnlimited)
+            limit = LIMIT_UPPER;
 
-        if (this->dtMax > 0 && dt > this->dtMax)
+        if (this->dtMax > 0 && dt > this->dtMax) {
             dt = this->dtMax;
+            limit = LIMIT_DTMAX;
+        }
 
         // ('dt' is still the time step of this interval, which may have
         // been shortened to reach the final time)
         if (!converged && this->dt <= this->dtMin) {
             this->abortRun = true;
+            if (this->saveStepInfo) {
+                int32_t ir = -1, multiple = -1;
+                if (maxErr > 0)
+                    LocateLargestChange(maxErri, ir, multiple);
+                RecordInterval(
+                    OUTCOME_REJECTED, maxErr, (maxErr > 0 ? (int32_t)maxErri : -1),
+                    ir, multiple, LIMIT_DTMIN
+                );
+            }
             throw TimeStepperException(
                 "The time step error is too large with the minimum "
                 "time step (%e) at t = %e.",
@@ -907,8 +942,10 @@ bool TimeStepperAdaptive::UpdateStep() {
             );
         }
 
-        if (dt < this->dtMin)
+        if (dt < this->dtMin) {
             dt = this->dtMin;
+            limit = LIMIT_DTMIN;
+        }
     }
 
     if (this->verbose) {
@@ -926,6 +963,149 @@ bool TimeStepperAdaptive::UpdateStep() {
     this->lastRejected = !converged;
     this->dt = dt;
 
+    if (this->saveStepInfo) {
+        int32_t ir = -1, multiple = -1, unknown = -1;
+        if (maxErr > 0) {
+            unknown = (int32_t)maxErri;
+            LocateLargestChange(maxErri, ir, multiple);
+        }
+        RecordInterval(
+            converged ? OUTCOME_ACCEPTED : OUTCOME_REJECTED,
+            maxErr, unknown, ir, multiple, limit
+        );
+    }
+
     return converged;
+}
+
+/**
+ * Find the element of the given non-trivial unknown which differs the
+ * most between the solutions of the two half steps and of the full step,
+ * i.e. which contributes the most to its error estimate.
+ *
+ * iNontrivial: Index of the unknown among the non-trivial unknowns.
+ * ir:          On return, the radial index of the element.
+ * multiple:    On return, the multiple of the element (e.g. the ion
+ *              charge state for the ion densities; 0 for unknowns with a
+ *              single multiple).
+ */
+void TimeStepperAdaptive::LocateLargestChange(
+    const len_t iNontrivial, int32_t &ir, int32_t &multiple
+) {
+    len_t offset = 0;
+    for (len_t i = 0; i < iNontrivial; i++)
+        offset += this->unknowns->GetUnknown(this->nontrivials[i])->NumberOfElements();
+
+    FVM::UnknownQuantity *uq = this->unknowns->GetUnknown(this->nontrivials[iNontrivial]);
+    const len_t N = uq->NumberOfElements();
+
+    len_t imax = 0;
+    real_t dmax = -1;
+    for (len_t i = 0; i < N; i++) {
+        const real_t d = std::abs(this->sol_full[offset+i] - this->sol_half[offset+i]);
+        if (d > dmax) {
+            dmax = d;
+            imax = i;
+        }
+    }
+
+    // Elements are ordered by multiple, then by cell; the cells of each
+    // radius are those of its momentum grid (one cell for fluid unknowns)
+    FVM::Grid *grid = uq->GetGrid();
+    const len_t nCells = grid->GetNCells();
+    multiple = (int32_t)(imax / nCells);
+
+    // Scalar unknowns have no radius
+    if (grid == this->eqsys->GetScalarGrid()) {
+        ir = -1;
+        return;
+    }
+
+    len_t cell = imax % nCells;
+    len_t i = 0;
+    for (; i < grid->GetNr(); i++) {
+        const len_t n = grid->GetMomentumGrid(i)->GetNCells();
+        if (cell < n)
+            break;
+        cell -= n;
+    }
+    ir = (int32_t)i;
+}
+
+/**
+ * Add the current interval to the record of intervals taken (if
+ * enabled). The time step chosen for the next interval is 'dt'.
+ */
+void TimeStepperAdaptive::RecordInterval(
+    const step_outcome outcome, const real_t error, const int32_t unknown,
+    const int32_t ir, const int32_t multiple, const step_limit limit
+) {
+    if (!this->saveStepInfo)
+        return;
+
+    this->info_t.push_back(this->tIntervalStart);
+    this->info_dt.push_back(this->dtInterval);
+    this->info_dtNext.push_back(this->dt);
+    this->info_error.push_back(error);
+    this->info_outcome.push_back((int32_t)outcome);
+    this->info_unknown.push_back(unknown);
+    this->info_ir.push_back(ir);
+    this->info_multiple.push_back(multiple);
+    this->info_limit.push_back((int32_t)limit);
+
+    this->intervalRecorded = true;
+}
+
+/**
+ * Record that the solver failed (an exception was thrown) in the current
+ * interval. If the interval has already been recorded (e.g. as accepted,
+ * when the exception came from the post-processing), that record is
+ * updated instead of adding a new one; a rejected interval is still
+ * recorded as rejected. The time step chosen for the next interval is 'dt'.
+ */
+void TimeStepperAdaptive::RecordFailure(const step_limit limit) {
+    if (!this->saveStepInfo)
+        return;
+
+    if (this->intervalRecorded && !this->info_t.empty()) {
+        if (this->info_outcome.back() != (int32_t)OUTCOME_REJECTED)
+            this->info_outcome.back() = (int32_t)OUTCOME_FAILED;
+        this->info_dtNext.back() = this->dt;
+        this->info_limit.back() = (int32_t)limit;
+    } else
+        RecordInterval(OUTCOME_FAILED, -1, -1, -1, -1, limit);
+}
+
+/**
+ * Write the record of the intervals taken to the output (if enabled).
+ *
+ * sf:   SFile object to write to.
+ * name: Name of the group to write the data to.
+ */
+void TimeStepperAdaptive::SaveData(SFile *sf, const string& name) {
+    if (!this->saveStepInfo)
+        return;
+
+    sf->CreateStruct(name);
+
+    // Names of the non-trivial unknowns, indexed by 'unknown'
+    string nontriv;
+    for (len_t id : this->nontrivials)
+        nontriv += this->unknowns->GetUnknown(id)->GetName() + ";";
+    sf->WriteString(name + "/nontrivials", nontriv);
+
+    const len_t n = this->info_t.size();
+    if (n == 0)
+        return;
+
+    sf->WriteList(name + "/t", this->info_t.data(), n);
+    sf->WriteList(name + "/dt", this->info_dt.data(), n);
+    sf->WriteList(name + "/dt_next", this->info_dtNext.data(), n);
+    sf->WriteList(name + "/error", this->info_error.data(), n);
+    sf->WriteList(name + "/outcome", this->info_outcome.data(), n);
+    sf->WriteList(name + "/unknown", this->info_unknown.data(), n);
+    sf->WriteList(name + "/ir", this->info_ir.data(), n);
+    sf->WriteList(name + "/multiple", this->info_multiple.data(), n);
+    sf->WriteList(name + "/limit", this->info_limit.data(), n);
 }
 

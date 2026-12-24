@@ -3,7 +3,9 @@
 
 namespace DREAM { class EquationSystem; class TimeStepper; }
 
+#include <string>
 #include <vector>
+#include <softlib/SFile.h>
 #include "DREAM/Solver/Solver.hpp"
 #include "FVM/FVMException.hpp"
 #include "FVM/UnknownQuantityHandler.hpp"
@@ -39,6 +41,9 @@ namespace DREAM {
         virtual real_t NextTime() = 0;
         virtual void PrintProgress() = 0;
         virtual void ValidateStep() = 0;
+
+        // Write information about the time steps taken to the output
+        virtual void SaveData(SFile*, const std::string&) {}
 
         bool PythonIsTerminate();
 

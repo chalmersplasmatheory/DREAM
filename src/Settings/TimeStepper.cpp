@@ -34,6 +34,7 @@ void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
 	s->DefineSetting(MODULENAME "/minsavedt", "Minimum time required to elapse between time steps to save in the adaptive and ionization time steppers (0 = save every step).", (real_t)0);
     s->DefineSetting(MODULENAME "/nsavesteps", "Number of time steps to save to output (downsampling)", (int_t)0);
     s->DefineSetting(MODULENAME "/nt", "Number of time steps to take", (int_t)0);
+	s->DefineSetting(MODULENAME "/saveinfo", "Adaptive time stepper: if true, saves the time step, outcome, largest error and the limiting quantity of every interval to the output.", (bool)true);
 	s->DefineSetting(MODULENAME "/safetyfactor", "Safety factor to use when automatically determining the baseline timestep for the adaptive ionization time stepper.", (real_t)50);
     s->DefineSetting(MODULENAME "/tmax", "Maximum simulation time", (real_t)0.0);
 	s->DefineSetting(MODULENAME "/alpha", "Scaling factor for the ionization time. If not zero, timesteps are updated as: dt = min(dtmax, alpha * t_ioniz)", (real_t)0.0);
@@ -150,6 +151,7 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
 	real_t dtmax = s->GetReal(MODULENAME "/dtmax");
 	real_t dtmin = s->GetReal(MODULENAME "/dtmin");
 	real_t minSaveDt = s->GetReal(MODULENAME "/minsavedt");
+	bool saveInfo = s->GetBool(MODULENAME "/saveinfo");
 	enum OptionConstants::timestepper_adaptive_accept accept =
 		(enum OptionConstants::timestepper_adaptive_accept)s->GetInteger(MODULENAME "/accept");
 
@@ -277,7 +279,7 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
 
     return new TimeStepperAdaptive(
 		tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose,
-		conststep, dtmax, dtmin, minSaveDt, accept
+		conststep, dtmax, dtmin, minSaveDt, accept, saveInfo
 	);
 }
 

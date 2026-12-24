@@ -45,6 +45,9 @@ void OutputGenerator::Save(bool current) {
     // Save solver statistics
     this->SaveSolverData("solver");
 
+    // Save information about the time steps (if any)
+    this->SaveTimeStepperData("timestepper");
+
     // Save timing information
     this->SaveTimings("timings");
 
