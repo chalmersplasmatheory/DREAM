@@ -13,6 +13,11 @@ TYPE_CONSTANT = 1
 TYPE_ADAPTIVE = 2
 TYPE_IONIZATION = 3
 
+# Solution kept after a checked step of the adaptive time stepper
+ACCEPT_FULL_STEP = 1
+ACCEPT_HALF_STEPS = 2
+ACCEPT_EXTRAPOLATED = 3
+
 
 class TimeStepper:
 
@@ -43,6 +48,7 @@ class TimeStepper:
 
         self.dtmax = None
         self.dtmin = None
+        self.accept = ACCEPT_EXTRAPOLATED
         self.automaticstep = None
         self.safetyfactor = None
         self.alpha = 0
@@ -67,6 +73,11 @@ class TimeStepper:
 
 
     def setConstantStep(self, constantstep):
+        """
+        Override the error-based adaptive time stepper and keep the time step
+        constant (for debugging). The steps are then the same as with the
+        constant time stepper only with ``setAccept(ACCEPT_FULL_STEP)``.
+        """
         self.constantstep = bool(constantstep)
 
 
@@ -81,6 +92,20 @@ class TimeStepper:
             raise DREAMException("TimeStepper: 'dt' may not be set alongside 'nt'.")
 
         self.dt = float(scal(dt))
+
+
+    def setAccept(self, accept):
+        """
+        Sets which solution the error-based adaptive time stepper keeps after
+        a checked step: that of the single full step (``ACCEPT_FULL_STEP``),
+        that of the two half steps (``ACCEPT_HALF_STEPS``), which is more
+        accurate at no extra cost, or the extrapolation of the two
+        (``ACCEPT_EXTRAPOLATED``, default), which is second order.
+        """
+        if accept not in [ACCEPT_FULL_STEP, ACCEPT_HALF_STEPS, ACCEPT_EXTRAPOLATED]:
+            raise DREAMException("TimeStepper: Invalid value assigned to 'accept': {}".format(accept))
+
+        self.accept = int(accept)
 
 
     def setDtMax(self, dtmax):
@@ -211,6 +236,7 @@ class TimeStepper:
         self.type = int(scal(data['type']))
         self.tmax = float(scal(data['tmax']))
 
+        if 'accept' in data: self.accept = int(scal(data['accept']))
         if 'automaticstep' in data: self.automaticstep = float(scal(data['automaticstep']))
         if 'checkevery' in data: self.checkevery = int(scal(data['checkevery']))
         if 'constantstep' in data: self.constantstep = bool(scal(data['constantstep']))
@@ -253,6 +279,7 @@ class TimeStepper:
         elif self.type == TYPE_ADAPTIVE:
             data['checkevery'] = self.checkevery
             data['constantstep'] = self.constantstep
+            data['accept'] = self.accept
             if self.dtmax is not None: data['dtmax'] = self.dtmax
             if self.dtmin is not None: data['dtmin'] = self.dtmin
             data['minsavedt'] = self.minsavedt
@@ -309,6 +336,8 @@ class TimeStepper:
                 raise DREAMException("TimeStepper adaptive: 'dtmin' must not be larger than 'dtmax'.")
             elif self.minsavedt < 0:
                 raise DREAMException("TimeStepper adaptive: 'minsavedt' must be non-negative.")
+            elif self.accept not in [ACCEPT_FULL_STEP, ACCEPT_HALF_STEPS, ACCEPT_EXTRAPOLATED]:
+                raise DREAMException("TimeStepper adaptive: Invalid value assigned to 'accept': {}".format(self.accept))
             self.tolerance.verifySettings()
         elif self.type == TYPE_IONIZATION:
             if self.tmax is None or self.tmax <= 0:

@@ -52,6 +52,7 @@
 #include <iostream>
 #include <vector>
 #include "DREAM/IO.hpp"
+#include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/TimeStepper/TimeStepperAdaptive.hpp"
 
 
@@ -79,14 +80,18 @@ using namespace std;
  * minSaveDt:    Minimum time between two time steps saved to the output
  *               (0 = save every accepted step). The final step is always
  *               saved.
+ * accept:       Solution to keep after an accepted checked step: that of
+ *               the full step, that of the two half steps, or the
+ *               extrapolation of the two.
  */
 TimeStepperAdaptive::TimeStepperAdaptive(
     const real_t tMax, const real_t dt0, FVM::UnknownQuantityHandler *uqh,
     EquationSystem *eqsys, vector<len_t>& nontrivials, vector<UnknownQuantityEquation*> *eqns,
 	ConvergenceChecker *cc, int_t checkEvery, bool verbose, bool constantStep,
-	const real_t dtMax, const real_t dtMin, const real_t minSaveDt
+	const real_t dtMax, const real_t dtMin, const real_t minSaveDt,
+	enum OptionConstants::timestepper_adaptive_accept accept
 ) : TimeStepper(uqh, eqsys), tMax(tMax), dt(dt0), dtMax(dtMax), dtMin(dtMin),
-  minSaveDt(minSaveDt),
+  minSaveDt(minSaveDt), accept(accept),
   nontrivials(nontrivials), checkEvery(checkEvery), verbose(verbose),
   constantStep(constantStep) {
     
@@ -97,6 +102,20 @@ TimeStepperAdaptive::TimeStepperAdaptive(
         );
 
     this->stepsSinceCheck = checkEvery;
+
+    // Unknowns which must remain positive when extrapolating
+    const char *nonNegative[] = {
+        OptionConstants::UQTY_T_COLD, OptionConstants::UQTY_W_COLD,
+        OptionConstants::UQTY_N_COLD, OptionConstants::UQTY_N_TOT,
+        OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_N_RE,
+        OptionConstants::UQTY_ION_SPECIES, OptionConstants::UQTY_WI_ENER,
+        OptionConstants::UQTY_NI_DENS, OptionConstants::UQTY_F_HOT,
+        OptionConstants::UQTY_F_RE
+    };
+    for (const char *name : nonNegative)
+        if (uqh->HasUnknown(name))
+            this->nonNegativeUnknowns.push_back(uqh->GetUnknownID(name));
+    SetNonNegativeBlocks(eqsys);
 
     if (cc == nullptr) {
         const real_t RELTOL = 1e-6;
@@ -164,6 +183,7 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
                 // Get solution due to two half steps
                 CopySolution(&this->sol_half);
                 RestoreInitialSolution(3);
+                StartFullStepFromHalfSteps();
                 this->currentTime = this->tAccepted;
                 break;
 
@@ -248,6 +268,7 @@ void TimeStepperAdaptive::AllocateSolutions(const len_t size) {
     this->sol_init = new real_t[size];
     this->sol_half = new real_t[size];
     this->sol_full = new real_t[size];
+    this->keepHalf = new bool[size];
 }
 
 /**
@@ -260,6 +281,43 @@ void TimeStepperAdaptive::DeallocateSolutions() {
         delete [] this->sol_half;
     if (this->sol_full != nullptr)
         delete [] this->sol_full;
+    if (this->keepHalf != nullptr)
+        delete [] this->keepHalf;
+}
+
+/**
+ * Set the blocks of the non-negative unknowns within which the largest
+ * element sets the scale of EXTRAPOLATION_FLOOR: one block per ion species
+ * for the ion densities (all charge states at all radii) and for the ion
+ * densities and energies summed over charge states, and the whole unknown
+ * otherwise. The scale of trace impurities is then their own density, and
+ * not that of the main species.
+ */
+void TimeStepperAdaptive::SetNonNegativeBlocks(EquationSystem *eqsys) {
+    IonHandler *ih = eqsys->GetIonHandler();
+
+    for (len_t id : this->nonNegativeUnknowns) {
+        const string name = this->unknowns->GetUnknown(id)->GetName();
+        const len_t N = this->unknowns->GetUnknown(id)->NumberOfElements();
+        vector<len_t> blocks;
+
+        if (ih != nullptr && ih->GetNZ() > 0 && (
+            name == OptionConstants::UQTY_ION_SPECIES ||
+            name == OptionConstants::UQTY_NI_DENS ||
+            name == OptionConstants::UQTY_WI_ENER
+        )) {
+            const len_t nZ = ih->GetNZ();
+            // n_i holds all charge states, N_i and W_i one value per species
+            const bool chargeStates = (name == OptionConstants::UQTY_ION_SPECIES);
+            const len_t nStates = chargeStates ? ih->GetNzs() : nZ;
+            const len_t nr = N / nStates;
+            for (len_t iZ = 0; iZ < nZ; iZ++)
+                blocks.push_back((chargeStates ? (ih->GetZ(iZ)+1) : 1) * nr);
+        } else
+            blocks.push_back(N);
+
+        this->nonNegativeBlocks.push_back(blocks);
+    }
 }
 
 /**
@@ -475,6 +533,26 @@ void TimeStepperAdaptive::PrintProgress() {
 void TimeStepperAdaptive::ValidateStep() {
     if (this->currentStage == STAGE_FULL) {
         this->stepSucceeded = UpdateStep();
+
+        if (this->stepSucceeded) {
+            if (this->accept == OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS)
+                AcceptSolution(this->sol_half);
+            else if (this->accept == OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED) {
+                // sol_init is only used during rollbacks, and can hold
+                // the extrapolated solution here
+                const real_t theta = ExtrapolationFactor();
+                for (len_t i = 0; i < this->sol_size; i++)
+                    this->sol_init[i] = this->keepHalf[i] ? this->sol_half[i] :
+                        (this->sol_half[i] + theta*(this->sol_half[i] - this->sol_full[i]));
+
+                AcceptSolution(this->sol_init);
+
+                if (this->verbose)
+                    DREAM::IO::PrintInfo(
+                        "[TimeStepper] extrapolation factor:  %.6e", theta
+                    );
+            }
+        }
     } else
         this->stepSucceeded = (this->currentStage == STAGE_NORMAL);
 
@@ -510,6 +588,122 @@ void TimeStepperAdaptive::RestoreInitialSolution(const len_t nSteps, bool pushin
     // Save current "initial" step
     if (pushinit)
         this->unknowns->SaveStep(this->tAccepted, false);
+}
+
+/**
+ * Start the Newton iterations of the full step from the solution after
+ * the two half steps, which ends at the same time and is a much closer
+ * estimate of the solution than the solution the step starts from. This
+ * saves Newton iterations, and the converged solution is the same to
+ * within the tolerance of the solver. The solution the step starts from
+ * is kept in the history of the unknowns. The linearly implicit solver
+ * linearizes the equations around the current values of the unknowns,
+ * so that its solution would change, and it is left unchanged.
+ */
+void TimeStepperAdaptive::StartFullStepFromHalfSteps() {
+    if (dynamic_cast<SolverNonLinear*>(this->solver) == nullptr)
+        return;
+
+    this->unknowns->Store(this->nontrivials, this->sol_half, false);
+    this->solver->SetInitialGuess(this->sol_half);
+}
+
+/**
+ * Replace the solution of the most recent (full) step by the
+ * given solution of the non-trivial unknowns. This is done before
+ * the step is post-processed and saved, so that the given solution
+ * is the one saved and continued from. The equation terms and the
+ * quantities derived from the unknowns (collision quantities, runaway
+ * rates, ...) are then rebuilt for this solution, as in an iteration
+ * of the solver at the end of the interval: terms which keep a value
+ * from the end of each step for the next one (e.g. the critical
+ * momentum of the analytic hot-tail source) would otherwise keep the
+ * value of the full step, and the quantities saved under 'other'
+ * would correspond to the full step.
+ *
+ * sol: Solution vector (non-trivial unknowns) to accept.
+ */
+void TimeStepperAdaptive::AcceptSolution(const real_t *sol) {
+    // Mark the unknowns as changed, so that cached quantities
+    // depending on them are rebuilt
+    this->unknowns->Store(this->nontrivials, sol, false);
+    // The non-linear solver keeps its own copy of the solution,
+    // which is the starting point of the next step
+    this->solver->SetInitialGuess(sol);
+    // Evaluate the terms with the kept solution, so that the saved
+    // quantities which they evaluate belong to it
+    this->solver->EvaluateAtSolution(this->tIntervalEnd, this->dtInterval);
+}
+
+/**
+ * Returns the factor 'theta' in [0, 1] of the extrapolated solution
+ *
+ *   y = y_half + theta*(y_half - y_full),
+ *
+ * where theta = 1 gives the second-order (Richardson) extrapolation of
+ * the solutions after two half steps (y_half) and one full step (y_full).
+ * A single factor is used for all unknowns, so that linear relations
+ * between the unknowns (e.g. particle conservation) are kept. It is the
+ * largest factor for which every element of the unknowns which must
+ * remain positive keeps at least EXTRAPOLATION_THRESHOLD of its value
+ * in y_half, and no element of these decreases if it is already zero or
+ * negative in y_half. The extrapolation therefore never makes these
+ * unknowns negative.
+ *
+ * Elements of these unknowns which are smaller than EXTRAPOLATION_FLOOR
+ * times the largest element of their block (see SetNonNegativeBlocks())
+ * do not limit the factor, and keep their value in y_half (they are
+ * marked in 'keepHalf'). Such elements (e.g. trace charge states, or the
+ * far tail of a distribution function) would otherwise often limit the
+ * factor to theta = 0 (the solution after the two half steps). Linear
+ * relations then hold only to within the changes of these elements.
+ */
+real_t TimeStepperAdaptive::ExtrapolationFactor() {
+    for (len_t i = 0; i < this->sol_size; i++)
+        this->keepHalf[i] = false;
+
+    real_t theta = 1;
+    len_t offset = 0;
+
+    for (len_t id : this->nontrivials) {
+        const len_t N = this->unknowns->GetUnknown(id)->NumberOfElements();
+
+        const vector<len_t> *blocks = nullptr;
+        for (len_t k = 0; k < this->nonNegativeUnknowns.size(); k++)
+            if (id == this->nonNegativeUnknowns[k])
+                blocks = &this->nonNegativeBlocks[k];
+
+        if (blocks != nullptr) {
+            len_t i0 = offset;
+            for (len_t nb : *blocks) {
+                real_t ymax = 0;
+                for (len_t i = i0; i < i0+nb; i++)
+                    ymax = max(ymax, std::abs(this->sol_half[i]));
+
+                for (len_t i = i0; i < i0+nb; i++) {
+                    const real_t yh = this->sol_half[i];
+                    if (std::abs(yh) <= EXTRAPOLATION_FLOOR*ymax) {
+                        this->keepHalf[i] = true;
+                        continue;
+                    }
+
+                    // Allowed decrease below y_half (none for elements
+                    // which are already zero or negative)
+                    const real_t d = yh - this->sol_full[i];
+                    const real_t allowed =
+                        (1-EXTRAPOLATION_THRESHOLD)*max(yh, (real_t)0);
+                    if (-d > allowed)
+                        theta = min(theta, allowed / (-d));
+                }
+
+                i0 += nb;
+            }
+        }
+
+        offset += N;
+    }
+
+    return theta;
 }
 
 /**

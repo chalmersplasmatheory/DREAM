@@ -17,6 +17,8 @@ namespace DREAM {
         FVM::BlockMatrix* matrix = nullptr;
         // Vector to store source terms in
         Vec petsc_S;
+        // Work vector for 'EvaluateAtSolution()'
+        real_t *Fsol = nullptr;
 
         real_t t, dt;
         len_t nTimeStep=0;
@@ -48,6 +50,7 @@ namespace DREAM {
 
         virtual void SetInitialGuess(const real_t*) override;
         virtual void Solve(const real_t, const real_t) override;
+        virtual void EvaluateAtSolution(const real_t, const real_t) override;
 
         virtual void PrintTimings() override;
         virtual void SaveTimings(SFile*, const std::string& path="") override;
