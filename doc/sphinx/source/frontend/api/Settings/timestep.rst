@@ -294,6 +294,31 @@ Here :math:`S=0.9` is a safety factor. In addition:
   removed after 100 accepted checks. If the solver fails more than 5 times
   before a step is accepted, the simulation stops.
 
+Time step information
+*********************
+By default, the adaptive time stepper saves information about every interval
+it takes to the output file, including rejected intervals and intervals where
+the solver failed: the start time and time step, the outcome, the largest
+error relative to its tolerance, the unknown with that error (with the radius
+and, e.g., the ion charge state of its element with the largest change), and
+what set the next time step. This shows which quantity, and so which process,
+limits the time step. It is written once at the end of the simulation, so it
+also includes the steps which are not saved because of
+``setMinSaveTimestep()``. It is turned off with
+
+.. code-block:: python
+
+   ds.timestep.setSaveInfo(False)
+
+In the output, it is available as ``do.timestepper`` (``timestepper`` in the
+interactive CLI ``py/cli/cli.py``), see :ref:`do-timestepperinfo`:
+
+.. code-block:: python
+
+   do.timestepper                 # Summary
+   do.timestepper.plot()          # Time step, rejected steps and error
+   do.timestepper.plot(x='logtime', tmax=1e-4)
+
 Ionization-based adaptive step length
 -------------------------------------
 Instabilities in DREAM primarily arise when the non-linear system of equations

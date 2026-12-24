@@ -18,6 +18,7 @@ DREAMOutput
    Output/ScalarQuantity
    Output/SPIShardRadii
    Output/SPIShardPositions
+   Output/TimeStepperInfo
    Output/UnknownQuantity
 
 The DREAM Python interface contains an elaborate set of classes for handling
