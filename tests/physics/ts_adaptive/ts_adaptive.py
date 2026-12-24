@@ -4,6 +4,15 @@
 # constant time stepper, as well as with the adaptive time stepper (but with a
 # constant time step). If the results are not exactly the same, this indicates
 # a problem with the adaptive time stepper.
+#
+# The error control of the adaptive time stepper is tested on the exponential
+# growth of a runaway avalanche, dn_re/dt = Gamma*n_re, with constant Gamma.
+# For backward Euler, the difference between one full step and two half steps
+# is (Gamma*dt)^2/4 relative to n_re, so each accepted step can be compared
+# with the tolerance.
+#
+# The diagnostics saved under 'other' must be evaluated for the solution which
+# is kept after a checked step, with both solvers.
 
 import h5py
 import matplotlib.pyplot as plt
@@ -19,6 +28,7 @@ import DREAM.Settings.Solver as Solver
 import DREAM.Settings.TimeStepper as TimeStepper
 import DREAM.Settings.Equations.HotElectronDistribution as FHot
 import DREAM.Settings.Equations.IonSpecies as Ions
+import DREAM.Settings.Equations.RunawayElectrons as Runaways
 
 
 def genSettings(adaptive=False):
@@ -51,6 +61,8 @@ def genSettings(adaptive=False):
         ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
         ds.timestep.setDt(tMax / Nt)
         ds.timestep.setConstantStep(True)
+        # The solution of the full step equals that of the constant stepper
+        ds.timestep.setAccept(TimeStepper.ACCEPT_FULL_STEP)
     else:
         ds.timestep.setType(TimeStepper.TYPE_CONSTANT)
         ds.timestep.setNt(Nt)
@@ -75,6 +87,241 @@ def genSettings(adaptive=False):
     ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
 
     return ds
+
+
+def genSettingsAvalanche(tMax, reltol, checkevery=0, dtmax=None, minsavedt=0, accept=TimeStepper.ACCEPT_FULL_STEP, E=1.0, solver=Solver.LINEAR_IMPLICIT):
+    """
+    Generate settings for an exponentially growing runaway density, with the
+    time step controlled by the error in n_re only.
+    """
+    ds = DREAM.DREAMSettings()
+
+    ds.collisions.collfreq_mode = Collisions.COLLFREQ_MODE_ULTRA_RELATIVISTIC
+
+    ds.radialgrid.setB0(5)
+    ds.radialgrid.setNr(1)
+    ds.radialgrid.setMinorRadius(0.5)
+    ds.radialgrid.setWallRadius(0.5)
+
+    ds.eqsys.E_field.setPrescribedData(E)
+    ds.eqsys.T_cold.setPrescribedData(10)
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=5e19)
+    ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_FLUID)
+    ds.eqsys.n_re.setInitialProfile(1e10)
+
+    ds.hottailgrid.setEnabled(False)
+    ds.runawaygrid.setEnabled(False)
+
+    ds.solver.setType(solver)
+    ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+
+    ds.other.include('fluid/GammaAva')
+
+    ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+    ds.timestep.setTmax(tMax)
+    ds.timestep.setDt(tMax / 100)
+    ds.timestep.setCheckInterval(checkevery)
+    if dtmax is not None:
+        ds.timestep.setDtMax(dtmax)
+    ds.timestep.setMinSaveTimestep(minsavedt)
+    ds.timestep.setAccept(accept)
+
+    # Only the error in n_re controls the time step
+    ds.timestep.tolerance.disable()
+    ds.timestep.tolerance.disable('j_re')
+    ds.timestep.tolerance.set('n_re', reltol=reltol)
+
+    return ds
+
+
+def runErrorControl(quiet=True):
+    """
+    Check that the adaptive time stepper reaches the final time, keeps the
+    error of each accepted step within the tolerance without taking needlessly
+    short steps, also reaches the final time with consistent steps when not
+    every step is checked ('checkevery'), and respects 'dtmax', 'minsavedt'
+    and 'accept'.
+    The extrapolated solution is checked on both growth and decay (where the
+    extrapolation is limited to keep n_re positive).
+    """
+    GAMMA_TMAX = 10     # Growth over the simulation, Gamma*tMax
+    RELTOL = 1e-3
+    success = True
+
+    # Gamma is constant, so take it from a short run
+    do = DREAM.runiface(genSettingsAvalanche(1e-3, RELTOL), quiet=quiet)
+    tMax = GAMMA_TMAX / do.other.fluid.GammaAva[0,0]
+
+    cases = [
+        ('checkevery=0', dict(checkevery=0)),
+        ('checkevery=2', dict(checkevery=2)),
+        ('dtmax', dict(checkevery=0, dtmax=tMax/400))
+    ]
+
+    saved = {}
+    for name, kw in cases:
+        do = DREAM.runiface(genSettingsAvalanche(tMax, RELTOL, **kw), quiet=quiet)
+
+        t = do.grid.t[:]
+        n = do.eqsys.n_re[:,0]
+        Gamma = do.other.fluid.GammaAva[:,0]
+        dt = np.diff(t)
+        saved[name] = (t, n)
+
+        if not np.isclose(t[-1], tMax, rtol=1e-12, atol=0) or np.any(dt <= 0):
+            dreamtests.print_error("{}: did not reach tmax with positive time steps. t[-1]/tmax = {:.12f}, min(dt) = {:.3e}".format(name, t[-1]/tMax, np.amin(dt)))
+            success = False
+            continue
+
+        # Each saved step must follow from the previous saved step
+        # with a backward Euler step of length dt
+        eps_be = np.amax(np.abs(n[1:]*(1 - Gamma*dt) / n[:-1] - 1))
+        if eps_be > 1e-8:
+            dreamtests.print_error("{}: n_re does not follow from the previous saved step. eps = {:.3e}".format(name, eps_be))
+            success = False
+
+        if name == 'dtmax':
+            if np.amax(dt) > kw['dtmax']*(1+1e-10):
+                dreamtests.print_error("{}: time step larger than dtmax. max(dt)/dtmax = {:.6f}".format(name, np.amax(dt)/kw['dtmax']))
+                success = False
+            continue
+
+        # Estimated error of each accepted step, relative to the tolerance
+        # (the last step may be shortened to reach tmax)
+        err = (Gamma*dt)**2 / 4 / RELTOL
+        if name == 'checkevery=0':
+            if np.amax(err) > 1.05:
+                dreamtests.print_error("{}: accepted step with too large error. max(err/tol) = {:.3f}".format(name, np.amax(err)))
+                success = False
+        # On this smooth problem the PI controller settles where
+        # 0.9 * err^(0.2-0.35) = 1, i.e. err/tol = 0.9^(1/0.15) = 0.50
+        if np.mean(err[:-1]) < 0.4:
+            dreamtests.print_error("{}: time steps much shorter than the tolerance allows. mean(err/tol) = {:.3f} over {} steps".format(name, np.mean(err[:-1]), dt.size))
+            success = False
+
+    # Saving fewer steps must not change the solution
+    minsavedt = tMax/20
+    do = DREAM.runiface(genSettingsAvalanche(tMax, RELTOL, minsavedt=minsavedt), quiet=quiet)
+    t, n = do.grid.t[:], do.eqsys.n_re[:,0]
+    t0, n0 = saved['checkevery=0']
+    dt = np.diff(t)
+    idx = np.searchsorted(t0, t)
+    if not np.isclose(t[-1], tMax, rtol=1e-12, atol=0):
+        dreamtests.print_error("minsavedt: last saved time is not tmax. t[-1]/tmax = {:.12f}".format(t[-1]/tMax))
+        success = False
+    elif np.any(dt[:-1] < minsavedt) or t.size >= t0.size:
+        dreamtests.print_error("minsavedt: saved steps closer than minsavedt. min(dt)/minsavedt = {:.3f}, {} of {} steps saved".format(np.amin(dt[:-1])/minsavedt, t.size, t0.size))
+        success = False
+    elif np.any(idx >= t0.size) or np.any(t0[np.minimum(idx, t0.size-1)] != t) or np.any(n0[idx] != n):
+        dreamtests.print_error("minsavedt: the saved solution differs from the one with all steps saved.")
+        success = False
+
+    # Keeping the solution of the two half steps: each saved step follows
+    # from the previous one with two backward Euler steps of length dt/2,
+    # and the error is smaller than when keeping the full step
+    do = DREAM.runiface(genSettingsAvalanche(tMax, RELTOL, accept=TimeStepper.ACCEPT_HALF_STEPS), quiet=quiet)
+    t, n = do.grid.t[:], do.eqsys.n_re[:,0]
+    Gamma = do.other.fluid.GammaAva[:,0]
+    dt = np.diff(t)
+    eps_half = np.amax(np.abs(n[1:]*(1 - Gamma*dt/2)**2 / n[:-1] - 1))
+    t0, n0 = saved['checkevery=0']
+    G = Gamma[0]
+    err_full = abs(np.log(n0[-1]/(n0[0]*np.exp(G*t0[-1]))))
+    err_half = abs(np.log(n[-1]/(n[0]*np.exp(G*t[-1]))))
+    if eps_half > 1e-7:
+        dreamtests.print_error("accept half steps: n_re does not follow from the previous saved step with two half steps. eps = {:.3e}".format(eps_half))
+        success = False
+    elif err_half > 0.6*err_full:
+        dreamtests.print_error("accept half steps: error not reduced. log error {:.3e} (half steps) vs {:.3e} (full step)".format(err_half, err_full))
+        success = False
+
+    # Extrapolated solution: each saved step follows from the previous one
+    # with the extrapolated amplification factor, and the error is much
+    # smaller than when keeping the full step (second order). The equation
+    # is linear, so that the non-linear solver gives the same steps (its
+    # full step starts from the solution of the two half steps).
+    for sname, stype in [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]:
+        do = DREAM.runiface(genSettingsAvalanche(tMax, RELTOL, accept=TimeStepper.ACCEPT_EXTRAPOLATED, solver=stype), quiet=quiet)
+        t, n = do.grid.t[:], do.eqsys.n_re[:,0]
+        z = do.other.fluid.GammaAva[:,0]*np.diff(t)
+        eps_extr = np.amax(np.abs(n[1:] / (n[:-1]*(2/(1-z/2)**2 - 1/(1-z))) - 1))
+        err_extr = abs(np.log(n[-1]/(n[0]*np.exp(G*t[-1]))))
+        if eps_extr > 1e-7:
+            dreamtests.print_error("accept extrapolated ({} solver): n_re does not follow from the previous saved step with the extrapolated factor. eps = {:.3e}".format(sname, eps_extr))
+            success = False
+        elif err_extr > 0.1*err_full:
+            dreamtests.print_error("accept extrapolated ({} solver): error not reduced. log error {:.3e} (extrapolated) vs {:.3e} (full step)".format(sname, err_extr, err_full))
+            success = False
+
+    # Extrapolated solution in fast decay (E below the critical field, steps
+    # with Gamma*dt = -10 where the full extrapolation would be negative):
+    # n_re stays positive, at 0.1 times the solution of the two half steps
+    E_DECAY = 0.01
+    do = DREAM.runiface(genSettingsAvalanche(1e-3, RELTOL, E=E_DECAY), quiet=quiet)
+    G_decay = do.other.fluid.GammaAva[0,0]
+    tMaxDecay = 100/abs(G_decay)
+    ds = genSettingsAvalanche(tMaxDecay, RELTOL, dtmax=10/abs(G_decay), accept=TimeStepper.ACCEPT_EXTRAPOLATED, E=E_DECAY)
+    ds.timestep.tolerance.set('n_re', abstol=1e12, reltol=RELTOL)    # Error control inactive
+    do = DREAM.runiface(ds, quiet=quiet)
+    t, n = do.grid.t[:], do.eqsys.n_re[:,0]
+    a = -do.other.fluid.GammaAva[:,0]*np.diff(t)
+    half = 1/(1+a/2)**2
+    ratio = n[1:]/n[:-1]
+    if G_decay >= 0 or np.amax(a) < 9:
+        dreamtests.print_error("accept extrapolated, decay: test case does not decay fast enough. Gamma = {:.3e}, max(-Gamma*dt) = {:.3f}".format(G_decay, np.amax(a)))
+        success = False
+    elif np.any(n <= 0) or np.any(ratio < 0.1*half*(1-1e-6)):
+        dreamtests.print_error("accept extrapolated, decay: n_re dropped below 0.1 times the half-step solution. min(n_re) = {:.3e}, min(ratio/half) = {:.3e}".format(np.amin(n), np.amin(ratio/half)))
+        success = False
+
+    if success:
+        dreamtests.print_ok("Adaptive time stepper controls the error of exponential growth.")
+
+    return success
+
+
+def runDiagnostics(quiet=True):
+    """
+    Check that the diagnostics which the equation terms evaluate (here the
+    ion rates) are saved for the solution kept after each checked step, with
+    both solvers: fully ionized deuterium at 5 eV recombines, so that the
+    recombination rate must be positive at every saved step after the
+    initial one. (The linearly implicit solver used to save zero rates for
+    the extrapolated solution.)
+    """
+    success = True
+    for sname, stype in [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]:
+        ds = DREAM.DREAMSettings()
+        ds.radialgrid.setB0(5)
+        ds.radialgrid.setNr(1)
+        ds.radialgrid.setMinorRadius(0.5)
+        ds.radialgrid.setWallRadius(0.5)
+        ds.eqsys.E_field.setPrescribedData(0.1)
+        ds.eqsys.T_cold.setPrescribedData(5)
+        ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC_FULLY_IONIZED, n=1e20)
+        ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_NEGLECT)
+        ds.hottailgrid.setEnabled(False)
+        ds.runawaygrid.setEnabled(False)
+        ds.solver.setType(stype)
+        ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+        ds.other.include('fluid/ni_posRecombination')
+        ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+        ds.timestep.setTmax(1e-5)
+        ds.timestep.setDt(1e-8)
+        ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+
+        do = DREAM.runiface(ds, quiet=quiet)
+        rate = do.other.fluid.ni_posRecombination[:]
+        # (not evaluated for the initial state)
+        rate = rate.reshape(rate.shape[0], -1).max(axis=1)[1:]
+        if rate.size < 3 or not np.all(np.isfinite(rate)) or np.any(rate <= 0):
+            dreamtests.print_error("{} solver: the recombination rate is not positive at every saved step. min = {:.3e} over {} steps".format(sname, np.amin(rate), rate.size))
+            success = False
+
+    if success:
+        dreamtests.print_ok("Diagnostics are evaluated for the kept solution with both solvers.")
+
+    return success
 
 
 def testrun():
@@ -133,6 +380,9 @@ def run(args):
 
     if success:
         dreamtests.print_ok("Solution from adaptive time stepper agrees exactly with solution from the constant time stepper.")
+
+    success = runErrorControl(quiet=QUIET) and success
+    success = runDiagnostics(quiet=QUIET) and success
 
     return success
 
