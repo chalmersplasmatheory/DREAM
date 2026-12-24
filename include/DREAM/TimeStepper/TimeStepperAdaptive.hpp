@@ -156,6 +156,9 @@ namespace DREAM {
         void AcceptSolution(const real_t*);
         real_t ExtrapolationFactor();
         void SetNonNegativeBlocks(EquationSystem*);
+        const real_t *ElementsOf(const real_t*, const len_t) const;
+        // Time at the end of the first half step of the current interval
+        real_t HalfStepTime() const { return this->tAccepted + 0.5*this->dtInterval; }
         bool ShouldCheckError();
         bool UpdateStep();
 
