@@ -136,6 +136,9 @@ void SimulationGenerator::ConstructEquations(
     if(spi_ablation_mode!=OptionConstants::EQTERM_SPI_ABLATION_MODE_NEGLECT){
         SPI = ConstructSPIHandler(fluidGrid, unknowns, s);
         eqsys->SetSPIHandler(SPI);
+        // The shard positions, ablation rate and drift of the previous time
+        // step are updated when the end time of the step changes
+        eqsys->AddNotRollbackSafe("shattered pellet injection");
     }
 
     // Fluid equations

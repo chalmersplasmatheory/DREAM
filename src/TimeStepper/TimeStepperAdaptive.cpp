@@ -175,7 +175,7 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
 
             case STAGE_FIRST_HALF:
                 stg = STAGE_SECOND_HALF;
-                this->currentTime = this->tAccepted + 0.5*this->dtInterval;
+                this->currentTime = HalfStepTime();
                 break;
 
             case STAGE_SECOND_HALF:
@@ -284,6 +284,21 @@ void TimeStepperAdaptive::DeallocateSolutions() {
         delete [] this->sol_full;
     if (this->keepHalf != nullptr)
         delete [] this->keepHalf;
+}
+
+/**
+ * Returns a pointer to the elements of the unknown 'id' in the given
+ * solution vector of the non-trivial unknowns, or nullptr if 'id' is not
+ * a non-trivial unknown.
+ */
+const real_t *TimeStepperAdaptive::ElementsOf(const real_t *sol, const len_t id) const {
+    len_t offset = 0;
+    for (len_t idnt : this->nontrivials) {
+        if (idnt == id)
+            return sol + offset;
+        offset += this->unknowns->GetUnknown(idnt)->NumberOfElements();
+    }
+    return nullptr;
 }
 
 /**
@@ -487,7 +502,7 @@ real_t TimeStepperAdaptive::NextTime() {
 
     switch (stg) {
         case STAGE_FIRST_HALF:
-            return this->tAccepted + 0.5*this->dtInterval;
+            return HalfStepTime();
 
         case STAGE_NORMAL:
         case STAGE_SECOND_HALF:
@@ -567,6 +582,17 @@ void TimeStepperAdaptive::ValidateStep() {
     // accepted, so that the retry budget covers the whole interval
     // (and not only the stage which failed)
     if (this->stepSucceeded) {
+        // Tell the models which keep information for each step which
+        // step the kept solution comes from: the second half step,
+        // unless the solution of the single step is kept
+        const bool halfSteps = (
+            this->currentStage == STAGE_FULL &&
+            this->accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP
+        );
+        const real_t tKeptStart = halfSteps ? HalfStepTime() : this->tAccepted;
+        for (StepStateHolder *h : this->eqsys->GetStepStateHolders())
+            h->UseStepState(tKeptStart, this->tIntervalEnd);
+
         this->tAccepted = this->tIntervalEnd;
         this->nExceptions = 0;
     }
@@ -670,10 +696,32 @@ void TimeStepperAdaptive::AcceptSolution(const real_t *sol) {
  * the norm of the error over all cells, which says little about whether
  * a single cell is negligible, and many cells below it can together hold
  * a significant part of the density.
+ *
+ * A model which keeps information for each step (e.g. whether a transport
+ * is switched on) can switch at a time which differs between the two
+ * solutions, which are then not smooth in the time step. Such models can
+ * prevent the extrapolation (theta = 0).
  */
 real_t TimeStepperAdaptive::ExtrapolationFactor() {
     for (len_t i = 0; i < this->sol_size; i++)
         this->keepHalf[i] = false;
+
+    // Solutions of the checked step (sol_init holds the solution at the
+    // start of the interval)
+    class Solutions : public StepStateHolder::CheckedStep {
+    private:
+        const TimeStepperAdaptive *ts;
+    public:
+        Solutions(const TimeStepperAdaptive *ts)
+            : CheckedStep(ts->tAccepted, ts->HalfStepTime(), ts->tIntervalEnd), ts(ts) {}
+        virtual const real_t *Start(const len_t id) const override { return ts->ElementsOf(ts->sol_init, id); }
+        virtual const real_t *Half(const len_t id) const override { return ts->ElementsOf(ts->sol_half, id); }
+        virtual const real_t *Full(const len_t id) const override { return ts->ElementsOf(ts->sol_full, id); }
+    } sols(this);
+
+    for (StepStateHolder *h : this->eqsys->GetStepStateHolders())
+        if (!h->AllowExtrapolation(sols))
+            return 0;
 
     real_t theta = 1;
     len_t offset = 0;
