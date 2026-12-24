@@ -33,15 +33,22 @@
  * the stages FIRST_HALF, SECOND_HALF and FULL. When an interval is accepted,
  * 'tAccepted' is moved to 'tIntervalEnd'.
  *
- * The step-doubling error estimate of backward Euler scales as dt^2, so the
- * time step proposed after a check is
+ * The step-doubling error estimate of backward Euler scales as dt^2. The time
+ * step is chosen by a PI controller (Gustafsson; Hairer & Wanner, Solving
+ * Ordinary Differential Equations II, Sec. IV.2): after an accepted step,
  *
- *   dt_new = S * dt / err^(1/2),
+ *   dt_new = S * dt * err_prev^(0.4/2) / err^(0.7/2),
  *
- * where 'err' is the largest error relative to the tolerance and 'S' is a
- * safety factor.
+ * where 'err' is the largest error relative to the tolerance, 'err_prev' that
+ * of the previous accepted step and 'S' a safety factor. After a rejected
+ * step (and the first accepted step), dt_new = S * dt / err^(1/2). The change
+ * of dt in a single update is limited, and the time step is not increased
+ * directly after a rejected step. After a failure of the solver, the failed
+ * step is kept as an upper limit, approached gradually (see
+ * 'LimitByUpperStep()').
  */
 
+#include <cmath>
 #include <iostream>
 #include <vector>
 #include "DREAM/IO.hpp"
@@ -66,14 +73,29 @@ using namespace std;
  * constantStep: Overrides the adaptive stepper and ensures that the time
  *               step is held constant. This parameter is solely intended
  *               for debugging and verification of the stepper.
+ * dtMax:        Maximum allowed time step (0 = no limit).
+ * dtMin:        Minimum allowed time step (0 = no limit). If a step of
+ *               length dtMin is rejected, the simulation is aborted.
+ * minSaveDt:    Minimum time between two time steps saved to the output
+ *               (0 = save every accepted step). The final step is always
+ *               saved.
  */
 TimeStepperAdaptive::TimeStepperAdaptive(
     const real_t tMax, const real_t dt0, FVM::UnknownQuantityHandler *uqh,
     EquationSystem *eqsys, vector<len_t>& nontrivials, vector<UnknownQuantityEquation*> *eqns,
-	ConvergenceChecker *cc, int_t checkEvery, bool verbose, bool constantStep
-) : TimeStepper(uqh, eqsys), tMax(tMax), dt(dt0), nontrivials(nontrivials),
-  checkEvery(checkEvery), verbose(verbose), constantStep(constantStep) {
+	ConvergenceChecker *cc, int_t checkEvery, bool verbose, bool constantStep,
+	const real_t dtMax, const real_t dtMin, const real_t minSaveDt
+) : TimeStepper(uqh, eqsys), tMax(tMax), dt(dt0), dtMax(dtMax), dtMin(dtMin),
+  minSaveDt(minSaveDt),
+  nontrivials(nontrivials), checkEvery(checkEvery), verbose(verbose),
+  constantStep(constantStep) {
     
+    if (dtMax > 0 && dtMin > dtMax)
+        throw TimeStepperException(
+            "The minimum time step (%e) is larger than the maximum time step (%e).",
+            dtMin, dtMax
+        );
+
     this->stepsSinceCheck = checkEvery;
 
     if (cc == nullptr) {
@@ -85,6 +107,10 @@ TimeStepperAdaptive::TimeStepperAdaptive(
     // Initial guess is to solve system in a single step...
     if (dt > tMax)
         this->dt = this->tMax;
+    if (this->dtMax > 0 && this->dt > this->dtMax)
+        this->dt = this->dtMax;
+    if (this->dt < this->dtMin)
+        this->dt = this->dtMin;
 
     if (verbose)
         DREAM::IO::PrintInfo(
@@ -178,12 +204,14 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
  */
 TimeStepperAdaptive::ts_stage TimeStepperAdaptive::BeginInterval(bool forceCheck) {
     this->dtInterval = this->dt;
+    this->tIntervalStart = this->tAccepted;
     this->tIntervalEnd = this->tAccepted + this->dtInterval;
 
     // Adjust for final time point (and avoid a final step which is
     // only a round-off error long)
     const real_t remaining = this->tMax - this->tAccepted;
-    if (this->dtInterval >= remaining*(1-1e-10)) {
+    if (remaining <= this->dtInterval*(1+FINAL_STEP_TOLERANCE) &&
+        (this->dtMax <= 0 || remaining <= this->dtMax)) {
         this->dtInterval = remaining;
         this->tIntervalEnd = this->tMax;
     }
@@ -281,6 +309,11 @@ const char *TimeStepperAdaptive::GetStageName(ts_stage stg) {
  * ex: The exception that was caught.
  */
 void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
+    // The time stepper itself has stopped the simulation (a step of
+    // the minimum length was rejected)
+    if (this->abortRun)
+        throw ex;
+
     // Maximum number of exceptions thrown since the last
     // accepted step?
     if (this->nExceptions >= MAX_STEPS_WITH_EXCEPTION) {
@@ -312,14 +345,33 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
             );
     }
 
+    // The exception may also come after the step was accepted (e.g. from
+    // the post-processing): the solution is then back at the start of the
+    // interval, and so must the time be
+    this->tAccepted = this->tIntervalStart;
+    this->lastSaveTime = min(this->lastSaveTime, this->tAccepted);
+
     this->solveFailed = true;
     this->stepSucceeded = false;
+    this->lastRejected = true;
 
     // Since we have no way of determining how small the time
     // step should be (we just know that the current time step
     // is too large and crashes the solver), we simply multiply  
-    // it by some ad-hoc factor <1
-    this->dt = this->dtInterval*STEP_REDUCTION_AT_EXCEPTION;
+    // it by some ad-hoc factor <1. (The comparison with dtMin is made with
+    // the time step 'dt', since the final interval may be shorter.)
+    if (this->dt <= this->dtMin) {
+        DREAM::IO::PrintError(
+            "TimeStepper: Exception caught with the minimum time step (%e). Rethrowing...",
+            this->dtMin
+        );
+        throw ex;
+    }
+    this->dt = max(this->dtInterval*STEP_REDUCTION_AT_EXCEPTION, this->dtMin);
+
+    // The solver may fail again if the time step is increased back to
+    // the same length
+    SetUpperStep(this->dtInterval);
 
     if (this->verbose) {
         DREAM::IO::PrintInfo("Caught exception. Reducing time step to %e", this->dt);
@@ -341,12 +393,23 @@ bool TimeStepperAdaptive::IsFinished() {
 
 /**
  * Returns 'true' if the result of the current time step
- * should be saved to the output.
+ * should be saved to the output. Only accepted steps are
+ * saved, and at most one per 'minSaveDt' (apart from the
+ * final step, also when the simulation is stopped by a
+ * terminate function).
  */
 bool TimeStepperAdaptive::IsSaveStep() {
-    return
-        (this->currentStage == STAGE_NORMAL || this->currentStage == STAGE_FULL) &&
-        this->stepSucceeded;
+    if (!(this->currentStage == STAGE_NORMAL || this->currentStage == STAGE_FULL) ||
+        !this->stepSucceeded)
+        return false;
+
+    if (this->minSaveDt == 0 ||
+        this->tAccepted >= this->lastSaveTime + this->minSaveDt ||
+        this->IsFinished()) {
+        this->lastSaveTime = this->tAccepted;
+        return true;
+    } else
+        return false;
 }
 
 /**
@@ -417,9 +480,9 @@ void TimeStepperAdaptive::PrintProgress() {
  * the desired tolerance.
  */
 void TimeStepperAdaptive::ValidateStep() {
-    if (this->currentStage == STAGE_FULL)
+    if (this->currentStage == STAGE_FULL) {
         this->stepSucceeded = UpdateStep();
-    else
+    } else
         this->stepSucceeded = (this->currentStage == STAGE_NORMAL);
 
     // The exception counter is only reset once a step has been
@@ -467,6 +530,42 @@ bool TimeStepperAdaptive::ShouldCheckError() {
 }
 
 /**
+ * Limit the given time step by the upper limit set after a failure of
+ * the solver: the time step is increased at most to the geometric mean
+ * of the last accepted time step and the upper limit, and is not
+ * increased if the two are close.
+ *
+ * dt: Proposed time step.
+ */
+real_t TimeStepperAdaptive::LimitByUpperStep(const real_t dt) {
+    if (this->dtUpper <= 0 || this->dtLastAccepted <= 0)
+        return dt;
+
+    real_t dtLim;
+    if (this->dtUpper > UPPER_MIN_RATIO*this->dtLastAccepted)
+        dtLim = sqrt(this->dtLastAccepted*this->dtUpper);
+    else
+        dtLim = this->dtLastAccepted;
+
+    return min(dt, dtLim);
+}
+
+/**
+ * Set an upper limit for the time step, after the solver failed on a
+ * step of length 'dtFailed'.
+ *
+ * dtFailed: Length of the failed step.
+ */
+void TimeStepperAdaptive::SetUpperStep(const real_t dtFailed) {
+    if (this->dtUpper > 0)
+        this->dtUpper = min(this->dtUpper, dtFailed);
+    else
+        this->dtUpper = dtFailed;
+
+    this->stepsSinceFailure = 0;
+}
+
+/**
  * Update the size of the time step 'dt' based on
  * the error due to the previous step.
  *
@@ -496,29 +595,81 @@ bool TimeStepperAdaptive::UpdateStep() {
         dt = this->dt;
         converged = true;
     } else {
-        // Optimal step for an error which scales as dt^ERROR_ORDER
-        const real_t S = 0.95;      // Safety factor
-        const real_t alpha = (this->INCLUDE_STEP_STABILIZER ? 0.7 : 1.0) / ERROR_ORDER;
-        const real_t beta  = 0.4 / ERROR_ORDER;
+        // PI controller: after an accepted step, the error of the previous
+        // accepted step is also used, which damps the changes of the time
+        // step (and the cycles of increased and rejected steps near a
+        // stability limit). Rejected steps, and the first accepted step,
+        // only use the current error.
+        const bool usePI = (converged && this->dtLastAccepted > 0);
+        const real_t alpha = (usePI ? PI_ALPHA : 1.0) / ERROR_ORDER;
+        const real_t beta  = PI_BETA / ERROR_ORDER;
 
-        dt = S*this->dtInterval / pow(maxErr, alpha);
+        real_t fac;
+        if (maxErr == 0)
+            fac = STEP_MAX_INCREASE;
+        else {
+            fac = STEP_SAFETY_FACTOR / pow(maxErr, alpha);
 
-        if (this->INCLUDE_STEP_STABILIZER)
-             dt *= pow(this->oldMaxErr, beta);
+            if (usePI)
+                fac *= pow(max(this->errLastAccepted, PI_MIN_ERROR), beta);
+        }
+
+        // The step was rejected although no error exceeds its scale
+        // (e.g. the error is not finite, or |x| = 0 while |dx| > 0)
+        if (!converged && !(fac < 1))
+            fac = STEP_MAX_DECREASE;
+
+        // Do not increase the time step directly after a rejected step
+        const real_t facMax = this->lastRejected ? 1.0 : STEP_MAX_INCREASE;
+        fac = min(facMax, max(STEP_MAX_DECREASE, fac));
+
+        dt = fac * this->dtInterval;
+
+        if (converged) {
+            if (this->dtUpper > 0) {
+                this->stepsSinceFailure++;
+                if (this->stepsSinceFailure > UPPER_HOLD_STEPS)
+                    this->dtUpper *= UPPER_RELAXATION;
+                if (this->stepsSinceFailure >= UPPER_MAX_STEPS)
+                    this->dtUpper = 0;
+            }
+            this->dtLastAccepted = this->dtInterval;
+            this->errLastAccepted = maxErr;
+        }
+
+        dt = LimitByUpperStep(dt);
+
+        if (this->dtMax > 0 && dt > this->dtMax)
+            dt = this->dtMax;
+
+        // ('dt' is still the time step of this interval, which may have
+        // been shortened to reach the final time)
+        if (!converged && this->dt <= this->dtMin) {
+            this->abortRun = true;
+            throw TimeStepperException(
+                "The time step error is too large with the minimum "
+                "time step (%e) at t = %e.",
+                this->dtMin, this->tAccepted
+            );
+        }
+
+        if (dt < this->dtMin)
+            dt = this->dtMin;
     }
 
     if (this->verbose) {
         DREAM::IO::PrintInfo(
             "[TimeStepper] max error:  %.6e  (for unknown '%s')\n"
-            "[TimeStepper] step %s, dt %s:  %.6e  ->  %.6e",
+            "[TimeStepper] step %s, dt %s:  %.6e  ->  %.6e%s",
             maxErr, this->convChecker->GetNonTrivialName(maxErri).c_str(),
             (converged?"ACCEPTED":"REJECTED"),
             ((dt < this->dtInterval)?"DECREASED":"INCREASED"),
-            this->dtInterval, dt
+            this->dtInterval, dt,
+            (this->dtUpper > 0 ? "  (limited by upper step)" : "")
         );
     }
 
-    this->oldMaxErr = maxErr;
+    this->lastRejected = !converged;
     this->dt = dt;
 
     return converged;
