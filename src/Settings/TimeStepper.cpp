@@ -26,8 +26,9 @@ void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
     s->DefineSetting(MODULENAME "/checkevery", "Check the error every N'th step (0 = check error after _every_ time step)", (int_t)0);
     s->DefineSetting(MODULENAME "/constantstep", "Override the adaptive stepper and force a constant time step (DEBUG OPTION)", (bool)false);
     s->DefineSetting(MODULENAME "/dt", "Length of each time step", (real_t)0.0);
-	s->DefineSetting(MODULENAME "/dtmax", "Maximum allowed time step for the adaptive ionization time stepper.", (real_t)0);
-	s->DefineSetting(MODULENAME "/minsavedt", "Minimum time required to elapse between time steps to save in adaptive ioniz time stepper.", (real_t)0);
+	s->DefineSetting(MODULENAME "/dtmax", "Maximum allowed time step for the adaptive and ionization time steppers (0 = no limit).", (real_t)0);
+	s->DefineSetting(MODULENAME "/dtmin", "Minimum allowed time step for the adaptive time stepper (0 = no limit). The simulation is aborted if a step of this length fails.", (real_t)0);
+	s->DefineSetting(MODULENAME "/minsavedt", "Minimum time required to elapse between time steps to save in the adaptive and ionization time steppers (0 = save every step).", (real_t)0);
     s->DefineSetting(MODULENAME "/nsavesteps", "Number of time steps to save to output (downsampling)", (int_t)0);
     s->DefineSetting(MODULENAME "/nt", "Number of time steps to take", (int_t)0);
 	s->DefineSetting(MODULENAME "/safetyfactor", "Safety factor to use when automatically determining the baseline timestep for the adaptive ionization time stepper.", (real_t)50);
@@ -143,6 +144,9 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
     real_t dt = s->GetReal(MODULENAME "/dt");
     bool verbose = s->GetBool(MODULENAME "/verbose");
     bool conststep = s->GetBool(MODULENAME "/constantstep");
+	real_t dtmax = s->GetReal(MODULENAME "/dtmax");
+	real_t dtmin = s->GetReal(MODULENAME "/dtmin");
+	real_t minSaveDt = s->GetReal(MODULENAME "/minsavedt");
 
 	vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
 
@@ -153,7 +157,10 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
         MODULENAME, s, eqns, u, *nontrivials
     );
 
-    return new TimeStepperAdaptive(tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose, conststep);
+    return new TimeStepperAdaptive(
+		tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose,
+		conststep, dtmax, dtmin, minSaveDt
+	);
 }
 
 /**

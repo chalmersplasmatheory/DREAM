@@ -42,6 +42,7 @@ class TimeStepper:
         self.terminatefunc = terminatefunc
 
         self.dtmax = None
+        self.dtmin = None
         self.automaticstep = None
         self.safetyfactor = None
         self.alpha = 0
@@ -82,10 +83,34 @@ class TimeStepper:
         self.dt = float(scal(dt))
 
 
+    def setDtMax(self, dtmax):
+        """
+        Sets the maximum time step allowed by the adaptive time steppers
+        (0 = no limit).
+        """
+        if dtmax < 0:
+            raise DREAMException("TimeStepper: Invalid value assigned to 'dtmax': {}".format(dtmax))
+
+        self.dtmax = float(scal(dtmax))
+
+
+    def setDtMin(self, dtmin):
+        """
+        Sets the minimum time step allowed by the error-based adaptive time
+        stepper (0 = no limit). If a step of this length is rejected or fails,
+        the simulation is aborted.
+        """
+        if dtmin < 0:
+            raise DREAMException("TimeStepper: Invalid value assigned to 'dtmin': {}".format(dtmin))
+
+        self.dtmin = float(scal(dtmin))
+
+
     def setMinSaveTimestep(self, dt):
         """
-        For the adapative ionization-based time stepper, sets the minimum
-        time which must elapse between two saved time steps.
+        For the adaptive time steppers (error-based and ionization-based),
+        sets the minimum time which must elapse between two saved time
+        steps (0 = save every step).
         """
         self.minsavedt = dt
 
@@ -191,6 +216,7 @@ class TimeStepper:
         if 'constantstep' in data: self.constantstep = bool(scal(data['constantstep']))
         if 'dt' in data: self.dt = float(scal(data['dt']))
         if 'dtmax' in data: self.dtmax = float(scal(data['dtmax']))
+        if 'dtmin' in data: self.dtmin = float(scal(data['dtmin']))
         if 'minsavedt' in data: self.minsavedt = float(scal(data['minsavedt']))
         if 'nt' in data: self.nt = int(scal(data['nt']))
         if 'nsavesteps' in data: self.nSaveSteps = int(scal(data['nsavesteps']))
@@ -227,6 +253,9 @@ class TimeStepper:
         elif self.type == TYPE_ADAPTIVE:
             data['checkevery'] = self.checkevery
             data['constantstep'] = self.constantstep
+            if self.dtmax is not None: data['dtmax'] = self.dtmax
+            if self.dtmin is not None: data['dtmin'] = self.dtmin
+            data['minsavedt'] = self.minsavedt
             data['tolerance'] = self.tolerance.todict()
             data['verbose'] = self.verbose
         elif self.type == TYPE_IONIZATION:
@@ -272,6 +301,14 @@ class TimeStepper:
                 raise DREAMException("TimeStepper adaptive: 'verbose' must be a boolean.")
             elif type(self.constantstep) != bool:
                 raise DREAMException("TimeStepper adaptive: 'constantstep' must be a boolean.")
+            elif self.dtmax is not None and self.dtmax < 0:
+                raise DREAMException("TimeStepper adaptive: 'dtmax' must be non-negative.")
+            elif self.dtmin is not None and self.dtmin < 0:
+                raise DREAMException("TimeStepper adaptive: 'dtmin' must be non-negative.")
+            elif self.dtmax is not None and self.dtmin is not None and self.dtmax > 0 and self.dtmin > self.dtmax:
+                raise DREAMException("TimeStepper adaptive: 'dtmin' must not be larger than 'dtmax'.")
+            elif self.minsavedt < 0:
+                raise DREAMException("TimeStepper adaptive: 'minsavedt' must be non-negative.")
             self.tolerance.verifySettings()
         elif self.type == TYPE_IONIZATION:
             if self.tmax is None or self.tmax <= 0:
