@@ -60,6 +60,8 @@ SolverLinearlyImplicit::SolverLinearlyImplicit(
 SolverLinearlyImplicit::~SolverLinearlyImplicit() {
     delete this->matrix;
 	delete this->timeKeeper;
+    if (this->Fsol != nullptr)
+        delete [] this->Fsol;
 
     //VecDestroy(&this->petsc_S);
 }
@@ -86,6 +88,20 @@ void SolverLinearlyImplicit::initialize_internal(
     matrix->ConstructSystem();
 
     VecCreateSeq(PETSC_COMM_WORLD, size, &this->petsc_S);
+    this->Fsol = new real_t[size];
+}
+
+/**
+ * Evaluate the terms with the current values of the unknowns. Besides
+ * rebuilding the terms, the function vector is evaluated, since some
+ * terms set the quantities which they evaluate (e.g. the ionization and
+ * recombination rates of the ion rate equation) only when their matrix
+ * or vector elements are set. The matrix of the solver is only used for
+ * the offsets of the unknowns and is left unchanged.
+ */
+void SolverLinearlyImplicit::EvaluateAtSolution(const real_t t, const real_t dt) {
+    this->RebuildTerms(t, dt);
+    this->BuildVector(t, dt, this->Fsol, this->matrix);
 }
 
 /**

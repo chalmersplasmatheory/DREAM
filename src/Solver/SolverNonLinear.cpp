@@ -79,6 +79,7 @@ void SolverNonLinear::Allocate() {
 	this->x1 = new real_t[N];
 	this->dx = new real_t[N];
     this->xinit = new real_t[N];
+    this->Fsol = new real_t[N];
 
 	this->x_2norm  = new real_t[this->unknown_equations->size()];
 	this->dx_2norm = new real_t[this->unknown_equations->size()];
@@ -134,6 +135,7 @@ void SolverNonLinear::Deallocate() {
 	delete [] this->x1;
 	delete [] this->dx;
     delete [] this->xinit;
+    delete [] this->Fsol;
 
 	VecDestroy(&this->petsc_F);
 	VecDestroy(&this->petsc_dx);
@@ -273,6 +275,22 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
 	}
 
     this->timeKeeper->StopTimer(timerTot);
+}
+
+/**
+ * Evaluate the terms with the current values of the unknowns: rebuild
+ * them, and evaluate the function vector (some terms evaluate quantities
+ * which are saved, e.g. the ionization and recombination rates of the
+ * ion rate equations, while setting their vector elements). After the
+ * solver has converged, the terms were last evaluated in its last
+ * iteration, i.e. before its final update of the solution.
+ *
+ * t:  Time at the end of the time step.
+ * dt: Length of the time step.
+ */
+void SolverNonLinear::EvaluateAtSolution(const real_t t, const real_t dt) {
+    this->RebuildTerms(t, dt);
+    this->BuildVector(t, dt, this->Fsol, this->jacobian);
 }
 
 void SolverNonLinear::_InternalSolve() {
