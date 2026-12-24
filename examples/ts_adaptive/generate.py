@@ -120,7 +120,9 @@ ds.runawaygrid.setEnabled(False)
 # Use the new nonlinear solver
 ds.solver.setType(Solver.NONLINEAR)
 #ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_GMRES)
-ds.solver.setTolerance(reltol=0.01)
+# Well below the tolerance of the time stepper, so that the error estimate of
+# the stepper is not dominated by the solver error
+ds.solver.setTolerance(reltol=1e-4)
 ds.solver.setMaxIterations(maxiter = 100)
 ds.solver.setVerbose(False)
 
