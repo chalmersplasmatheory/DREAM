@@ -3,8 +3,8 @@
 TimeStepper
 ===========
 The time stepper module is responsible for advancing the system in time. Four
-different time steppers are available, namely a fixed length stepper, a simple
-error estimating adaptive stepper, an adaptive stepper which estimates and
+different time steppers are available, namely a fixed length stepper, an
+error-estimating adaptive stepper, an adaptive stepper which estimates and
 rescales the time step based on the current ionization time, and a stepper
 which advances the system at a prescribed set of time points.
 
@@ -157,30 +157,260 @@ system in time, and only the output contains fewer stored time slices.
 
 Error-based adaptive step length
 --------------------------------
-A simple adaptive time stepper has been implemented for DREAM. Since DREAM
-uses a backward Euler method for time stepping, the adaptive scheme uses basic
-two-point time step refinement to estimate the current error in the solution.
-The scheme consists of the following steps:
+The adaptive time stepper chooses the time step automatically, so that the
+error caused by the finite time step stays within a tolerance set by the user.
+It takes short steps where the solution changes quickly, e.g. during a thermal
+quench, and long steps where it changes slowly.
 
-1. Evaluate the solution :math:`\boldsymbol{x}(t+\Delta t)` from :math:`\boldsymbol{x}(t)`
-2. Evaluate the solution :math:`\boldsymbol{x}(t+\Delta t/2)` from :math:`\boldsymbol{x}(t)`,
-   and then the solution :math:`\boldsymbol{x}(t+\Delta t)` from :math:`\boldsymbol{x}(t+\Delta t/2)`.
-3. Estimate the error in each unknown quantity from the difference between the
-   two solutions for :math:`t+\Delta t` obtained in steps 1 and 2.
-4. If the errors in all monitored unknown quantities are acceptably low, the
-   solution is accepted and the optimal time step length for the next step is
-   estimated. If the error in one or more of the monitored quantities is too
-   large, however, a new optimal time step is estimated based on the error and
-   the scheme is repeated for the same time :math:`t` from step 1 above.
+How it works
+************
+DREAM advances the solution in time with the backward Euler method, which is
+first order in time. The error made when advancing the solution from :math:`t`
+to :math:`t+\Delta t` (an *interval* of length :math:`\Delta t`, the *time
+step*) cannot be computed directly, but it can be estimated by advancing the
+solution in two different ways (*step doubling*):
 
-.. warning::
+1. Starting from the solution at time :math:`t`, take two half steps of length
+   :math:`\Delta t/2` to reach :math:`t+\Delta t`.
+2. Starting again from time :math:`t`, take a single step of length
+   :math:`\Delta t`.
+3. The difference between the two solutions at :math:`t+\Delta t` is an
+   estimate of the error of the single step.
 
-   The adaptive time stepper is currently considered too unstable to be used
-   in simulations.
+This is called a *check*. If the estimated error is within the tolerance for
+every checked unknown, the interval is *accepted* and the simulation continues
+from :math:`t+\Delta t`. Otherwise it is *rejected*, and it is retried from
+:math:`t` with a shorter time step. An interval in which the solver fails to
+converge is also retried with a shorter time step.
 
-.. todo::
+Since the leading errors of the two solutions at :math:`t+\Delta t` are
+related in a known way, they can be combined into a second-order solution
+(Richardson extrapolation). By default, this combined solution is the one kept
+(see :ref:`ds-timestep-adaptive-accept` below).
 
-   Provide more details about the adaptive time stepper scheme.
+After each check, the next time step is chosen from the estimated error: it is
+increased when the error is well below the tolerance, and decreased when the
+error is close to or above it.
+
+Each check costs three solves of the equation system (two half steps and one
+full step) instead of one. In return, the time step follows the evolution of the
+plasma, and the solution kept is more accurate than that of a single step.
+
+.. note::
+
+   Some models keep information from one time step to the next which is not yet
+   restored when an interval is retried. The adaptive time stepper therefore
+   stops with an error if it is used together with shattered pellet injection,
+   the adaptive MHD-like transport, the adaptive hyperresistivity, prescribed
+   distribution functions, the frozen current mode, or the analytic hot-tail
+   generation.
+
+Basic usage
+***********
+
+.. code-block:: python
+
+   import DREAM.Settings.TimeStepper as TimeStepper
+
+   ds = DREAMSettings()
+   ...
+   ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+   ds.timestep.setTmax(1e-2)
+   ds.timestep.setDt(1e-6)          # First time step attempted
+   ds.timestep.setRelTol(1e-2)      # Relative tolerance (default: 1e-2)
+
+The first time step only needs to be roughly right, since the time step is
+adjusted after every check. With ``ds.timestep.setVerbose(True)``, the outcome
+of every check is printed.
+
+Tolerances
+**********
+For each checked unknown :math:`x`, the estimated error :math:`\delta x` must
+satisfy
+
+.. math::
+
+   \|\delta x\| \le \epsilon_{\rm abs} + \epsilon_{\rm rel}\|x\|,
+
+where :math:`\|\cdot\|` combines all grid points (2-norm), and
+:math:`\epsilon_{\rm abs}` and :math:`\epsilon_{\rm rel}` are the absolute and
+relative tolerances.
+
+- The *relative tolerance* :math:`\epsilon_{\rm rel}` sets the accuracy compared
+  with the size of the unknown. A smaller value gives shorter time steps, a more
+  accurate solution and a slower simulation.
+- The *absolute tolerance* :math:`\epsilon_{\rm abs}` matters for unknowns which
+  can be zero or very small, such as the runaway electron density before any
+  runaways have been generated. Without it, the time step would be chosen to
+  resolve such a small unknown relative to its own size, which can make the time
+  step very short. It should be set to a value which is negligible for the
+  simulation.
+
+By default, all unknowns are checked with the same relative tolerance, except
+the particle source ``S_particle``, which is not checked. The default absolute
+tolerances are zero, apart from :math:`10^{-10}\,{\rm m}^{-3}` for ``n_re`` and
+``f_re`` and :math:`ec` times that for ``j_re`` (raised as described below),
+which are negligible in any simulation. An absolute tolerance should therefore
+be set for unknowns which can be zero or very small. The tolerances can be set
+separately for each unknown, and the check of an unknown can be disabled, so
+that it does not affect the time step. For example, to let only the error in
+:math:`n_{\rm re}` control the time step:
+
+.. code-block:: python
+
+   ds.timestep.tolerance.disable()
+   ds.timestep.tolerance.set('n_re', abstol=1e10, reltol=1e-3)   # abstol in m^-3
+
+``setRelTol()`` sets the relative tolerance of all unknowns and removes the
+tolerances set for individual unknowns, so it should be called before
+``tolerance.set()``. These tolerances only control the time step; the
+convergence of the solver in each time step is set by ``ds.solver.tolerance``.
+If no unknown is checked, the simulation stops with an error, since the time
+step would then not be controlled.
+
+DREAM adjusts the tolerances in two cases, and prints a message when it does:
+
+- The error estimate is the difference between two solutions of the non-linear
+  solver, which are themselves only accurate to within the tolerances of the
+  solver (``ds.solver.tolerance``). With the non-linear solver, the absolute
+  tolerance of each checked unknown is therefore raised to at least 10 times
+  that of the solver. A warning is printed if a relative tolerance is less than
+  10 times that of the solver, or if an unknown only has an absolute tolerance.
+- The absolute tolerances of the current densities ``j_re`` and ``j_hot`` are
+  raised to at least :math:`ec` times those of the densities ``n_re`` and
+  ``n_hot``, i.e. the current carried by a negligible density at the speed of
+  light.
+
+.. _ds-timestep-adaptive-accept:
+
+Solution kept after a check
+***************************
+After an accepted check, the stepper keeps one of the following solutions,
+selected with ``ds.timestep.setAccept()``:
+
+- ``TimeStepper.ACCEPT_EXTRAPOLATED`` (default): the extrapolated solution
+  :math:`x = x_{\rm half} + \theta\left(x_{\rm half} - x_{\rm full}\right)`,
+  described below.
+- ``TimeStepper.ACCEPT_HALF_STEPS``: the solution after the two half steps,
+  :math:`x_{\rm half}`.
+- ``TimeStepper.ACCEPT_FULL_STEP``: the solution after the single step,
+  :math:`x_{\rm full}`.
+
+The time step is controlled by the estimated error of the single step in all
+three cases, so the error of the extrapolated and half-step solutions is usually
+smaller than the tolerance. With ``ACCEPT_HALF_STEPS`` and
+``ACCEPT_EXTRAPOLATED``, the equation terms and derived quantities (e.g. runaway
+rates) are recomputed for the solution kept, so the quantities saved under
+``other`` correspond to it.
+
+Extrapolated solution
+^^^^^^^^^^^^^^^^^^^^^
+For :math:`\theta=1`, the leading errors of the two solutions cancel, and the
+solution is second order in :math:`\Delta t` instead of first order. The factor
+is reduced where needed to keep the solution physical:
+
+- **Positivity.** :math:`\theta` is reduced below 1 if the correction would make
+  a density, temperature, energy or distribution function drop below a tenth of
+  its value in :math:`x_{\rm half}`, down to :math:`\theta=0` (the solution
+  after the two half steps). A single factor is used for all unknowns, so that
+  linear relations between them, such as particle conservation, still hold.
+- **Negligible elements** of these quantities do not limit :math:`\theta` and
+  keep their value in :math:`x_{\rm half}`:
+
+  - elements smaller than :math:`10^{-10}` times the largest element of the same
+    quantity (of the same ion species, for ion densities and energies), such as
+    trace charge states or the far tail of a distribution function;
+  - elements of fluid quantities that are not larger than the absolute tolerance
+    of the quantity, such as a runaway density that has not formed yet. The
+    absolute tolerance is not used for distribution functions: it bounds the
+    error over all cells, and many cells below it can together hold a
+    significant part of the density.
+
+  Linear relations then hold to within the corrections of these elements, which
+  are bounded by the relative floor and the absolute tolerances. Other unknowns,
+  such as the electric field and the current densities, are always extrapolated
+  with the full factor :math:`\theta`.
+- **Non-linear relations** between the unknowns (e.g.
+  :math:`W_{\rm cold} = 3n_{\rm cold}T_{\rm cold}/2`) hold only to within the
+  error of the step.
+- **Models** which keep information for each interval can prevent the
+  extrapolation (:math:`\theta=0`), e.g. when they switch at a different time in
+  the single step than in the two half steps.
+
+The extrapolation is only more accurate when the solution changes smoothly in
+time. With sources that switch on or off abruptly, for example at a threshold,
+it can be less accurate than the single step when the tolerance is loose.
+
+Other options
+*************
+
+.. code-block:: python
+
+   ds.timestep.setDtMax(1e-4)            # Longest time step allowed (0 = no limit)
+   ds.timestep.setDtMin(1e-10)           # Shortest time step allowed (0 = no limit)
+   ds.timestep.setMinSaveTimestep(1e-5)  # Shortest time between saved solutions (0 = save all)
+   ds.timestep.setCheckInterval(0)       # Unchecked intervals after each check (default 0)
+
+- **Maximum time step:** limits the time step, e.g. to resolve a time variation
+  which the checked unknowns do not capture.
+- **Minimum time step:** if an interval of this length is rejected or the
+  solver fails in it, the simulation stops. Without a minimum, a tolerance
+  which cannot be reached (e.g. one below the round-off error) makes the time
+  step shrink until the time can no longer advance, which also stops the
+  simulation, but only after many short intervals.
+- **Saved solutions:** by default, the solution after every accepted interval
+  is saved. The output is kept in memory until the end of the simulation, so
+  for long simulations it can be useful to save fewer: with
+  ``setMinSaveTimestep()``, a solution is only saved if at least the given time
+  has passed since the previous saved one. The final solution is always saved,
+  also when a terminate function (``setTerminationFunction()``) stops the
+  simulation. This does not change the solution.
+- **Unchecked intervals:** with ``setCheckInterval(N)``, each checked interval
+  is followed by :math:`N` unchecked intervals with the time step chosen at the
+  last check, each costing one solve. These are first-order steps without an
+  error check, so they are less accurate than checked intervals, and a sudden
+  change between two checks is only detected at the next check. An interval
+  which is retried after a rejected check or a solver failure is always
+  checked.
+
+Details of the time-step control
+********************************
+The error :math:`\epsilon` of a check is the largest ratio of the estimated
+error to its tolerance over the checked unknowns, so a check is accepted if
+:math:`\epsilon \le 1`. The estimated error of a backward Euler step grows as
+:math:`\Delta t^2`, so the time step that would give :math:`\epsilon = 1` is
+:math:`\Delta t/\sqrt{\epsilon}`. After a rejected check, and after the first
+accepted one, the next time step is therefore
+
+.. math::
+
+   \Delta t_{\rm new} = S\,\frac{\Delta t}{\sqrt{\epsilon_n}},
+
+with the safety factor :math:`S=0.9`. After later accepted checks, the error
+:math:`\epsilon_{n-1}` of the previous accepted check is also used:
+
+.. math::
+
+   \Delta t_{\rm new} = S\,\Delta t\,\frac{\epsilon_{n-1}^{0.2}}{\epsilon_n^{0.35}}.
+
+The time step then responds more weakly to the error of a single check, and is
+reduced further when the error grows from one check to the next. This avoids
+repeated cycles of increasing the time step and rejecting the next check, e.g.
+when the time step is limited by the numerical stability of a term rather than
+by its accuracy. :math:`\epsilon_{n-1}` is taken to be at least
+:math:`10^{-4}`, which limits how strongly a very small previous error reduces
+the next time step. In addition:
+
+- The time step changes by at most a factor 5 up or down per check, and is not
+  increased directly after a rejected check or a solver failure.
+- If the solver fails, the interval is retried with a 5 times shorter time step,
+  and the length of the failed interval (also when the solver failed in one of
+  its half steps) becomes an upper limit: the time step may grow at most to the
+  geometric mean of the last accepted time step and this limit, and not at all
+  if the limit is less than 1.5 times the last accepted time step. The limit is
+  kept fixed for 20 accepted checks, then grows by 2% per accepted check, and is
+  removed after 100 accepted checks. If the solver fails more than 5 times
+  before an interval is accepted, the simulation stops.
 
 Ionization-based adaptive step length
 -------------------------------------
