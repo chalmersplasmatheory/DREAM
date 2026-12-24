@@ -25,6 +25,8 @@ namespace DREAM {
 		len_t iteration=0, nTimeStep=0;
 		real_t t, dt;
 		real_t *x0, *x1, *dx, *xinit;
+		// Work vector for 'EvaluateAtSolution()'
+		real_t *Fsol;
 		real_t *x_2norm, *dx_2norm;
 
         FVM::TimeKeeper *timeKeeper;
@@ -82,6 +84,7 @@ namespace DREAM {
 
 		virtual void SetInitialGuess(const real_t*) override;
 		virtual void Solve(const real_t, const real_t) override;
+		virtual void EvaluateAtSolution(const real_t, const real_t) override;
         void ResetSolution();
 		
 		void AcceptSolution();

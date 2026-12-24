@@ -24,6 +24,7 @@ using namespace std;
  * s: Settings object to define settings in.
  */
 void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
+    s->DefineSetting(MODULENAME "/accept", "Adaptive time stepper: solution kept after a checked step (1 = full step, 2 = two half steps, 3 = extrapolated)", (int_t)OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED);
 	s->DefineSetting(MODULENAME "/automaticstep", "Step length for the automatic determination of the time step in the ionization time stepper.", (real_t)1e-12);
     s->DefineSetting(MODULENAME "/checkevery", "Check the error every N'th step (0 = check error after _every_ time step)", (int_t)0);
     s->DefineSetting(MODULENAME "/constantstep", "Override the adaptive stepper and force a constant time step (DEBUG OPTION)", (bool)false);
@@ -149,11 +150,20 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
 	real_t dtmax = s->GetReal(MODULENAME "/dtmax");
 	real_t dtmin = s->GetReal(MODULENAME "/dtmin");
 	real_t minSaveDt = s->GetReal(MODULENAME "/minsavedt");
+	enum OptionConstants::timestepper_adaptive_accept accept =
+		(enum OptionConstants::timestepper_adaptive_accept)s->GetInteger(MODULENAME "/accept");
 
 	vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
 
     if (dt == 0)
         dt = 1;
+
+	if (accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP &&
+		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS &&
+		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED)
+		throw SettingsException(
+			MODULENAME ": Unrecognized value for 'accept': " INT_T_PRINTF_FMT ".", (int_t)accept
+		);
 
     ConvergenceChecker *cc = LoadToleranceSettings(
         MODULENAME, s, eqns, u, *nontrivials
@@ -257,7 +267,7 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
 
     return new TimeStepperAdaptive(
 		tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose,
-		conststep, dtmax, dtmin, minSaveDt
+		conststep, dtmax, dtmin, minSaveDt, accept
 	);
 }
 

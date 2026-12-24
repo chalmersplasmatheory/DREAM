@@ -151,6 +151,12 @@ enum timestepper_type {
     TIMESTEPPER_TYPE_PYTHON_TERMINATE=4
 };
 
+enum timestepper_adaptive_accept {                  // Solution kept after a checked step of the adaptive time stepper
+    TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP=1,         // The solution of the single full step
+    TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS=2,        // The solution of the two half steps
+    TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED=3       // Extrapolation of the two (second order), limited to keep quantities positive
+};
+
 /////////////////////////////////////
 ///
 /// CONDUCTIVITY OPTIONS

@@ -3,6 +3,7 @@
 
 #include <vector>
 #include "DREAM/ConvergenceChecker.hpp"
+#include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/TimeStepper/TimeStepper.hpp"
 
 namespace DREAM {
@@ -15,6 +16,23 @@ namespace DREAM {
         // Minimum time between two saved time steps (0 = save all),
         // and the time of the most recently saved step
         real_t minSaveDt, lastSaveTime=0;
+        // Solution kept after an accepted checked step
+        enum OptionConstants::timestepper_adaptive_accept accept;
+        // Unknowns which must remain positive when extrapolating the
+        // solution: an element of these may not drop below
+        // EXTRAPOLATION_THRESHOLD times its value after the two half
+        // steps.
+        std::vector<len_t> nonNegativeUnknowns;
+        const real_t EXTRAPOLATION_THRESHOLD=0.1;
+        // Elements of the non-negative unknowns which are smaller than
+        // EXTRAPOLATION_FLOOR times the largest element of their block (an
+        // ion species for the ion densities and energies, the whole unknown
+        // otherwise), or, for fluid unknowns, not larger than their absolute
+        // tolerance, do not limit the extrapolation, and keep their value
+        // after the two half steps. 'nonNegativeBlocks' holds the number of
+        // elements of each block, for each non-negative unknown.
+        const real_t EXTRAPOLATION_FLOOR=1e-10;
+        std::vector<std::vector<len_t>> nonNegativeBlocks;
         // Time of the most recently accepted solution
         real_t tAccepted=0;
         // Start time of the solve currently being taken
@@ -126,6 +144,9 @@ namespace DREAM {
         real_t *sol_half=nullptr;
         // Solution obtained by taking a single step of size dt
         real_t *sol_full=nullptr;
+        // Elements which keep their value after the two half steps in
+        // the extrapolated solution
+        bool *keepHalf=nullptr;
 
         // PRIVATE METHODS
         ts_stage AdvanceStage();
@@ -133,9 +154,13 @@ namespace DREAM {
         void AllocateSolutions(const len_t);
         void CopySolution(real_t**);
         void DeallocateSolutions();
+        void StartFullStepFromHalfSteps();
         void RestoreInitialSolution(const len_t, bool pushinit=true);
         real_t LimitByUpperStep(const real_t);
         void SetUpperStep(const real_t);
+        void AcceptSolution(const real_t*);
+        real_t ExtrapolationFactor();
+        void SetNonNegativeBlocks(EquationSystem*);
         bool ShouldCheckError();
         bool UpdateStep();
 
@@ -146,7 +171,9 @@ namespace DREAM {
             const real_t tMax, const real_t dt0, FVM::UnknownQuantityHandler*,
             EquationSystem*, std::vector<len_t>&, std::vector<UnknownQuantityEquation*>*,
 			ConvergenceChecker*, int_t checkEvery=0, bool verbose=false, bool constantStep=false,
-			const real_t dtMax=0, const real_t dtMin=0, const real_t minSaveDt=0
+			const real_t dtMax=0, const real_t dtMin=0, const real_t minSaveDt=0,
+			enum OptionConstants::timestepper_adaptive_accept accept=
+				OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED
         );
         ~TimeStepperAdaptive();
 
