@@ -9,6 +9,7 @@
 #include "DREAM/OutputGeneratorSFile.hpp"
 #include "DREAM/Settings/Settings.hpp"
 #include "DREAM/Settings/SFile.hpp"
+#include "DREAM/TimeStepper/TimeStepper.hpp"
 
 
 using namespace DREAM;
@@ -306,6 +307,16 @@ void OutputGeneratorSFile::SaveSettings(const std::string& name) {
  */
 void OutputGeneratorSFile::SaveSolverData(const std::string& name) {
     this->eqsys->SaveSolverData(this->sf, name);
+}
+
+/**
+ * Save information about the time steps taken (if the time stepper
+ * records any).
+ */
+void OutputGeneratorSFile::SaveTimeStepperData(const std::string& name) {
+    TimeStepper *ts = this->eqsys->GetTimeStepper();
+    if (ts != nullptr)
+        ts->SaveData(this->sf, name);
 }
 
 /**

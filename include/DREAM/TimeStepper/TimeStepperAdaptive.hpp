@@ -108,6 +108,41 @@ namespace DREAM {
         // Length and error of the most recently accepted checked step
         real_t dtLastAccepted=0, errLastAccepted=0;
 
+        // Record of the intervals taken, written to the output if
+        // 'saveStepInfo' is true. For each interval (in the order taken):
+        // start time, length, the time step chosen for the next interval,
+        // the outcome, and for checked steps the largest error relative to
+        // its tolerance, the index (among the non-trivial unknowns) of the
+        // unknown with that error, the radial index (-1 for scalar unknowns)
+        // and multiple (e.g. for 'n_i', the index over the charge states of
+        // all ion species) of its element with the largest change between
+        // the two solutions, and what set the next time step.
+        enum step_outcome {
+            OUTCOME_UNCHECKED=0,    // Accepted without an error check
+            OUTCOME_ACCEPTED=1,     // Error within the tolerance
+            OUTCOME_REJECTED=2,     // Error larger than the tolerance
+            OUTCOME_FAILED=3        // The solver failed
+        };
+        enum step_limit {
+            LIMIT_NONE=0,           // Time step unchanged (unchecked step)
+            LIMIT_ERROR=1,          // Set by the error (step-size controller)
+            LIMIT_MAX_INCREASE=2,   // Largest increase in one update
+            LIMIT_NO_INCREASE=3,    // No increase directly after a rejection
+            LIMIT_MAX_DECREASE=4,   // Largest decrease in one update
+            LIMIT_UPPER=5,          // Upper limit after a solver failure
+            LIMIT_DTMAX=6,          // Maximum time step
+            LIMIT_DTMIN=7,          // Minimum time step
+            LIMIT_CONSTANT=8,       // Constant time step (debug mode)
+            LIMIT_FAILURE=9         // Reduced after a solver failure
+        };
+        bool saveStepInfo = true;
+        // Whether the current interval has already been recorded (an
+        // exception may come after the interval was recorded, e.g. from
+        // the post-processing of an accepted step)
+        bool intervalRecorded = false;
+        std::vector<real_t> info_t, info_dt, info_dtNext, info_error;
+        std::vector<int32_t> info_outcome, info_unknown, info_ir, info_multiple, info_limit;
+
         // Set to true if the most recently taken time step was
         // accepted (i.e. if the two half-steps + the full step
         // resulted in an error which was smaller than the tolerance;
@@ -166,6 +201,13 @@ namespace DREAM {
         real_t HalfStepTime() const { return this->tAccepted + 0.5*this->dtInterval; }
         bool ShouldCheckError();
         bool UpdateStep();
+        void LocateLargestChange(const len_t, int32_t&, int32_t&);
+        void RecordInterval(
+            const step_outcome, const real_t error=-1, const int32_t unknown=-1,
+            const int32_t ir=-1, const int32_t multiple=-1,
+            const step_limit limit=LIMIT_NONE
+        );
+        void RecordFailure(const step_limit);
 
         const char *GetStageName(ts_stage);
 
@@ -176,7 +218,8 @@ namespace DREAM {
 			ConvergenceChecker*, int_t checkEvery=0, bool verbose=false, bool constantStep=false,
 			const real_t dtMax=0, const real_t dtMin=0, const real_t minSaveDt=0,
 			enum OptionConstants::timestepper_adaptive_accept accept=
-				OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED
+				OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED,
+			bool saveStepInfo=true
         );
         ~TimeStepperAdaptive();
 
@@ -187,6 +230,7 @@ namespace DREAM {
         virtual real_t MaxTime() const override;
         virtual real_t NextTime() override;
         virtual void ValidateStep() override;
+        virtual void SaveData(SFile*, const std::string&) override;
 
         virtual void PrintProgress() override;
     };

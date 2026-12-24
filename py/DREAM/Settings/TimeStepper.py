@@ -55,6 +55,7 @@ class TimeStepper:
         self.dtmax = None
         self.dtmin = None
         self.accept = ACCEPT_EXTRAPOLATED
+        self.saveinfo = True
         self.automaticstep = None
         self.safetyfactor = None
         self.alpha = 0
@@ -144,6 +145,15 @@ class TimeStepper:
         steps (0 = save every step).
         """
         self.minsavedt = dt
+
+
+    def setSaveInfo(self, saveinfo=True):
+        """
+        For the adaptive time stepper, sets whether to save information
+        about every interval taken (time step, outcome, largest error and
+        the quantity limiting the time step) to the output.
+        """
+        self.saveinfo = bool(saveinfo)
 
 
     def setNt(self, nt):
@@ -288,6 +298,7 @@ class TimeStepper:
             n = scal(data['nsavesteps'])
             self.nSaveSteps = n if self.type == TYPE_PRESCRIBED else int(n)
         if 'verbose' in data: self.verbose = bool(scal(data['verbose']))
+        if 'saveinfo' in data: self.saveinfo = bool(scal(data['saveinfo']))
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
         if 'terminatefunc' in data: self.terminatefunc = data['terminatefunc']
@@ -324,6 +335,7 @@ class TimeStepper:
             if self.dtmax is not None: data['dtmax'] = self.dtmax
             if self.dtmin is not None: data['dtmin'] = self.dtmin
             data['minsavedt'] = self.minsavedt
+            data['saveinfo'] = self.saveinfo
             data['tolerance'] = self.tolerance.todict()
             data['verbose'] = self.verbose
         elif self.type == TYPE_IONIZATION:
