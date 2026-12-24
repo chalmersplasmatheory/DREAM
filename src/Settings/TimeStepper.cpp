@@ -2,7 +2,9 @@
  * Construct a time stepper object.
  */
 
+#include "DREAM/Constants.hpp"
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/IO.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
 #include "DREAM/TimeStepper/TimeStepper.hpp"
 #include "DREAM/TimeStepper/TimeStepperConstant.hpp"
@@ -156,6 +158,102 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
     ConvergenceChecker *cc = LoadToleranceSettings(
         MODULENAME, s, eqns, u, *nontrivials
     );
+
+	// The error estimate is the difference between two solutions of the
+	// non-linear solver, which are only accurate to within the tolerances
+	// of the solver. Smaller absolute tolerances than those of the solver
+	// make the time step follow the solver error, so they are raised to a
+	// multiple of the solver tolerances.
+	enum OptionConstants::solver_type stype =
+		(enum OptionConstants::solver_type)s->GetInteger("solver/type");
+	if (stype == OptionConstants::SOLVER_TYPE_NONLINEAR) {
+		const real_t SOLVER_TOLERANCE_FACTOR = 10;
+		ConvergenceChecker *ccSolver = LoadToleranceSettings(
+			"solver", s, eqns, u, *nontrivials
+		);
+
+		string raised;
+		for (len_t id : *nontrivials) {
+			const real_t abstol = cc->GetAbsoluteTolerance(id);
+			const real_t reltol = cc->GetRelativeTolerance(id);
+
+			// Error check disabled for this unknown
+			if (abstol == 0 && reltol == 0)
+				continue;
+
+			const string& name = u->GetUnknown(id)->GetName();
+			const real_t abstolMin = SOLVER_TOLERANCE_FACTOR*ccSolver->GetAbsoluteTolerance(id);
+			if (abstol < abstolMin) {
+				cc->SetAbsoluteTolerance(id, abstolMin);
+				raised += " " + name;
+			}
+
+			const real_t reltolSolver = ccSolver->GetRelativeTolerance(id);
+			if (reltol > 0 && reltol < SOLVER_TOLERANCE_FACTOR*reltolSolver)
+				DREAM::IO::PrintWarning(
+					MODULENAME ": The relative tolerance of '%s' (%e) is less than "
+					"%g times the relative tolerance of the solver (%e). The error "
+					"estimate may then be dominated by the solver error.",
+					name.c_str(), reltol, SOLVER_TOLERANCE_FACTOR, reltolSolver
+				);
+			else if (reltol == 0 && reltolSolver > 0)
+				DREAM::IO::PrintWarning(
+					MODULENAME ": '%s' has only an absolute tolerance (%e). The "
+					"solver error grows with the size of '%s' (relative tolerance "
+					"%e), so the error estimate may be dominated by the solver "
+					"error, and the time step may become very short.",
+					name.c_str(), max(abstol, abstolMin), name.c_str(), reltolSolver
+				);
+		}
+		delete ccSolver;
+
+		if (!raised.empty())
+			DREAM::IO::PrintInfo(
+				MODULENAME ": absolute tolerances raised to %g times those of the solver for:%s",
+				SOLVER_TOLERANCE_FACTOR, raised.c_str()
+			);
+	}
+
+	// The runaway and hot-electron current densities are e*c times the
+	// corresponding densities (or less), so their absolute tolerances are
+	// made consistent with those of the densities. Otherwise, e.g. the
+	// default absolute tolerance of j_re (e*c*1e-10 A/m^2) keeps controlling
+	// the time step while n_re is far below its absolute tolerance.
+	const char *densityCurrent[][2] = {
+		{OptionConstants::UQTY_N_RE, OptionConstants::UQTY_J_RE},
+		{OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_J_HOT}
+	};
+	string raisedCurrents;
+	for (auto &dc : densityCurrent) {
+		if (!u->HasUnknown(dc[0]) || !u->HasUnknown(dc[1]))
+			continue;
+
+		const len_t idn = u->GetUnknownID(dc[0]), idj = u->GetUnknownID(dc[1]);
+		bool nontrivialN = false, nontrivialJ = false;
+		for (len_t id : *nontrivials) {
+			nontrivialN = nontrivialN || (id == idn);
+			nontrivialJ = nontrivialJ || (id == idj);
+		}
+		if (!nontrivialN || !nontrivialJ)
+			continue;
+
+		const real_t abstolJ = cc->GetAbsoluteTolerance(idj);
+		const real_t reltolJ = cc->GetRelativeTolerance(idj);
+		// Error check disabled for the current density
+		if (abstolJ == 0 && reltolJ == 0)
+			continue;
+
+		const real_t abstolJMin = Constants::ec*Constants::c*cc->GetAbsoluteTolerance(idn);
+		if (abstolJ < abstolJMin) {
+			cc->SetAbsoluteTolerance(idj, abstolJMin);
+			raisedCurrents += string(" ") + dc[1];
+		}
+	}
+	if (!raisedCurrents.empty())
+		DREAM::IO::PrintInfo(
+			MODULENAME ": absolute tolerances of current densities raised to e*c times those of the densities for:%s",
+			raisedCurrents.c_str()
+		);
 
     return new TimeStepperAdaptive(
 		tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose,

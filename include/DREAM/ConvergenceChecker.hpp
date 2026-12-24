@@ -58,6 +58,8 @@ namespace DREAM {
 
         const real_t *GetErrorNorms() { return this->dx_2norm; }
         const real_t GetErrorScale(const len_t);
+        real_t GetAbsoluteTolerance(const len_t) const;
+        real_t GetRelativeTolerance(const len_t) const;
 
 		void SaveData(SFile*, const std::string&);
 
