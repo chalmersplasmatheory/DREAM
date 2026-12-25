@@ -339,7 +339,9 @@ is reduced where needed to keep the solution physical:
 
 The extrapolation is only more accurate when the solution changes smoothly in
 time. With sources that switch on or off abruptly, for example at a threshold,
-it can be less accurate than the single step when the tolerance is loose.
+it can be less accurate than the single step when the tolerance is loose. The
+factor of each interval, and what limited it, are saved in the
+:ref:`time step information <ds-timestep-adaptive-info>`.
 
 Other options
 *************
@@ -412,17 +414,21 @@ the next time step. In addition:
   removed after 100 accepted checks. If the solver fails more than 5 times
   before an interval is accepted, the simulation stops.
 
+.. _ds-timestep-adaptive-info:
+
 Time step information
 *********************
 By default, the adaptive time stepper saves information about every interval
 it takes to the output file, including rejected intervals and intervals where
 the solver failed: the start time and time step, the outcome, the largest
-error relative to its tolerance, the unknown with that error (with the radius
-and, e.g., the ion charge state of its element with the largest change), and
-what set the next time step. This shows which quantity, and so which process,
-limits the time step. It is written once at the end of the simulation, so it
-also includes the steps which are not saved because of
-``setMinSaveTimestep()``. It is turned off with
+error relative to its tolerance, the unknown with that error and the position
+(radius, momentum cell, ion charge state) of its element with the largest
+difference between the two solutions, what set the next time step, and, when
+the extrapolated solution is kept, the factor :math:`\theta` and the element
+which limited it. This shows which quantity, and so which process, limits the
+time step. Every interval is recorded, also those whose solution is not saved
+because of ``setMinSaveTimestep()``, and the record is written at the end of
+the simulation, also when it stops with an error. It is turned off with
 
 .. code-block:: python
 
@@ -434,7 +440,7 @@ interactive CLI ``py/cli/cli.py``), see :ref:`do-timestepperinfo`:
 .. code-block:: python
 
    do.timestepper                 # Summary
-   do.timestepper.plot()          # Time step, rejected steps and error
+   do.timestepper.plot()          # Time step, rejected intervals, error and theta
    do.timestepper.plot(x='logtime', tmax=1e-4)
 
 Ionization-based adaptive step length

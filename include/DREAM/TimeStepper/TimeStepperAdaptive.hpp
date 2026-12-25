@@ -116,7 +116,9 @@ namespace DREAM {
         // unknown with that error, the radial index (-1 for scalar unknowns)
         // and multiple (e.g. for 'n_i', the index over the charge states of
         // all ion species) of its element with the largest change between
-        // the two solutions, and what set the next time step.
+        // the two solutions, and what set the next time step. For kinetic
+        // unknowns, the index of the momentum cell of the element (at its
+        // radius) is also recorded (-1 for fluid and scalar unknowns).
         enum step_outcome {
             OUTCOME_UNCHECKED=0,    // Accepted without an error check
             OUTCOME_ACCEPTED=1,     // Error within the tolerance
@@ -141,7 +143,20 @@ namespace DREAM {
         // the post-processing of an accepted step)
         bool intervalRecorded = false;
         std::vector<real_t> info_t, info_dt, info_dtNext, info_error;
-        std::vector<int32_t> info_outcome, info_unknown, info_ir, info_multiple, info_limit;
+        std::vector<int32_t> info_outcome, info_unknown, info_ir, info_multiple, info_limit, info_cell;
+        // Extrapolation factor of the kept solution (-1 if it was not
+        // extrapolated), and the non-trivial unknown, radial index and
+        // multiple of the element which limited it (unknown = -1 if no
+        // element limited it, -2 if a model did not allow extrapolation)
+        std::vector<real_t> info_theta;
+        std::vector<int32_t> info_thetaUnknown, info_thetaIr, info_thetaMultiple, info_thetaCell;
+
+        // Element which limited the extrapolation factor in the last call
+        // to 'ExtrapolationFactor()' (index into the solution vector, or
+        // one of the values below)
+        static const int64_t THETA_NOT_LIMITED = -1;
+        static const int64_t THETA_MODEL = -2;
+        int64_t thetaLimitElement = THETA_NOT_LIMITED;
 
         // Set to true if the most recently taken time step was
         // accepted (i.e. if the two half-steps + the full step
@@ -201,11 +216,13 @@ namespace DREAM {
         real_t HalfStepTime() const { return this->tAccepted + 0.5*this->dtInterval; }
         bool ShouldCheckError();
         bool UpdateStep();
-        void LocateLargestChange(const len_t, int32_t&, int32_t&);
+        void LocateLargestChange(const len_t, int32_t&, int32_t&, int32_t&);
+        void ElementPosition(const len_t, const len_t, int32_t&, int32_t&, int32_t&);
+        void RecordExtrapolation(const real_t);
         void RecordInterval(
             const step_outcome, const real_t error=-1, const int32_t unknown=-1,
             const int32_t ir=-1, const int32_t multiple=-1,
-            const step_limit limit=LIMIT_NONE
+            const step_limit limit=LIMIT_NONE, const int32_t cell=-1
         );
         void RecordFailure(const step_limit);
 
