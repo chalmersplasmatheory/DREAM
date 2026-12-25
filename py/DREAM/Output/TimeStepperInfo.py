@@ -81,6 +81,19 @@ class TimeStepperInfo:
         self.multiple = arr('multiple', int)
         self.limit    = arr('limit', int)
 
+        # Extrapolation factor and the element which limited it (not in
+        # outputs from before these were recorded)
+        def arrOr(name, dtype, default):
+            a = arr(name, dtype)
+            return a if a.size == self.t.size else np.full(self.t.shape, default, dtype=dtype)
+
+        self.theta          = arrOr('theta', float, -1)
+        self.theta_unknown  = arrOr('theta_unknown', int, -1)
+        self.theta_ir       = arrOr('theta_ir', int, -1)
+        self.theta_multiple = arrOr('theta_multiple', int, -1)
+        self.cell           = arrOr('cell', int, -1)
+        self.theta_cell     = arrOr('theta_cell', int, -1)
+
 
     def __contains__(self, item):
         """
@@ -124,11 +137,31 @@ class TimeStepperInfo:
         error estimate). For the ion densities, the ion species is added,
         and also the charge state if ``multiple`` is ``True``.
         """
-        if self.unknown[i] < 0:
+        return self._elementName(self.unknown[i], self.multiple[i], multiple)
+
+
+    def getThetaQuantityName(self, i, multiple=True):
+        """
+        Returns the name of the quantity whose element limited the
+        extrapolation factor in the interval with index ``i``: ``None`` if
+        it was not limited by an element (or not extrapolated), and
+        ``'model'`` if a model did not allow extrapolation in the interval.
+        See :py:meth:`getQuantityName`.
+        """
+        if self.theta_unknown[i] == -2:
+            return 'model'
+        return self._elementName(self.theta_unknown[i], self.theta_multiple[i], multiple)
+
+
+    def _elementName(self, unknown, m, multiple):
+        """
+        Name of the given non-trivial unknown, with the ion species (and
+        charge state) of multiple 'm' for the ion quantities.
+        """
+        if unknown < 0:
             return None
 
-        name = self.nontrivials[self.unknown[i]]
-        m = self.multiple[i]
+        name = self.nontrivials[unknown]
         meta = self.output.ionmeta if self.output is not None else None
 
         perChargeState = name in ['n_i', 'n_i_abl']
@@ -154,6 +187,29 @@ class TimeStepperInfo:
         estimate). See :py:meth:`getQuantityName`.
         """
         return np.array([self.getQuantityName(i, multiple=multiple) for i in range(len(self))], dtype=object)
+
+
+    def getMomentum(self, i, theta=False):
+        """
+        For kinetic unknowns, returns the momentum coordinates (e.g.
+        ``(p, xi)``) of the element with the largest change in the interval
+        with index ``i`` (or, if ``theta`` is ``True``, of the element which
+        limited the extrapolation factor). Returns ``None`` for fluid and
+        scalar unknowns.
+        """
+        unknown = self.theta_unknown[i] if theta else self.unknown[i]
+        cell = self.theta_cell[i] if theta else self.cell[i]
+        if unknown < 0 or cell < 0 or self.output is None or self.output.grid is None:
+            return None
+
+        name = self.nontrivials[unknown]
+        g = self.output.grid.hottail if name == 'f_hot' else (self.output.grid.runaway if name == 'f_re' else None)
+        if g is None:
+            return None
+
+        # Cells are ordered with the first momentum coordinate fastest
+        p1, p2 = g.p1[:], g.p2[:]
+        return (p1[cell % p1.size], p2[cell // p1.size])
 
 
     def getRadius(self, i):
@@ -222,6 +278,39 @@ class TimeStepperInfo:
                 rad = f'ir = {ir}'
             s += f'  {q:20s} {a:9d} {r:9d}  {rad:>18s}\n'
 
+        # Extrapolation factor of the accepted checked intervals
+        ext = np.where(self.theta >= 0)[0]
+        if ext.size > 0:
+            th = self.theta[ext]
+            s += f'\nExtrapolation factor theta ({ext.size} extrapolated intervals):\n'
+            s += f'  {"theta = 1":35s} {np.sum(th >= 1):8d}\n'
+            s += f'  {"0.1 <= theta < 1":35s} {np.sum((th >= 0.1) & (th < 1)):8d}\n'
+            s += f'  {"0 < theta < 0.1":35s} {np.sum((th > 0) & (th < 0.1)):8d}\n'
+            s += f'  {"theta = 0":35s} {np.sum(th <= 0):8d}\n'
+
+            lim = [i for i in ext if self.theta_unknown[i] != -1]
+            if len(lim) > 0:
+                s += '\nExtrapolation factor limited by:\n'
+                s += f'  {"quantity":20s} {"intervals":>9s} {"median theta":>13s}  {"most common radius":>18s}\n'
+                stats = {}
+                for i in lim:
+                    q = self.getThetaQuantityName(i)
+                    st = stats.setdefault(q, [[], []])
+                    st[0].append(self.theta[i])
+                    st[1].append(self.theta_ir[i])
+
+                for q, (ths, irs) in sorted(stats.items(), key=lambda x: -len(x[1][0]))[:n]:
+                    irs = [ir for ir in irs if ir >= 0]
+                    if len(irs) == 0:
+                        rad = ''
+                    else:
+                        ir = np.bincount(irs).argmax()
+                        if self.output is not None and self.output.grid is not None:
+                            rad = f'r = {self.output.grid.r[ir]:.3g} m'
+                        else:
+                            rad = f'ir = {ir}'
+                    s += f'  {q:20s} {len(ths):9d} {np.median(ths):13.3g}  {rad:>18s}\n'
+
         return s
 
 
@@ -275,6 +364,21 @@ class TimeStepperInfo:
         valid = self.isChecked() & (self.unknown >= 0)
         q, c = np.unique(allnames[valid].astype(str), return_counts=True)
         top = [y for _, y in sorted(zip(-c, q))][:min(ncategories, len(COLORS))]
+
+        # Then the quantities which most often limit the extrapolation
+        # factor (so that a quantity has the same colour in all panels)
+        thnames = np.array([self.getThetaQuantityName(i, multiple=multiple) for i in range(len(self))], dtype=object)
+        lim = (self.theta >= 0) & (self.theta_unknown >= 0)
+        if np.any(lim):
+            q, c = np.unique(thnames[lim].astype(str), return_counts=True)
+            for y in [y for _, y in sorted(zip(-c, q))]:
+                if len(top) >= min(ncategories, len(COLORS)):
+                    break
+                if y not in top:
+                    top.append(y)
+
+        P['theta'] = self.theta[idx]
+        P['thetaNames'] = thnames[idx]
 
         names = allnames[idx]
         P['top']     = top
@@ -571,46 +675,125 @@ class TimeStepperInfo:
         return ax
 
 
+    def plotExtrapolation(self, ax=None, show=None, x='time', style=None, tmin=None, tmax=None,
+                          unit=None, ncategories=8, multiple=False, legend=True, **kwargs):
+        """
+        Plot the extrapolation factor :math:`\\theta` of the kept solution in
+        each extrapolated interval (see the ``accept`` option of the adaptive
+        time stepper), coloured by the quantity whose element limited it.
+        Light grey points are intervals where it was not limited
+        (:math:`\\theta = 1`), and dark diamonds intervals where a model did
+        not allow extrapolation (:math:`\\theta = 0`). See
+        :py:meth:`plotTimeStep` for the parameters.
+
+        :param kwargs: Passed on to ``matplotlib.axes.Axes.scatter``.
+
+        :return: a matplotlib axis object.
+        """
+        from matplotlib.lines import Line2D
+
+        P = kwargs.pop('_prepared', None) or self._prepare(x=x, style=style, tmin=tmin, tmax=tmax, unit=unit, ncategories=ncategories, multiple=multiple)
+
+        if ax is None:
+            ax = plt.axes()
+            if show is None:
+                show = True
+
+        theta, names, x0 = P['theta'], P['thetaNames'], P['x0']
+        ext = (theta >= 0)
+        s = 14 if P['style'] == 'points' else 6
+
+        handles = []
+        free = ext & np.array([nm is None for nm in names], dtype=bool)
+        model = ext & (names == 'model')
+        limited = ext & ~free & ~model
+        if np.any(free):
+            ax.scatter(x0[free], theta[free], **{'s': s, 'color': COLOR_UNCHECKED, 'zorder': 2, 'linewidths': 0, **kwargs})
+            handles.append(Line2D([], [], color=COLOR_UNCHECKED, marker='o', ls='none', ms=4, label='not limited'))
+
+        cats = np.array([nm if nm in P['qcolor'] else 'other' for nm in names], dtype=object)
+        for cat in P['top'] + ['other']:
+            m = limited & (cats == cat)
+            if not np.any(m):
+                continue
+            col = P['qcolor'].get(cat, COLOR_OTHER)
+            mk  = P['qmarker'].get(cat, 'o') if P['style'] == 'points' else 'o'
+            ax.scatter(x0[m], theta[m], **{'s': s, 'color': col, 'marker': mk, 'zorder': 3, 'linewidths': 0, **kwargs})
+            handles.append(Line2D([], [], color=col, marker=mk, ls='none', ms=4, label=cat))
+
+        if np.any(model):
+            ax.scatter(x0[model], theta[model], s=20, marker='D', facecolors='none', edgecolors=COLOR_DARK, linewidths=1, zorder=4)
+            handles.append(Line2D([], [], color=COLOR_DARK, marker='D', mfc='none', ls='none', ms=5, label='model'))
+
+        ax.set_ylim(-0.05, 1.05)
+        ax.set_ylabel(r'Extrapolation $\theta$')
+        self._finishAxes(ax, P)
+
+        if legend and len(handles) > 0:
+            lkw = dict(handles=handles, frameon=False, fontsize='x-small', loc='lower left',
+                bbox_to_anchor=(0, 1.0), ncol=min(len(handles), 6), handlelength=1.2,
+                title='Limited by:', title_fontsize='x-small')
+            try:
+                ax.legend(alignment='left', **lkw)
+            except TypeError:
+                ax.legend(**lkw)
+
+        if show:
+            plt.show(block=False)
+
+        return ax
+
+
     def plot(self, ax=None, show=None, x='time', style=None, tmin=None, tmax=None,
-             unit=None, ncategories=8, multiple=False, **kwargs):
+             unit=None, ncategories=8, multiple=False, extrapolation=None, **kwargs):
         """
         Plot an overview of the time steps: the time step of each interval
         coloured by the quantity with the largest error
         (:py:meth:`plotTimeStep`), for ``style='line'`` the rejected and
-        failed intervals (:py:meth:`plotRejected`), and the error relative
-        to its tolerance (:py:meth:`plotError`). See :py:meth:`plotTimeStep`
-        for the parameters.
+        failed intervals (:py:meth:`plotRejected`), the error relative to
+        its tolerance (:py:meth:`plotError`) and, if the solution was
+        extrapolated, the extrapolation factor (:py:meth:`plotExtrapolation`).
+        See :py:meth:`plotTimeStep` for the parameters.
 
-        :param ax:     List of matplotlib axes to plot in: two for
-                       ``style='points'`` (time step, error), three for
-                       ``style='line'`` (time step, rejected, error).
-                       Created in a new figure if not given.
-        :param kwargs: Passed on to :py:meth:`plotTimeStep`.
+        :param ax:            List of matplotlib axes to plot in, one per
+                              panel (time step, rejected intervals for
+                              ``style='line'``, error, extrapolation factor).
+                              Created in a new figure if not given.
+        :param extrapolation: Whether to plot the extrapolation factor
+                              (default: if any interval was extrapolated).
+        :param kwargs:        Passed on to :py:meth:`plotTimeStep`.
 
         :return: a list of matplotlib axis objects.
         """
         P = self._prepare(x=x, style=style, tmin=tmin, tmax=tmax, unit=unit, ncategories=ncategories, multiple=multiple)
 
+        if extrapolation is None:
+            extrapolation = bool(np.any(P['theta'] >= 0))
+
+        panels = ['dt'] + (['rejected'] if P['style'] == 'line' else []) + ['error'] + (['theta'] if extrapolation else [])
+        heights = {'dt': 3, 'rejected': 0.35, 'error': 2, 'theta': 1.6}
+
         genax = ax is None
         if genax:
-            if P['style'] == 'line':
-                fig, ax = plt.subplots(3, 1, sharex=True, figsize=(8, 6.4),
-                    gridspec_kw={'height_ratios': [3, 0.35, 2]})
-            else:
-                fig, ax = plt.subplots(2, 1, sharex=True, figsize=(8, 6),
-                    gridspec_kw={'height_ratios': [3, 2]})
+            hr = [heights[p] for p in panels]
+            fig, ax = plt.subplots(len(panels), 1, sharex=True, figsize=(8, 1.6+0.9*sum(hr)),
+                gridspec_kw={'height_ratios': hr})
             if show is None:
                 show = True
-        else:
-            nax = 3 if P['style'] == 'line' else 2
-            if len(ax) != nax:
-                raise ValueError(f"Expected {nax} axes for the style '{P['style']}', got {len(ax)}.")
+        elif len(ax) != len(panels):
+            raise ValueError(f"Expected {len(panels)} axes ({', '.join(panels)}), got {len(ax)}.")
 
-        self.plotTimeStep(ax=ax[0], show=False, _prepared=P, **kwargs)
-        ax[0].set_xlabel('')
-        if P['style'] == 'line':
-            self.plotRejected(ax=ax[1], show=False, _prepared=P)
-        self.plotError(ax=ax[-1], show=False, _prepared=P)
+        for a, p in zip(ax, panels):
+            if p == 'dt':
+                self.plotTimeStep(ax=a, show=False, _prepared=P, **kwargs)
+            elif p == 'rejected':
+                self.plotRejected(ax=a, show=False, _prepared=P)
+            elif p == 'error':
+                self.plotError(ax=a, show=False, _prepared=P)
+            elif p == 'theta':
+                self.plotExtrapolation(ax=a, show=False, _prepared=P)
+            if a is not ax[-1]:
+                a.set_xlabel('')
 
         if genax:
             fig.tight_layout()

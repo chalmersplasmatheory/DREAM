@@ -578,6 +578,7 @@ void TimeStepperAdaptive::ValidateStep() {
                         (this->sol_half[i] + theta*(this->sol_half[i] - this->sol_full[i]));
 
                 AcceptSolution(this->sol_init);
+                RecordExtrapolation(theta);
 
                 if (this->verbose)
                     DREAM::IO::PrintInfo(
@@ -732,9 +733,12 @@ real_t TimeStepperAdaptive::ExtrapolationFactor() {
         virtual const real_t *Full(const len_t id) const override { return ts->ElementsOf(ts->sol_full, id); }
     } sols(this);
 
+    this->thetaLimitElement = THETA_NOT_LIMITED;
     for (StepStateHolder *h : this->eqsys->GetStepStateHolders())
-        if (!h->AllowExtrapolation(sols))
+        if (!h->AllowExtrapolation(sols)) {
+            this->thetaLimitElement = THETA_MODEL;
             return 0;
+        }
 
     real_t theta = 1;
     len_t offset = 0;
@@ -772,8 +776,10 @@ real_t TimeStepperAdaptive::ExtrapolationFactor() {
                     const real_t d = yh - this->sol_full[i];
                     const real_t allowed =
                         (1-EXTRAPOLATION_THRESHOLD)*max(yh, (real_t)0);
-                    if (-d > allowed)
-                        theta = min(theta, allowed / (-d));
+                    if (-d > allowed && allowed / (-d) < theta) {
+                        theta = allowed / (-d);
+                        this->thetaLimitElement = (int64_t)i;
+                    }
                 }
 
                 i0 += nb;
@@ -927,12 +933,12 @@ bool TimeStepperAdaptive::UpdateStep() {
         if (!converged && this->dt <= this->dtMin) {
             this->abortRun = true;
             if (this->saveStepInfo) {
-                int32_t ir = -1, multiple = -1;
+                int32_t ir = -1, multiple = -1, cell = -1;
                 if (maxErr > 0)
-                    LocateLargestChange(maxErri, ir, multiple);
+                    LocateLargestChange(maxErri, ir, multiple, cell);
                 RecordInterval(
                     OUTCOME_REJECTED, maxErr, (maxErr > 0 ? (int32_t)maxErri : -1),
-                    ir, multiple, LIMIT_DTMIN
+                    ir, multiple, LIMIT_DTMIN, cell
                 );
             }
             throw TimeStepperException(
@@ -964,14 +970,14 @@ bool TimeStepperAdaptive::UpdateStep() {
     this->dt = dt;
 
     if (this->saveStepInfo) {
-        int32_t ir = -1, multiple = -1, unknown = -1;
+        int32_t ir = -1, multiple = -1, unknown = -1, cell = -1;
         if (maxErr > 0) {
             unknown = (int32_t)maxErri;
-            LocateLargestChange(maxErri, ir, multiple);
+            LocateLargestChange(maxErri, ir, multiple, cell);
         }
         RecordInterval(
             converged ? OUTCOME_ACCEPTED : OUTCOME_REJECTED,
-            maxErr, unknown, ir, multiple, limit
+            maxErr, unknown, ir, multiple, limit, cell
         );
     }
 
@@ -990,7 +996,7 @@ bool TimeStepperAdaptive::UpdateStep() {
  *              single multiple).
  */
 void TimeStepperAdaptive::LocateLargestChange(
-    const len_t iNontrivial, int32_t &ir, int32_t &multiple
+    const len_t iNontrivial, int32_t &ir, int32_t &multiple, int32_t &cell
 ) {
     len_t offset = 0;
     for (len_t i = 0; i < iNontrivial; i++)
@@ -1009,6 +1015,30 @@ void TimeStepperAdaptive::LocateLargestChange(
         }
     }
 
+    ElementPosition(iNontrivial, imax, ir, multiple, cell);
+}
+
+/**
+ * Determine the radial index and multiple of an element of a non-trivial
+ * unknown.
+ *
+ * iNontrivial: Index of the unknown among the non-trivial unknowns.
+ * imax:        Index of the element among the elements of the unknown.
+ * ir:          On return, the radial index of the element (-1 for
+ *              scalar unknowns).
+ * multiple:    On return, the multiple of the element (e.g. for the ion
+ *              densities, the index over the charge states of all ion
+ *              species; 0 for unknowns with a single multiple).
+ * cell:        On return, the index of the momentum cell of the element
+ *              on the momentum grid of its radius (-1 for fluid and
+ *              scalar unknowns).
+ */
+void TimeStepperAdaptive::ElementPosition(
+    const len_t iNontrivial, const len_t imax, int32_t &ir, int32_t &multiple,
+    int32_t &cell
+) {
+    FVM::UnknownQuantity *uq = this->unknowns->GetUnknown(this->nontrivials[iNontrivial]);
+
     // Elements are ordered by multiple, then by cell; the cells of each
     // radius are those of its momentum grid (one cell for fluid unknowns)
     FVM::Grid *grid = uq->GetGrid();
@@ -1016,20 +1046,24 @@ void TimeStepperAdaptive::LocateLargestChange(
     multiple = (int32_t)(imax / nCells);
 
     // Scalar unknowns have no radius
+    cell = -1;
     if (grid == this->eqsys->GetScalarGrid()) {
         ir = -1;
         return;
     }
 
-    len_t cell = imax % nCells;
+    len_t c = imax % nCells;
     len_t i = 0;
     for (; i < grid->GetNr(); i++) {
         const len_t n = grid->GetMomentumGrid(i)->GetNCells();
-        if (cell < n)
+        if (c < n)
             break;
-        cell -= n;
+        c -= n;
     }
     ir = (int32_t)i;
+
+    if (i < grid->GetNr() && grid->GetMomentumGrid(i)->GetNCells() > 1)
+        cell = (int32_t)c;
 }
 
 /**
@@ -1038,7 +1072,8 @@ void TimeStepperAdaptive::LocateLargestChange(
  */
 void TimeStepperAdaptive::RecordInterval(
     const step_outcome outcome, const real_t error, const int32_t unknown,
-    const int32_t ir, const int32_t multiple, const step_limit limit
+    const int32_t ir, const int32_t multiple, const step_limit limit,
+    const int32_t cell
 ) {
     if (!this->saveStepInfo)
         return;
@@ -1052,8 +1087,43 @@ void TimeStepperAdaptive::RecordInterval(
     this->info_ir.push_back(ir);
     this->info_multiple.push_back(multiple);
     this->info_limit.push_back((int32_t)limit);
+    this->info_cell.push_back(cell);
+    this->info_theta.push_back(-1);
+    this->info_thetaUnknown.push_back(-1);
+    this->info_thetaIr.push_back(-1);
+    this->info_thetaMultiple.push_back(-1);
+    this->info_thetaCell.push_back(-1);
 
     this->intervalRecorded = true;
+}
+
+/**
+ * Add the extrapolation factor of the kept solution, and the element which
+ * limited it, to the record of the current (accepted) interval.
+ */
+void TimeStepperAdaptive::RecordExtrapolation(const real_t theta) {
+    if (!this->saveStepInfo || !this->intervalRecorded || this->info_t.empty())
+        return;
+
+    int32_t unknown = (int32_t)this->thetaLimitElement, ir = -1, multiple = -1, cell = -1;
+    if (this->thetaLimitElement >= 0) {
+        // Find the non-trivial unknown of the element
+        len_t offset = 0, k = 0;
+        for (; k < this->nontrivials.size(); k++) {
+            const len_t N = this->unknowns->GetUnknown(this->nontrivials[k])->NumberOfElements();
+            if ((len_t)this->thetaLimitElement < offset + N)
+                break;
+            offset += N;
+        }
+        unknown = (int32_t)k;
+        ElementPosition(k, (len_t)this->thetaLimitElement - offset, ir, multiple, cell);
+    }
+
+    this->info_theta.back() = theta;
+    this->info_thetaUnknown.back() = unknown;
+    this->info_thetaIr.back() = ir;
+    this->info_thetaMultiple.back() = multiple;
+    this->info_thetaCell.back() = cell;
 }
 
 /**
@@ -1107,5 +1177,11 @@ void TimeStepperAdaptive::SaveData(SFile *sf, const string& name) {
     sf->WriteList(name + "/ir", this->info_ir.data(), n);
     sf->WriteList(name + "/multiple", this->info_multiple.data(), n);
     sf->WriteList(name + "/limit", this->info_limit.data(), n);
+    sf->WriteList(name + "/cell", this->info_cell.data(), n);
+    sf->WriteList(name + "/theta", this->info_theta.data(), n);
+    sf->WriteList(name + "/theta_unknown", this->info_thetaUnknown.data(), n);
+    sf->WriteList(name + "/theta_ir", this->info_thetaIr.data(), n);
+    sf->WriteList(name + "/theta_multiple", this->info_thetaMultiple.data(), n);
+    sf->WriteList(name + "/theta_cell", this->info_thetaCell.data(), n);
 }
 
