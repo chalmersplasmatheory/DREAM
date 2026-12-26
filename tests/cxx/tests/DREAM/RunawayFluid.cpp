@@ -260,7 +260,9 @@ DREAM::RunawayFluid *RunawayFluid::GetRunawayFluidSingleImpuritySpecies(
     DREAM::FVM::UnknownQuantityHandler *unknowns = GetUnknownHandlerSingleImpuritySpecies(grid, IMPURITY_DENSITY, IMPURITY_Z0, IMPURITY_Z,
        HYDROGEN_DENSITY, T_cold);
     
-    len_t N_IONS = 2; len_t Z_IONS[2] = {1, IMPURITY_Z};
+    // IonHandler keeps this array for future rebuilds and owns it.
+    const len_t N_IONS = 2;
+    auto *Z_IONS = new len_t[N_IONS]{1, IMPURITY_Z};
     DREAM::IonHandler *ionHandler = GetIonHandler(grid,unknowns, N_IONS, Z_IONS);
     ionHandler->Rebuild();
 
@@ -292,7 +294,8 @@ DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     DREAM::AnalyticDistributionRE::dist_mode re_dist_mode = (eceff_mode==DREAM::OptionConstants::COLLQTY_ECEFF_MODE_SIMPLE) ? 
             DREAM::AnalyticDistributionRE::RE_PITCH_DIST_SIMPLE : DREAM::AnalyticDistributionRE::RE_PITCH_DIST_FULL;
     DREAM::AnalyticDistributionRE *distRE =  new DREAM::AnalyticDistributionRE(grid->GetRadialGrid(), unknowns, nuD, cqEc, re_dist_mode, 100*sqrt(std::numeric_limits<real_t>::epsilon()));
-	real_t comptonFlux = 0.0, comptonFlux_t = 0.0;
+	// The interpolator borrows these values across rebuilds.
+	static const real_t comptonFlux = 0.0, comptonFlux_t = 0.0;
 	DREAM::FVM::Interpolator1D *comptonFlux_i = new DREAM::FVM::Interpolator1D(
 		1, 1, &comptonFlux_t, &comptonFlux,
 		DREAM::FVM::Interpolator1D::INTERP_NEAREST, false
@@ -308,6 +311,44 @@ DREAM::RunawayFluid *RunawayFluid::ConstructRunawayFluid(
     );
     REFluid->Rebuild(0);
     return REFluid;
+}
+
+/**
+ * A change of density moves the optimum momentum. On returning to the
+ * original plasma, the previous guess should not shift the threshold.
+ * Check both signs of the avalanche rate within 1 ppm of the cold start.
+ */
+static bool CheckEceffWarmStart(DREAM::RunawayFluid *rf) {
+    using Opt = DREAM::OptionConstants;
+    auto *u = rf->GetUnknowns();
+    const real_t threshold = rf->GetEffectiveCriticalField(0);
+    const len_t idE = u->GetUnknownID(Opt::UQTY_E_FIELD);
+    auto scaleDensity = [&](real_t scale) {
+        for (auto name : {Opt::UQTY_ION_SPECIES, Opt::UQTY_N_COLD, Opt::UQTY_N_TOT}) {
+            const len_t id = u->GetUnknownID(name);
+            const real_t *data = u->GetUnknownData(id);
+            vector<real_t> scaled(data, data + u->GetUnknown(id)->NumberOfElements());
+            for (auto &n : scaled)
+                n *= scale;
+            u->Store(id, scaled.data());
+        }
+        rf->GetIonHandler()->Rebuild();
+    };
+
+    for (real_t sign : {-1.0, 1.0}) {
+        scaleDensity(1e-3);
+        rf->Rebuild(0);
+        if (!(rf->GetEffectiveCriticalField(0) < threshold))
+            return false;
+
+        scaleDensity(1e3);
+        const real_t E = threshold*(1 + sign*1e-6);
+        u->Store(idE, &E);
+        rf->Rebuild(0);
+        if (!(sign*rf->GetAvalancheGrowthRate(0) > 0))
+            return false;
+    }
+    return true;
 }
 
 bool RunawayFluid::CompareEceffWithTabulated(){
@@ -381,7 +422,25 @@ bool RunawayFluid::CompareEceffWithTabulated(){
             if(delta>threshold)
                 this->PrintWarning("Eceff mode test Delta: %e", delta);
             success = success && delta < threshold;
+            if (ECEFF_MODES[eceffMode] != DREAM::OptionConstants::COLLQTY_ECEFF_MODE_CYLINDRICAL &&
+                !CheckEceffWarmStart(REFluid)) {
+                this->PrintError(
+                    "Eceff warm start failed for mode %d, plasma %d.",
+                    (int)ECEFF_MODES[eceffMode], (int)i_test
+                );
+                success = false;
+            }
+            auto *ions = REFluid->GetIonHandler();
+            auto *u = REFluid->GetUnknowns();
+            auto *dist = REFluid->GetAnalyticDistributionRE();
+            auto *grid = u->GetUnknown(id_ions)->GetGrid();
+            auto *radialGrid = grid->GetRadialGrid();
             delete REFluid;
+            delete dist;
+            delete ions;
+            delete u;
+            delete grid;
+            delete radialGrid;
         }
     }
     return success;

@@ -15,6 +15,8 @@
 #include "FVM/GSLException.hpp"
 #include "DREAM/Equations/EffectiveCriticalField.hpp"
 
+#include <algorithm>
+#include <cmath>
 
 using namespace DREAM;
 
@@ -112,6 +114,147 @@ bool EffectiveCriticalField::GridRebuilt(){
     return true;
 }
 
+namespace {
+    using Params = EffectiveCriticalField::UContributionParams;
+    constexpr real_t MIN_TRIAL_P = 0.1, MAX_MOMENTUM = 1000;
+
+    // Fit over +/-0.4% in p. Limit each move to about a factor two.
+    constexpr real_t LOG_P_SPACING = 0.004, MAX_LOG_P_STEP = 0.7;
+
+    // At fixed p, the collision frequencies are independent of E and
+    // GetAatP is linear in E. Only the two pitch averages change.
+    struct MomentumBalance {
+        const Params &q;
+        const real_t p, drag, A;
+
+        MomentumBalance(const Params &q, real_t p, real_t field)
+            : q(q), p(p), drag(p*q.nuS->evaluateAtP(q.ir, p, q.collSettingsForEc)),
+              A(q.analyticDist->GetAatP(q.ir, p, q.collSettingsForEc, &field)) {}
+
+        real_t Electric(real_t E, real_t pitch) const {
+            return E*q.EFieldTerm->EvaluateREPitchDistAverage(q.ir, p, &pitch);
+        }
+
+        real_t Synchrotron(real_t pitch) const {
+            return q.SynchrotronTerm->EvaluateREPitchDistAverage(q.ir, p, &pitch);
+        }
+    };
+
+    // Find the positive zero of U(p,E) by secant iteration in log(E).
+    // The log ratio stays well scaled even for a poor initial field.
+    bool BalanceField(const Params &q, real_t p, real_t &E, bool *radiationDominated = nullptr) {
+        const MomentumBalance b(q, p, 1);
+        if (!(b.drag > 0 && b.A > 0 && std::isfinite(b.A)))
+            return false;
+
+        real_t x = std::log(E), prevX = 0, prevF = 0;
+        for (int i = 0; i < 12; ++i) {
+            const real_t A = b.A*E;
+            const real_t gain = b.Electric(E, A);
+            const real_t loss = b.drag - b.Synchrotron(A);
+            if (!(gain > 0 && loss > 0))
+                return false;
+            const real_t f = std::log(gain/loss);
+            if (std::abs(f) < 1e-11) {
+                // Check for competing minima when synchrotron losses
+                // account for more than 75% of the momentum loss.
+                if (radiationDominated)
+                    *radiationDominated = loss > 4*b.drag;
+                return true;
+            }
+            if (!std::isfinite(f) || (i && f == prevF))
+                return false;
+
+            // Unit slope for the first step, i.e. rescale E by loss/gain.
+            const real_t dx = i ? f*(x-prevX)/(f-prevF) : f;
+            prevX = x;
+            prevF = f;
+            x -= dx;
+            E = std::exp(x);
+            if (!(E > 0 && std::isfinite(E)))
+                return false;
+        }
+        return false;
+    }
+
+    // When synchrotron losses dominate, the interpolated pitch averages
+    // can give several nearby extrema. Check for positive acceleration
+    // elsewhere at the proposed threshold before accepting a local minimum.
+    real_t CheckNearbyMomenta(Params &q, real_t p, real_t E) {
+        q.Eterm = E;
+        real_t best = p, minF = 0;
+        // Sample both sides, doubling the log-distance every two probes
+        // to resolve narrow as well as widely separated minima.
+        for (real_t d = 2*LOG_P_SPACING; d < MAX_LOG_P_STEP; d *= std::sqrt(2.0)) {
+            for (real_t offset : {-d, d}) {
+                const real_t trial = p*std::exp(offset);
+                if (trial <= MIN_TRIAL_P || trial >= MAX_MOMENTUM)
+                    continue;
+                const real_t f = EffectiveCriticalField::UAtPFunc(trial, &q);
+                if (f < minF) {
+                    minF = f;
+                    best = trial;
+                }
+            }
+        }
+        return best;
+    }
+
+    // If U increases through zero at E=E0(p), the first field for which
+    // any p accelerates is min_p E0(p). Fit a parabola in log(p), using
+    // the sign of the slope to safeguard the step if the fit is poor.
+    bool FindBalanceMinimum(Params &q, real_t p, real_t E) {
+        constexpr real_t h = LOG_P_SPACING, maxStep = MAX_LOG_P_STEP;
+        const real_t ratio = std::exp(h);
+        real_t lo = MIN_TRIAL_P, hi = MAX_MOMENTUM;
+        bool checked = false;
+
+        for (int i = 0; i < 20; ++i) {
+            if (!(p > lo && p < hi && p*ratio < MAX_MOMENTUM && E > 0 && std::isfinite(E)))
+                return false;
+            bool radiative;
+            if (!BalanceField(q, p, E, &radiative))
+                return false;
+            real_t left = E, right = E;
+            if (!BalanceField(q, p/ratio, left) || !BalanceField(q, p*ratio, right))
+                return false;
+
+            const real_t curvature = (left-E) + (right-E);
+            const real_t step = curvature > 0 ? 0.5*h*(left-right)/curvature
+                                               : (left > right ? maxStep : -maxStep);
+            if (std::abs(step) <= h) {
+                const real_t minimum = E - 0.5*curvature*(step/h)*(step/h);
+                if (!(minimum > 0 && std::isfinite(minimum)))
+                    return false;
+                if (radiative && !checked) {
+                    checked = true;
+                    const real_t better = CheckNearbyMomenta(q, p, minimum);
+                    if (better != p) {
+                        // Keep the new search near the better sample. An
+                        // unrestricted step can jump back to the first minimum.
+                        const real_t width = std::exp(0.5*std::abs(std::log(better/p)));
+                        lo = std::max(MIN_TRIAL_P, better/width);
+                        hi = std::min(MAX_MOMENTUM, better*width);
+                        p = better;
+                        continue;
+                    }
+                }
+                q.p_optimum = p*std::exp(step);
+                q.Eterm = minimum;
+                return true;
+            }
+
+            if (left < right)
+                hi = p;
+            else
+                lo = p;
+            p *= std::exp(std::clamp(step, -maxStep, maxStep));
+            if (p <= lo || p >= hi)
+                p = std::sqrt(lo*hi);
+        }
+        return false;
+    }
+}
 
 /**
  * Calculates and stores the effective critical field for runaway generation.
@@ -146,6 +289,20 @@ void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_to
             gsl_function_fdf UExtremumFunc;
             for (len_t ir=0; ir<nr; ir++){
                 gsl_parameters.ir = ir;
+                const real_t p = ECRIT_POPTIMUM_PREV[ir];
+                const real_t ratio = ECRIT_ECEFFOVERECTOT_PREV[ir];
+                const bool warm = p != POPTIMUM_INITGUESS || ratio != ECEFFOVERECTOT_INITGUESS;
+
+                // If a rejected step left a poor guess, retry from the defaults.
+                if ((warm && FindBalanceMinimum(gsl_parameters, p, ratio*Ec_tot[ir])) ||
+                    FindBalanceMinimum(gsl_parameters, POPTIMUM_INITGUESS, ECEFFOVERECTOT_INITGUESS*Ec_tot[ir])) {
+                    effectiveCriticalField[ir] = gsl_parameters.Eterm;
+                    ECRIT_ECEFFOVERECTOT_PREV[ir] = gsl_parameters.Eterm/Ec_tot[ir];
+                    ECRIT_POPTIMUM_PREV[ir] = gsl_parameters.p_optimum;
+                    continue;
+                }
+
+                // Fall back to the original nested search with the initial guesses intact.
                 // it was found empirically that with a 4% margin, typical simulations
                 // will seldom end up outside of the interval
                 gsl_parameters.p_ex_lo = 0.98 * ECRIT_POPTIMUM_PREV[ir];
@@ -271,7 +428,7 @@ real_t EffectiveCriticalField::FindUExtremumAtE(real_t Eterm, void *par){
     gsl_function F;
     F.function = &(UAtPFunc);
     F.params = params;
-    real_t p_upper_threshold = 1000; // larger momenta are not physically relevant in our scenarios
+    real_t p_upper_threshold = MAX_MOMENTUM; // larger momenta are not physically relevant in our scenarios
     FindPExInterval(
         p_ex_guess, p_ex_lo, p_ex_up,
         F_ex_guess, F_ex_lo, F_ex_up,
@@ -378,15 +535,8 @@ void EffectiveCriticalField::FindPExInterval(
  * Evaluates -U(p) at given Eterm.
  */
 real_t EffectiveCriticalField::UAtPFunc(real_t p, void *par){
-    struct UContributionParams *params = (struct UContributionParams *) par;
-    len_t ir = params->ir;
-    real_t Eterm = fabs(params->Eterm);
-    CollisionQuantity::collqty_settings *collSettingsForEc = params->collSettingsForEc;
-
-    real_t NuSContrib = -p*params->nuS->evaluateAtP(ir,p,collSettingsForEc);
-    real_t A = params->analyticDist->GetAatP(ir,p,collSettingsForEc, &Eterm);
-    real_t EContrib =  Eterm * params->EFieldTerm->EvaluateREPitchDistAverage(ir,p,&A);
-    real_t SynchContrib = params->SynchrotronTerm->EvaluateREPitchDistAverage(ir,p,&A);
-
-    return -(EContrib + NuSContrib + SynchContrib) ;
+    const auto &q = *static_cast<UContributionParams*>(par);
+    const real_t E = std::abs(q.Eterm);
+    const MomentumBalance b(q, p, E);
+    return -(b.Electric(E, b.A) - b.drag + b.Synchrotron(b.A));
 }
