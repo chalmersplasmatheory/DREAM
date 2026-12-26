@@ -604,6 +604,15 @@ void FluxSurfaceAverager::FindBouncePoints(
     gsl_func.function = &(xiParticleFunction);
     gsl_func.params = &xi_params;
 
+    // For xi0 = 0 (within round-off in B/Bmin, i.e. xi0^2 below ~1e-16),
+    // the particle is infinitely deeply trapped and both bounce points
+    // are at theta_Bmin. There is then no sign change for the root finder.
+    if (xiParticleFunction(theta_Bmin, &xi_params) <= 0) {
+        *theta_b1 = theta_Bmin;
+        *theta_b2 = theta_Bmin;
+        return;
+    }
+
     FluxSurfaceAverager::FindThetas(theta_Bmin, theta_Bmax, theta_b1, theta_b2, gsl_func, gsl_fsolver, isSymmetric);
 }
 
