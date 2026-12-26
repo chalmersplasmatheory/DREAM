@@ -14,7 +14,7 @@ namespace DREAM {
     class TransportBC : public FVM::BC::BoundaryCondition {
     public:
         enum bctype {
-            TRANSPORT_BC_F0,            // Assume f=0 at r>rmax
+            TRANSPORT_BC_F0,            // Zero diffusive trace at r=rmax, no advective inflow
             TRANSPORT_BC_DF_CONST       // Assume d^2 f / dr^2 = 0 at r>rmax (i.e. df/dr = const)
         };
 
