@@ -26,6 +26,7 @@
 #include "tests/DREAM/MollerEnergyKernel.hpp"
 #include "tests/DREAM/MollerDeltaAngleKernel.hpp"
 #include "tests/DREAM/MeanExcitationEnergy.hpp"
+#include "tests/DREAM/PitchScatterFrequency.hpp"
 #include "tests/DREAM/RunawayFluid.hpp"
 #include "tests/FVM/AdvectionTerm.hpp"
 #include "tests/FVM/AdvectionDiffusionTerm.hpp"
@@ -56,6 +57,7 @@ void init() {
     add_test(new DREAMTESTS::_DREAM::MollerEnergyKernel("dream/mollerenergy"));
     add_test(new DREAMTESTS::_DREAM::MollerDeltaAngleKernel("dream/mollerdelta"));
     add_test(new DREAMTESTS::_DREAM::MeanExcitationEnergy("dream/meanexcitationenergy"));
+    add_test(new DREAMTESTS::_DREAM::PitchScatterFrequency("dream/pitchscatterfrequency"));
     add_test(new DREAMTESTS::_DREAM::RunawayFluid("dream/runawayfluid"));
     add_test(new DREAMTESTS::FVM::AdvectionTerm("fvm/advectionterm"));
     add_test(new DREAMTESTS::FVM::DiffusionTerm("fvm/diffusionterm"));
