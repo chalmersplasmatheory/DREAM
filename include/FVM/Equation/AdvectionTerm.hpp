@@ -166,6 +166,13 @@ namespace DREAM::FVM {
         AdvectionInterpolationCoefficient *GetInterpolationCoeff1() { return this->delta1; }
         AdvectionInterpolationCoefficient *GetInterpolationCoeff2() { return this->delta2; }
 
+        // For operators evaluated at independent trial states.
+        void DisableFluxLimiterDamping() {
+            withDynamicFluxLimiterDamping = false;
+            dampingWithIteration = 1;
+            fluxLimiterDampingFactor = 1;
+        }
+
         void RebuildFluxLimiterDamping(const real_t, const real_t);
         void RebuildInterpolationCoefficients(UnknownQuantityHandler*, real_t**, real_t**, real_t**);
 

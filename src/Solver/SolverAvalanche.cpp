@@ -148,10 +148,6 @@ real_t SolverAvalanche::Normalize(Vector& x) const {
 }
 
 void SolverAvalanche::Evaluate(const Vector& x, Vector& result) {
-    // FieldColumn evaluates the same shape at several fields. Each
-    // residual must use the stencil of its own trial state, independent
-    // of earlier perturbations or the number of coefficient rebuilds.
-    unknowns->BeginNonlinearSolve();
     unknowns->Store(nontrivial_unknowns, x.data());
     if (!external)
         unknowns->Store(idR, &x[n]);
@@ -250,6 +246,9 @@ void SolverAvalanche::AssembleShifted(real_t shift) {
 void SolverAvalanche::Iterate(Vector& x, real_t scale) {
     Vector R(n+1), column(n+1), u(n+1), w(n+1), previous(n+1);
     auto *op = unknown_equations->at(idF)->GetOperatorUnsafe(idF);
+    // FieldColumn probes E +/- dE at fixed shape. Each trial needs its own
+    // unrelaxed stencil. Relax the bordered correction below instead.
+    op->GetAdvectionDiffusion()->DisableFluxLimiterDamping();
     auto *p = op->GetInterpolationCoeff1(), *xi = op->GetInterpolationCoeff2();
     const auto pMethod = p->GetInterpolationMethod(), xiMethod = xi->GetInterpolationMethod();
     using Interp = FVM::AdvectionInterpolationCoefficient;
