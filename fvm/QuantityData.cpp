@@ -14,6 +14,7 @@
  * it possible to store only a select set of time steps, thus saving memory.
  */
 
+#include <algorithm>
 #include <string>
 #include "FVM/FVMException.hpp"
 #include "FVM/QuantityData.hpp"
@@ -226,18 +227,9 @@ void QuantityData::Store(Vec& vec, const len_t offset, bool mayBeConstant) {
  *                in certain external objects depending on this data.
  */
 void QuantityData::Store(const real_t *vec, const len_t offset, bool mayBeConstant) {
-    if (mayBeConstant) {
-        // Check if the current and given data are
-        // exactly equal (i.e. constant)
-        real_t s = 0;
-        for (len_t i = 0; i < nElements; i++)
-            s += this->data[i] - vec[offset+i];
-
-        // Equal?
-        if (s == 0) {
-            this->hasChanged = false;
-            return;
-        }
+    if (mayBeConstant && std::equal(this->data, this->data + nElements, vec + offset)) {
+        this->hasChanged = false;
+        return;
     }
 
     // Data is updated
@@ -264,15 +256,11 @@ void QuantityData::Store(
     const real_t *const* vec, bool mayBeConstant
 ) {
     if (mayBeConstant) {
-        // Check if the current and given data are
-        // exactly equal (i.e. constant)
-        real_t s = 0;
-        for (len_t i = 0; i < m; i++)
-            for (len_t j = 0; j < n; j++)
-                s += this->data[i*n + j] - vec[i][j];
+        bool unchanged = true;
+        for (len_t i = 0; i < m && unchanged; i++)
+            unchanged = std::equal(vec[i], vec[i] + n, this->data + i*n);
 
-        // Equal?
-        if (s == 0) {
+        if (unchanged) {
             this->hasChanged = false;
             return;
         }
