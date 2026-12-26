@@ -366,10 +366,16 @@ bool MomentQuantity::SetJacobianBlock(
  * rhs: Equation right-hand-side.
  */
 void MomentQuantity::SetMatrixElements(Matrix *mat, real_t*) {
-    #define X(ID,V) \
-        IND_ARR[N_IND] = offset + (ID); \
-        VAL_ARR[N_IND]= (V) * integrand[offset + (ID)]; \
-        N_IND++; 
+    // The quadrature visits p first, but PETSc inserts a new row much
+    // faster in increasing column order. Each selected pitch strip is
+    // contiguous in memory, starting at j0 even for a half-space moment.
+    #define X(ID,V) { \
+        const len_t col = (ID); \
+        const len_t k = col - j0*np1; \
+        IND_ARR[k] = offset + col; \
+        VAL_ARR[k] = (V) * integrand[offset + col]; \
+        N_IND++; \
+    }
     #define ApplyX(IR) \
         mat->SetRow((IR),N_IND,IND_ARR, VAL_ARR); \
         N_IND = 0;
