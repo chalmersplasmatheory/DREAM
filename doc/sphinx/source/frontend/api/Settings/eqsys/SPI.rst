@@ -4,6 +4,8 @@ SPI
 ===
 DREAM includes support for introducing ions to the plasma through Shattered Pellet Injections (SPI). The user can initialise an arbitrary number of shards with given initial sizes, positions, velocities and compositions. This class deals with the settings for the initialization and evolution of the shard sizes, positions and velocities as well as the distribution of the ablated material around the shards. The compositions are set by adding an ion species for every species the pellet is composed of and connecting this ion species to the relevant shards, see the documentation for the :ref:`Ions<ds-eqsys-ions>` class.
 
+SPI requires the non-linear :ref:`solver<ds-solver>` (``Solver.NONLINEAR``).
+
 .. contents:: Page overview
    :local:
    :depth: 3

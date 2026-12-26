@@ -45,6 +45,13 @@ SPIHandler *SimulationGenerator::ConstructSPIHandler(FVM::Grid *g, FVM::UnknownQ
     enum OptionConstants::eqterm_spi_magnetic_field_dependence_mode spi_magnetic_field_dependence_mode = (enum OptionConstants::eqterm_spi_magnetic_field_dependence_mode)s->GetInteger(MODULENAME "/magneticFieldDependenceMode");
     enum OptionConstants::eqterm_spi_shift_mode spi_shift_mode = (enum OptionConstants::eqterm_spi_shift_mode)s->GetInteger(MODULENAME "/shift");
 
+    // The SPI equations are only implemented for the non-linear solver
+    if ((enum OptionConstants::solver_type)s->GetInteger("solver/type") == OptionConstants::SOLVER_TYPE_LINEARLY_IMPLICIT)
+        throw SettingsException(
+            "SPI: Shattered pellet injections are not supported by the linearly implicit solver. "
+            "Use the non-linear solver instead."
+        );
+
     len_t nZ;
     len_t nZSPInShard;
     len_t nShard;

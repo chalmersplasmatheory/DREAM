@@ -7,6 +7,7 @@ from scipy.constants import N_A
 from . EquationException import EquationException
 from . UnknownQuantity import UnknownQuantity
 import DREAM.Settings.Equations.IonSpecies as Ions
+import DREAM.Settings.Solver as Solver
 from ... helpers import scal
 
 
@@ -772,6 +773,8 @@ SHIFT_MODE_NEGLECT, TDrift = None, T0Drift = None, DeltaYDrift = None, RmDrift =
             raise EquationException("spi: Invalid value assigned to 'deposition'. Expected integer.")
         if type(self.shift) != int:
             raise EquationException("spi: Invalid value assigned to 'shift'. Expected integer.")
+        if self.ablation != ABLATION_MODE_NEGLECT and self.settings.solver.type == Solver.LINEAR_IMPLICIT:
+            raise EquationException("spi: Shattered pellet injections are not supported by the linearly implicit solver. Use the non-linear solver instead.")
         if self.shift == SHIFT_MODE_ANALYTICAL:
             if self.T0Drift<0: 
                 raise EquationException("spi: Invalid value assigned to 'T0Drift'. Expected positive float.")
