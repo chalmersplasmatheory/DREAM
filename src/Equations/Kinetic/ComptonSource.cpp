@@ -201,10 +201,10 @@ real_t ComptonSource::GetSourceFunctionJacobian(len_t ir, len_t i, len_t j, cons
             real_t pc = REFluid->GetEffectiveCriticalRunawayMomentum(ir);
             if (pc == std::numeric_limits<real_t>::infinity())
                 return 0.;
-            real_t Eeff = REFluid->GetEffectiveCriticalField(ir);
+            real_t threshold = REFluid->GetCriticalMomentumThreshold(ir);
             real_t Eterm = unknowns->GetUnknownData(id_Eterm)[ir];
             real_t sgnE = (Eterm>0) - (Eterm<0);
-            return -1/2 * (-integrand(pc, &params)) * pc * sgnE/( fabs(Eterm) - Eeff ) ;
+            return -1/2 * (-integrand(pc, &params)) * pc * sgnE/( fabs(Eterm) - threshold ) ;
         }
         else if(derivId==id_ntot) {
             struct intparams params = {this->limit, this->wp, this->integratedComptonSpectrum, this->C1, this->C2, this->C3};

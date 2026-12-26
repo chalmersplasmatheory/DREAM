@@ -3,7 +3,7 @@ TEX=latexmk
 TEXF=-pdf -pdflatex="pdflatex" -outdir="pdf"
 BIB=biber
 
-all: adaptive_timestep ampere_faraday bootstrap_current charge_states discretisation dreicer frozen-current heat-transport HyperresistivityFromPerturbation kinioniz_approx magnetic_compression psi0psi1evaluation RunawayTransportRechesterRosenbluth SPIcoordinates SPIDeltaSource SvenssonTransport theory trappedbc
+all: adaptive_timestep ampere_faraday bootstrap_current charge_states discretisation dreicer frozen-current heat-transport HyperresistivityFromPerturbation kinioniz_approx magnetic_compression matched_avalanche psi0psi1evaluation RunawayTransportRechesterRosenbluth SPIcoordinates SPIDeltaSource SvenssonTransport theory trappedbc
 
 adaptive_timestep: adaptive_timestep.pdf
 
@@ -26,6 +26,8 @@ HyperresistivityFromPerturbation: HyperresistivityFromPerturbation.pdf
 kinioniz_approx: kinioniz_approx.pdf
 
 magnetic_compression: magnetic_compression.pdf
+
+matched_avalanche: matched_avalanche.pdf
 
 psi0psi1evaluation: psi0psi1evaluation.pdf
 

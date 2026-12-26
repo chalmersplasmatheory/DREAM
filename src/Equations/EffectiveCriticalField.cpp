@@ -91,6 +91,7 @@ bool EffectiveCriticalField::GridRebuilt(){
     nr = rGrid->GetNr();
     ECRIT_ECEFFOVERECTOT_PREV = new real_t[nr];
     ECRIT_POPTIMUM_PREV = new real_t[nr];
+    interiorMaximum.assign(nr, false);
     // Initial guess: Eceff/Ectot \approx 1.0
     // with a corresponding critical momentum at p=10mc  
     for(len_t ir=0; ir<nr; ir++){ 
@@ -121,7 +122,7 @@ bool EffectiveCriticalField::GridRebuilt(){
  * is the net momentum advection term averaged over an analytic pitch
  * angle distribution.
  */
-void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_tot, const real_t *Ec_free, real_t *effectiveCriticalField){
+void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_tot, const real_t *Ec_free, real_t *effectiveCriticalField, bool refine){
     switch (Eceff_mode)
     {
         case OptionConstants::COLLQTY_ECEFF_MODE_EC_TOT : { // or COLLQTY_ECEFF_MODE_NOSCREENING to be consistent with 
@@ -144,6 +145,7 @@ void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_to
             gsl_function_fdf UExtremumFunc;
             for (len_t ir=0; ir<nr; ir++){
                 gsl_parameters.ir = ir;
+                gsl_parameters.refine = refine;
                 // it was found empirically that with a 4% margin, typical simulations
                 // will seldom end up outside of the interval
                 gsl_parameters.p_ex_lo = 0.98 * ECRIT_POPTIMUM_PREV[ir];
@@ -155,10 +157,15 @@ void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_to
                 UExtremumFunc.params = &gsl_parameters; 
 
                 real_t E_root = ECRIT_ECEFFOVERECTOT_PREV[ir] * Ec_tot[ir];
-                RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, refine ? 1e-10 : 2e-3, 0);
+                // A derivative evaluation can leave p_optimum at a displaced field.
+                // The matched source needs the actual maximum at the returned root.
+                if (refine)
+                    FindUExtremumAtE(E_root, &gsl_parameters);
                 effectiveCriticalField[ir] = E_root;
 
                 ECRIT_ECEFFOVERECTOT_PREV[ir] = effectiveCriticalField[ir]/Ec_tot[ir];
+                interiorMaximum[ir] = gsl_parameters.interior;
                 ECRIT_POPTIMUM_PREV[ir] = gsl_parameters.p_optimum;
             }
         }
@@ -267,8 +274,12 @@ real_t EffectiveCriticalField::FindUExtremumAtE(real_t Eterm, void *par){
 
     // If the extremum is at a larger momentum than p_upper_threshold (or doesn't exist at all), 
     // we will define Eceff as the value where U(p_upper_threshold) = 0. 
-    if(p_ex_up > p_upper_threshold)
+    params->interior = p_ex_up <= p_upper_threshold;
+    if (!params->interior) {
+        if (params->refine)
+            params->p_optimum = p_upper_threshold;
         return UAtPFunc(p_upper_threshold,params);
+    }
 
     gsl_min_fminimizer_set_with_values(
         gsl_fmin, &F, 
@@ -278,7 +289,7 @@ real_t EffectiveCriticalField::FindUExtremumAtE(real_t Eterm, void *par){
     );
 
     int status;
-    real_t rel_error = 1e-3, abs_error=0;
+    real_t rel_error = params->refine ? 1e-7 : 1e-3, abs_error=0;
     len_t max_iter = 30;
     for (len_t iteration = 0; iteration < max_iter; iteration++ ){
         status     = gsl_min_fminimizer_iterate(gsl_fmin);
@@ -369,4 +380,31 @@ real_t EffectiveCriticalField::UAtPFunc(real_t p, void *par){
     real_t SynchContrib = params->SynchrotronTerm->EvaluateREPitchDistAverage(ir,p,&A);
 
     return -(EContrib + NuSContrib + SynchContrib) ;
+}
+
+
+/**
+ * Sensitivity to the pitch exponent at the force maximum. Hold both p and
+ * the explicit electric factor fixed when taking the log derivative.
+ */
+EffectiveCriticalField::PitchResponse EffectiveCriticalField::GetPitchResponse(
+    len_t ir, real_t field
+) const {
+    if (Eceff_mode != OptionConstants::COLLQTY_ECEFF_MODE_FULL || !interiorMaximum[ir])
+        throw DREAMException("FLUID_MATCHED needs an interior FULL force maximum at ir=" LEN_T_PRINTF_FMT ".", ir);
+
+    const real_t p = ECRIT_POPTIMUM_PREV[ir];
+    real_t A = gsl_parameters.analyticDist->GetAatP(ir,p,collSettingsForEc,&field);
+    const real_t electric = field*AveragedEFieldTerm->EvaluateREPitchDistAverage(ir,p,&A);
+    auto force = [&](real_t scale) {
+        real_t a = A*scale;
+        return field*AveragedEFieldTerm->EvaluateREPitchDistAverage(ir,p,&a)
+            + AveragedSynchrotronTerm->EvaluateREPitchDistAverage(ir,p,&a);
+    };
+    const real_t h = 2e-3;
+    const real_t derivative = (force(1+h)-force(1-h))/(2*h);
+    if (!(A>0 && electric>0 && derivative>0))
+        throw DREAMException("Invalid pitch response for FLUID_MATCHED at ir=" LEN_T_PRINTF_FMT ".", ir);
+
+    return {p, std::sqrt(rGrid->GetFSA_B2(ir))/A, derivative/(electric+derivative)};
 }

@@ -119,8 +119,8 @@ runaway region. This runaway mechanism is commonly known as the *avalanche
 mechanism* and will lead to an exponential growth in the number of runaway
 electrons.
 
-DREAM provides two fluid avalanche growth rates, ``FLUID`` and
-``FLUID_HESSLOW``, and two kinetic knock-on sources. ``ROSENBLUTH_PUTVINSKI`` uses the
+DREAM provides three fluid avalanche growth rates, ``FLUID``,
+``FLUID_HESSLOW`` and ``FLUID_MATCHED``, and two kinetic knock-on sources. ``ROSENBLUTH_PUTVINSKI`` uses the
 Rosenbluth–Putvinski (RP) approximation with infinitely energetic primaries
 aligned with the magnetic field. ``BOLTZMANN`` uses the Møller
 collision gain term for primaries with the energies and pitches resolved
@@ -128,7 +128,7 @@ on the kinetic grids, with stationary cold target electrons.
 
 .. note::
 
-   Note that also fluid growth rates can be used in simulations involving the
+   The ``FLUID`` and ``FLUID_HESSLOW`` rates can also be used with the
    runaway grid. In these simulations, the runaways produced with the fluid
    source term are added to the :math:`\xi=1` cell on the runaway grid (if
    :math:`E > 0`, otherwise to the :math:`\xi=-1` cell).
@@ -143,6 +143,8 @@ on the kinetic grids, with stationary cold target electrons.
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_FLUID``                | Modified ``HESSLOW`` model                                                                                      |
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
+| ``AVALANCHE_MODE_FLUID_MATCHED``        | Experimental stationary number rate with a corrected avalanche zero and a smooth high-field match               |
++-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_FLUID_HESSLOW``        | Implements Eq (14) in `Hesslow NF (2019) <https://doi.org/10.1088/1741-4326/ab26c2>`_                           |
 +-----------------------------------------+-----------------------------------------------------------------------------------------------------------------+
 | ``AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI`` | Kinetic source term derived by `Rosenbluth and Putvinski (1997) <https://doi.org/10.1088/0029-5515/37/10/I03>`_ |
@@ -155,6 +157,63 @@ The ``FLUID`` model modifies the ``FLUID_HESSLOW`` model by replacing the denomi
 :math:`\sqrt{4+\bar\nu_s\bar\nu_D}` appearing in (14) of the Hesslow paper by 
 :math:`\sqrt{4\bar\nu_s+\bar\nu_s\bar\nu_D}`, which increases the accuracy for 
 nearly neutral plasmas dominated by hydrogen collisions.
+
+**Matched stationary number rate**
+
+The experimental ``FLUID_MATCHED`` rate describes the net growth of a
+dilute runaway population. It uses local plasma and flux-surface quantities
+and requires a fluid runaway population. To enable it in an existing
+fluid calculation, use
+
+.. code-block:: python
+
+   import DREAM.Settings.CollisionHandler as Collisions
+   import DREAM.Settings.Equations.RunawayElectrons as Runaways
+
+   ds.runawaygrid.setEnabled(False)
+   ds.collisions.collfreq_type = Collisions.COLLFREQ_TYPE_PARTIALLY_SCREENED
+   ds.collisions.pstar_mode = Collisions.PSTAR_MODE_COLLISIONLESS
+   ds.collisions.lnlambda = Collisions.LNLAMBDA_ENERGY_DEPENDENT
+   ds.eqsys.n_re.setEceff(Runaways.COLLQTY_ECEFF_MODE_FULL)
+   ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_FLUID_MATCHED)
+   ds.other.include('fluid/Eceff', 'fluid/GammaAva',
+                    'fluid/dGammaAva_dE', 'fluid/dGammaAva_dn')
+
+The collision settings affect other terms too. Keep them identical in
+comparisons. With ``FLUID_MATCHED``, ``fluid/Eceff`` gives the field
+:math:`E_0` at which ``fluid/GammaAva`` vanishes. The model estimates
+this field from the FULL force maximum and its sensitivity to the pitch
+exponent. The uncorrected FULL threshold still sets the reference
+momentum scale for primary sources, the analytic runaway spectrum and
+Svensson transport. Consequently ``fluid/pCrit`` may be infinite even
+when ``fluid/GammaAva`` is positive.
+
+The source is :math:`n_{\rm RE}\Gamma(|E|)`. For :math:`|E|\le E_0`,
+the rate is the signed tangent :math:`G(|E|/E_0-1)`. A monotone rational
+cubic matches the value and first derivative at both ends of the interval
+from :math:`E_0` to the field at :math:`p_\star=0.5`. Above it the model
+uses a polynomial approximation to a reduced toroidal Møller response.
+The correction to the force threshold, :math:`G` and the two cubic weights
+are empirical. See ``doc/notes/matched_avalanche.tex`` for the derivation
+and ``src/Equations/MatchedAvalanche.hpp`` for the implementation. The signed field derivative is
+set to zero at the cusp at zero field. The total density derivative
+includes only the explicit birth-density dependence. The background
+quantities are updated on rebuild and held fixed in these derivatives.
+
+Use this option for studies of stationary number multiplication in
+partially screened plasmas with a smooth interior force maximum. Tests
+cover prescribed deuterium backgrounds including neutral D, Ar and Ne
+on smooth toroidal surfaces. Accuracy can deteriorate near the zero.
+The negative rate is a continuation for fluid use. It does not resolve
+slowing-down transients, reversal of an existing beam, or radial losses.
+The code rejects an invalid force maximum or a nonphysical match.
+
+.. note::
+
+   At very high fields, :math:`p_\star` can fall below 0.06 in units of
+   :math:`m_e c`. The matched rate is less thoroughly validated in this
+   range. The same high-field expression is evaluated without clipping
+   the momentum. Inspect ``fluid/pStar`` when assessing extrapolations.
 
 The kinetic models ``ROSENBLUTH_PUTVINSKI`` and ``BOLTZMANN`` require the ``pCutAvalanche``
 setting to be specified, which introduces a model cutoff below which no knock-ons will
@@ -664,6 +723,11 @@ The hottail generation can be activated if and only if ``f_hot`` is in ``analyti
 
 Effective critical electric field
 -----------------------------------
+The calculation below gives the force-balance field. For the standard
+fluid avalanche rates it also gives the marginal field ``fluid/Eceff``.
+The ``FLUID_MATCHED`` option uses this calculation as an intermediate
+step and reports its corrected zero-growth field in ``fluid/Eceff``.
+
 DREAM allows the effective critical electric field to be calculated following
 the method outlined in `Hesslow PPCF (2018) <https://doi.org/10.1088/1361-6587/aac33e>`_,
 which has here been generalized to the case of tokamak geometry 
@@ -730,17 +794,17 @@ In the DREAM calculation we account for the contributions from electric field ac
 and slowing down (collisional with screening effect plus mean-force bremsstrahlung loss) using the exact 
 advection terms that would be included in a regular ``SUPERTHERMAL`` simulation. 
 
-The critical effective field :math:`E_c^\mathrm{eff}` is then defined as the minimum value of the electric field 
+The force-balance field :math:`E_F` is then defined as the minimum value of the electric field
 for which there exists a real solution to :math:`U(p) = 0`. That is,
 
 .. math::
 
-   E_c^\mathrm{eff} = \mathrm{min}\Biggl( \frac{\left\langle\boldsymbol{E}\cdot\boldsymbol{B}\right\rangle}{\sqrt{\left\langle B^2 \right\rangle}}  ~ \Bigg| ~ U(p) = 0  \Biggr)
+   E_F = \mathrm{min}\Biggl( \frac{\left\langle\boldsymbol{E}\cdot\boldsymbol{B}\right\rangle}{\sqrt{\left\langle B^2 \right\rangle}}  ~ \Bigg| ~ U(p) = 0  \Biggr)
 
 Algorithm
 ^^^^^^^^^
 The critical field calculation has two main steps: initialisation of splines (typically once per simulation), 
-and solution of the optimization problem for :math:`E_c^\mathrm{eff}` (at each time step or iteration of the solver).
+and solution of the optimization problem for :math:`E_F` (at each time step or iteration of the solver).
 
 Initialisation of splines
 *************************
@@ -778,7 +842,7 @@ one-dimensional root finding problem
 where :math:`U_e` is the extremum of :math:`U(p)` with respect to :math:`p` 
 at a given :math:`\left\langle \boldsymbol{E}\cdot\boldsymbol{B} \right\rangle`. This is solved 
 with an unbounded secant method (Newton's method with the numerical derivative taken between 
-successive iterations), where the initial guess in each solve is that :math:`E_c^\mathrm{eff}/E_c^\mathrm{tot}`
+successive iterations), where the initial guess in each solve is that :math:`E_F/E_c^\mathrm{tot}`
 is constant in time.
 
 The inner layer is the minimization problem 
@@ -795,7 +859,7 @@ is enclosed -- this is typically needed less than once in a thousand solves.
 
 Settings
 ^^^^^^^^
-The model used for :math:`E_c^\mathrm{eff}` is controlled with the following settings:
+The following settings control the reference field used in the fluid calculation:
 
 +------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
 | Option                             | Description                                                                                                                                       |

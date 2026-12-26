@@ -1,0 +1,334 @@
+\documentclass{notes}
+\usepackage{lmodern}
+\usepackage{amssymb}
+
+\title{A matched fluid rate for runaway avalanches}
+\author{\DREAM\ developers}
+\date{}
+\newcommand{\EF}{E_{\rm F}}
+\newcommand{\Ec}{E_{\rm c}^{\rm eff}}
+\newcommand{\nr}{n_{\rm RE}}
+\newcommand{\nt}{n_{\rm tot}}
+\newcommand{\fp}{f_{\rm p}}
+\newcommand{\pstar}{p_\star}
+\newcommand{\av}[1]{\langle #1\rangle}
+\newcommand{\ga}{\Gamma_{\rm ava}}
+\newcommand{\join}{E_{\rm j}}
+\newcommand{\gj}{\Gamma_{\rm j}}
+\newcommand{\der}{\partial}
+\raggedbottom
+\begin{document}
+\maketitle
+
+\noindent
+At what field does a small population of fast electrons start to multiply?
+In a fixed plasma, let $f$ denote the fast population and let $\mathcal L_E$
+include acceleration, collisions, radiation, knock-on gain and losses at
+the momentum boundaries. A stationary \emph{shape} can grow or decay in
+amplitude. Writing $f=\nr(t)\phi_E$ with $\int\phi_E\,\dd\Omega=1$ gives
+\begin{equation}
+    \mathcal L_E\phi_E=\ga\phi_E,\qquad
+    \ga=\int\mathcal L_E\phi_E\,\dd\Omega,\qquad
+    \left.\frac{\der\nr}{\der t}\right|_{\rm ava}=\ga\nr .
+    \label{eq:number}
+\end{equation}
+Here $\dd\Omega$ includes the phase-space Jacobian and the integral
+includes any reservoir counted in $\nr$. At marginality, births balance
+losses. We define the positive field $\Ec$ by $\ga(\Ec)=0$.
+
+\section{Two ways to estimate marginality}
+The usual \DREAM\ calculation asks whether an electron can sustain its
+momentum against drag and radiation \cite{critical}. Let $U(p,E)$ be the
+pitch-averaged momentum drift. For a smooth interior maximum, the first
+point where a region of positive drift appears satisfies
+\begin{equation}
+ U(p_m,\EF)=0,\qquad U_p(p_m,\EF)=0,\qquad U_{pp}(p_m,\EF)<0 .
+ \label{eq:force}
+\end{equation}
+This condition provides a useful estimate $\EF$ of $\Ec$. It contains
+no explicit count of new secondaries. A parent slowing down through the
+tail can produce a secondary before it is lost. The number balance in
+\eqref{eq:number} can therefore vanish at a different field.
+
+The standard fluid rate uses $\EF$ as its zero. The
+\texttt{FLUID\_MATCHED} option starts from the same calculation, estimates
+a correction and a right derivative, then connects them to a high-field
+rate. Both options report the zero of the selected number rate as
+\texttt{fluid/Eceff}. The symbol $p_m$ describes a point on the drift
+curve. It need not equal the mean momentum of the population.
+
+\paragraph{Conventions.}
+Write $E=|\av{\bb E\cdot\bb B}|/\sqrt{\av{B^2}}$, in V/m, and use
+$p=|\bb p|/(m_e c)$, $\gamma=\sqrt{1+p^2}$ and $\alpha=e/(m_e c)$
+with $e>0$. Angular brackets denote a flux-surface average.
+We use the frequencies
+\begin{equation}
+ K=4\pi r_e^2 c\nt,\qquad
+ \nu_R=\frac{e^4\av{B^2}}{6\pi\epsilon_0(m_e c)^3},
+ \qquad F_m=\alpha\EF .
+ \label{eq:rates}
+\end{equation}
+The target density $\nt$ counts bound and free electrons.
+All three quantities in \eqref{eq:rates} have units of inverse seconds.
+
+\newpage
+\section{From the force maximum to the number zero}
+Near the maximum, a small momentum flux motivates solving the pitch
+balance first. With $b=B/B_{\min}$ the \texttt{FULL} calculation uses
+\begin{equation}
+ f(\xi_0\mid p)\propto\exp[-A g(\xi_0)],\quad
+ A=\frac{2\alpha E\sqrt{\av{b^2}}}{p\nu_D(p)},\quad
+ g(\xi_0)=\int_{\xi_0}^1
+ \frac{\xi'_0}{\av{\xi'}}\,\mathbf{1}_{|\xi'_0|>\xi_T}\,\dd\xi'_0 .
+\end{equation}
+The integral runs over passing intervals only. Here $\xi_0$ is the
+pitch cosine at $B_{\min}$ and $\xi_T$ is the trapped--passing boundary.
+For uniform $B$, $g=1-\xi_0$. With the bounce average denoted by braces,
+define
+\begin{equation}
+ [X]_A=\frac{\int\mathcal V'\{X\}\exp(-Ag)\,\dd\xi_0}
+ {\int\mathcal V'\exp(-Ag)\,\dd\xi_0},\qquad
+ U=E[\mathcal A_E]_A-p\nu_s^{\rm F}+[\mathcal A_R]_A.
+\end{equation}
+The electric drift $\mathcal A_E$ is per unit field, $\mathcal A_R$ is
+the signed synchrotron drift and $\nu_s^{\rm F}$ includes bremsstrahlung
+stopping power. See also the bounce-averaged field calculation in
+\texttt{theory.tex}.
+
+\subsection{Sensitivity to pitch}
+At $(p_m,\EF)$, put $P=\EF[\mathcal A_E]_A$ and
+$Q=\der U/\der\ln A$ at fixed $p$ and explicit $E$.
+Since $A\propto E$ at fixed $p$ and $U_p=0$ at the optimum, differentiation
+along the optimized drift gives
+\begin{equation}
+ \frac{\dd\max_p U}{\dd\ln E}=P+Q,\qquad
+ \chi=\frac{Q}{P+Q},\qquad w=\frac{\sqrt{\av{b^2}}}{A}.
+\end{equation}
+Thus a fractional change $\delta\ln A$ in pitch concentration at fixed
+field would shift the force root by $-\chi\,\delta\ln A$ to first order.
+The implementation evaluates $Q$ by differencing at $A(1\pm0.002)$.
+This sensitivity motivates the correction below but does not fix its size.
+
+\subsection{Empirical closure}
+Let $u=1/\gamma(p_m)$, $\ell=\sqrt{\nu_R p_m/F_m}$ and let $\fp$ be
+the effective passing fraction. With $S_m=S(p_m)$ from the next section,
+the fitted field and scaled right derivative $G=\Ec\,\ga'(\Ec+0)$ are
+\begin{align}
+ C_m&=0.756-0.28\fp-0.72u-0.12\ell-0.28\ln[S_m/(15K)],\\
+ \Ec&=\EF\exp(-\chi^2 C_m)(1-0.60\chi u\ell^2),\label{eq:zero}\\
+ G&=\frac{K^{0.60}F_m^{0.40}}{p_m}
+ \exp\!\left[2.18-1.68\chi-0.26(1-\fp)\ln(w/0.20)-2u(1-u)\right].
+ \label{eq:slope}
+\end{align}
+The powers give $G$ units of a rate. The coefficients, including the
+quadratic dependence in \eqref{eq:zero}, are fitted to kinetic behaviour.
+
+\newpage
+\section{Growth at high fields}
+The effective critical momentum provides a convenient parameter for the
+high-field branch. In the superthermal collision model define
+\begin{equation}
+ S(p)=\frac{p^3\nu_s(p)}{\gamma^2},\qquad
+ D(p)=\frac{p^3\nu_D(p)}{\gamma},\qquad
+ g_B=\frac{\av B}{\sqrt{\av{B^2}}}.
+\end{equation}
+Here $S$ excludes radiation. Both frequencies retain their momentum
+dependence from screening and the Coulomb logarithm. Following the
+critical-momentum approach of Ref.~\cite{avalanche}, the
+\DREAM\ \texttt{FLUID} convention gives the implicit relation
+\begin{equation}
+ F(p)=\frac{1}{p^2}\sqrt{\frac{S(p)[D(p)+4S(p)]}{\fp}},\qquad
+ \mathcal E(p)=F(p)/\alpha,\qquad \mathcal E(\pstar)=E .
+ \label{eq:pstar}
+\end{equation}
+This last equality applies above $\EF$. At lower fields the code uses
+$\max(E,\EF)$ in the momentum solve. In particular, substituting
+\eqref{eq:pstar} into the reference rate gives
+\begin{equation}
+ \Gamma_{\rm FLUID}=
+ \frac{K\alpha(E-\EF)\sqrt{\fp}}{\sqrt{S(D+4S)}}
+ =\frac{K}{\pstar^2}\frac{E-\EF}{\max(E,\EF)} .
+ \label{eq:old}
+\end{equation}
+For $E\gg\EF$ this identifies the gain scale $K/\pstar^2$. It also
+shows why a small error in the field zero matters. At fixed $E>\EF$,
+shifting only the zero by $\delta E$ changes the rate by a fraction
+$-\delta E/(E-\EF)$. The matched model treats the marginal slope and the
+high-field response as separate inputs.
+
+\subsection{Reduced M\o ller response}
+At $p=\pstar$, define
+\begin{align}
+ \eta &=\frac{K g_B}{p^2 F(p)},&
+ \rho &=\frac{\nu_R p g_B}{F(p)},\\
+ \Phi(\eta)&=\frac{\eta}{2}\left[\ln(\eta/2)+\gamma_{\rm E}-\frac32\right]
+              -\frac{\eta^2}{6},&
+ R&=\exp(L-0.03C)\left[1-\rho\exp(H)\right].
+\end{align}
+Here $\gamma_{\rm E}$ is Euler's constant. The dimensionless ratio $\eta$
+compares the gain scale with electric acceleration, including the geometry
+factor $g_B$. The response used by the code is
+\begin{equation}
+ \Gamma_h(\mathcal E(p))=\frac{K}{p^2}
+ \frac{R}{1-\eta[\ln(1/p)+C+\Phi(\eta)]}.
+ \label{eq:high}
+\end{equation}
+The fitted functions $L,C,H$ are listed in the appendix. The numerator
+describes the prompt response with a radiation correction. Expanding
+the reciprocal denominator at small $\eta$ gives a first correction
+$\eta[\ln(1/p)+C]$ at fixed $p$. Equation~\eqref{eq:high} specifies a
+reduced model of the kinetic gain. Its coefficients cannot be obtained
+from the critical-momentum relation alone.
+
+\newpage
+\section{Connecting the two regimes}
+Evaluate \eqref{eq:pstar} and \eqref{eq:high} at $p_j=0.5$ to obtain
+$\join=\mathcal E(p_j)$ and $\gj=\Gamma_h(\join)$. The implementation
+requires $\join>\max(\Ec,\EF)$. The high-field slope is obtained without
+a second momentum solve. For $p_\pm=p\exp(\pm 2\times10^{-4})$ take
+\begin{equation}
+ \Gamma_h'(\mathcal E(p))\simeq
+ \frac{\Gamma_h(\mathcal E(p_-))-\Gamma_h(\mathcal E(p_+))}
+      {\mathcal E(p_-)-\mathcal E(p_+)}.
+\end{equation}
+For $\Delta=\join-\Ec$, introduce the dimensionless quantities
+\begin{equation}
+ t=\frac{E-\Ec}{\Delta},\quad q=1-t,\quad Y=\frac{\Delta}{\Ec},\quad
+ d=\frac{YG}{\gj},\quad v=\frac{\Delta\Gamma_h'(\join)}{\gj}.
+\end{equation}
+We require a unit rise from 0 to 1 with endpoint slopes $d$ and $v$.
+A quadratic with fixed endpoints has only one free coefficient.
+A rational cubic leaves two shape parameters $a,c$ after matching both
+slopes. The resulting rate is
+\begin{equation}
+ \ga(E)=
+ \begin{cases}
+ G(E/\Ec-1),&E\leq\Ec,\\[2pt]
+ \displaystyle\gj\frac{d t q^2+(c-v)t^2q+t^3}
+ {q^3+a t q^2+c t^2 q+t^3},&\Ec<E<\join,\\[5pt]
+ \Gamma_h(E),&E\geq\join.
+ \end{cases}
+ \label{eq:matched}
+\end{equation}
+Expanding the fraction about either endpoint gives $dt+O(t^2)$
+and $1-vq+O(q^2)$, respectively. Thus the right derivative at marginality
+is $G/\Ec$, and the upper slope agrees to the accuracy of the numerical
+derivative. The linear extension below marginality is a fluid prescription.
+It can underestimate the loss rate well below the zero.
+
+\subsection{Keeping the rate monotone}
+The initial weights are empirical,
+\begin{align}
+ a_0&=1+Y\exp(2.46-3.10\chi+1.12\ell)(Y/5)^{-0.20}(p_m/4)^{0.58},\\
+ c_0&=a_0\exp(0.27-0.35\chi-0.53/d-0.13\xi_T^2).
+\end{align}
+Multiply both by $\max(1,d/a_0+v/c_0)$. This ensures
+$d/a\leq1-v/c$. To see why this suffices, write the fraction in
+\eqref{eq:matched} as $N/B$. Direct differentiation gives
+\begin{align*}
+ N'B-NB'={}&d q^4+2(c-v)tq^3+[3+a(c-v)-dc]t^2q^2\\
+             &+2(a-d)t^3q+vt^4 .
+\end{align*}
+All coefficients are non-negative, and $B>0$. For positive endpoint
+slopes the connection increases throughout the interval.
+
+\newpage
+\section{Using the rate in DREAM}
+Choose \texttt{AVALANCHE\_MODE\_FLUID\_MATCHED} with a fluid runaway
+population, the \texttt{FULL} field calculation, collisionless $\pstar$,
+an energy-dependent Coulomb logarithm and a supported partially screened
+collision model. The same collision functions enter the momentum solve
+and the high-field response. No kinetic grid or run-time table of
+avalanche rates is needed.
+
+\paragraph{Primary sources and transport.}
+The matched rate changes the number source in
+\eqref{eq:number}. The existing primary-source model still obtains
+$p_c$ from $1/p_c^2=\Gamma_{\rm FLUID}/K$ for $E>\EF$, with
+$p_c=\infty$ otherwise. Its Jacobian must therefore retain $\EF$ too.
+For the analytic spectrum and Svensson transport the reference factor
+follows directly from \eqref{eq:old},
+\begin{equation}
+ \frac{\Gamma_{\rm FLUID}}{E-\EF}
+ =\frac{K}{\pstar^2\max(E,\EF)} .
+\end{equation}
+The right-hand side is regular at $\EF$. Combining the matched numerator
+with the old denominator would instead introduce a pole when $\Ec\ne\EF$.
+This separation retains the original momentum model pending a separate
+description of the evolving spectrum.
+
+\paragraph{Jacobian.}
+For a signed field $E_s$ the code uses $E=|E_s|$ and
+\begin{equation}
+ \frac{\der\ga}{\der E_s}=
+ \begin{cases}
+ \mathrm{sgn}(E_s)\,\ga'(E),& E_s\ne 0,\\
+ 0,& E_s=0\quad\text{(convention at the cusp).}
+ \end{cases}
+\end{equation}
+The explicit birth-density derivative is evaluated as
+\begin{equation}
+ \left.\frac{\der\ga}{\der\nt}\right|_{\rm explicit}
+ \simeq\frac{\ga[K(1+\epsilon)]-\ga[K(1-\epsilon)]}
+ {2\epsilon\nt},\qquad \epsilon=10^{-5}.
+\end{equation}
+The bracket means reevaluating all explicit occurrences of $K$, including
+those in the fitted marginal parameters. Collision data, the force
+solution and $\pstar$ are fixed for this partial derivative. They are
+updated on a plasma rebuild. The two rate derivatives are available as
+\texttt{fluid/dGammaAva\_dE} and \texttt{fluid/dGammaAva\_dn}.
+
+\paragraph{Range of use.}
+The model requires an interior force maximum, physical pitch response,
+a positive high-field gain and slope, $0<\eta<0.20$ and a positive
+denominator in \eqref{eq:high}. At very high fields, $\pstar$ may fall
+below $0.06$. This range is less thoroughly validated. The formula has no
+singularity at that momentum and the code continues to use
+\eqref{eq:high} without clipping $\pstar$. A successful evaluation does
+not establish accuracy. In particular, as the birth momentum approaches
+the thermal scale, the superthermal approximation needs scrutiny.
+
+\newpage
+\appendix
+\section{Response coefficients}
+The fits are implemented in
+\texttt{src/Equations/MatchedAvalanche.hpp}. Define
+\begin{equation*}
+ z=\ln[D/(3S)],\quad x=1-\fp,\quad m=\xi_T^2-0.90x^2,\quad
+ s=\frac{\dd\ln S}{\dd\ln p},\quad d_p=\frac{\dd\ln D}{\dd\ln p}.
+\end{equation*}
+The collision slopes use centred differences in $\ln p$ with half-step
+$10^{-3}$. With the same $p$ as in \eqref{eq:high}, the fits are
+\begin{align*}
+ L={}&0.010129-0.018598z+0.15618s-0.077946x+0.37792p^2\\
+    &-0.25239px+0.051059zx-0.12199zm+0.20035sx\\
+    &-0.88799p^3-0.24359p^2z-0.35017p^2s+0.693p^2x\\
+    &-0.10811pzd_p-0.47522px^2+0.0063273z^3-0.022735z^2x\\
+    &-0.20362zsx+0.20877x^3+0.57722x^2m,\\[3pt]
+ C={}&-0.30876-0.19539z-0.63148x+1.91d_p x-14.732p^3\\
+    &+32.603p^2x-21.849px^2+0.11746z^2x-0.97841zx^2+4.1351x^3,\\[3pt]
+ H={}&0.006269+0.18987z+0.11918z^2+1.1425x^2+1.1665p^2z\\
+    &+0.91442p^2d_p-0.21512pz^2 .
+\end{align*}
+The symbols $s$ and $d_p$ refer to collision slopes. The symbols $d$
+and $v$ in the rational cubic refer to slopes of the growth rate.
+
+\section{A check near marginality}
+Consider the circular D--Ar case at 12 eV with $\fp=0.36672$ in the
+stationary scan (\texttt{Ar12\_circle\_H\_base}). The kinetic number zero
+was $0.400576$ V/m. The force estimate was $0.475037$ V/m and
+\eqref{eq:zero} gave $0.403031$ V/m. At $0.408588$ V/m, the respective
+kinetic, standard fluid and matched rates were $+0.244$, $-0.680$ and
+$+0.179$ s$^{-1}$. This example illustrates why the sign can change
+even though the same force calculation underlies both models. It also
+illustrates why we compare the zeros in field units near marginality.
+
+\begin{thebibliography}{9}
+\bibitem{critical}
+L. Hesslow, O. Embr\'eus, G. J. Wilkie, G. Papp and T. F\"ul\"op,
+\emph{Plasma Phys. Control. Fusion} \textbf{60}, 074010 (2018).
+\bibitem{avalanche}
+L. Hesslow, O. Embr\'eus, O. Vallhagen and T. F\"ul\"op,
+\emph{Nucl. Fusion} \textbf{59}, 084004 (2019).
+\end{thebibliography}
+\end{document}
