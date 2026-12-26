@@ -5,8 +5,9 @@
  * commit c8f1923d962b3b565ace4e2b033e37ad0a0cb5a8.
  * The Eceff values were updated in commit f69903e9aa0d469b55dfd8e6f06e27343b871e50
  * when a minor bug in the bremsstrahlung force was fixed which caused a <1% error.
- *  
- * *
+ * The reference fields below include the -4/3 stopping-power term and
+ * the corresponding -1/3 offset in the cylindrical approximation.
+ *
  * The Eceff calculation was compared with the function used to generate figures (2-3) 
  * of Hesslow et al, PPCF 60, 074010 (2018), CODE_screened/getEceffWithSynch.m, yielding
  * errors <1% in all three cases when the same bremsstrahlung formula was used in DREAM.
@@ -23,6 +24,7 @@
 #include <string>
 #include "RunawayFluid.hpp"
 #include "DREAM/ADAS.hpp"
+#include "DREAM/Constants.hpp"
 #include "DREAM/Equations/ConnorHastie.hpp"
 #include "DREAM/Equations/RunawayFluid.hpp"
 #include "DREAM/IonHandler.hpp"
@@ -322,6 +324,20 @@ bool RunawayFluid::CompareEceffWithTabulated(){
     real_t B0 = 5;
 
     DREAM::RunawayFluid *REFluid = GetRunawayFluid(N_IONS, Z_IONS, ION_DENSITY_REF, T_cold,B0,nr);
+    // Independent check of the unscreened high-energy limit of Koch & Motz
+    // (4BN). Remove the common prefactor to isolate the constant offset.
+    const real_t p = 1e6;
+    const real_t rZ = DREAM::Constants::r0 * Z_IONS[0];
+    const real_t loss = -REFluid->GetNuS()->evaluateBremsstrahlungAtPforZ(
+        0, p, DREAM::OptionConstants::EQTERM_BREMSSTRAHLUNG_MODE_STOPPING_POWER
+    );
+    const real_t offset = loss/(4*rZ*rZ*DREAM::Constants::c*DREAM::Constants::alpha) - log(2*p);
+    if (!(abs(offset + 1.0/3.0) < 1e-8)) {
+        this->PrintError("Unexpected high-energy bremsstrahlung offset: %g", offset);
+        delete REFluid;
+        return false;
+    }
+
     Eceff1 = REFluid->GetEffectiveCriticalField(0);
     delete REFluid;
 
@@ -339,9 +355,9 @@ bool RunawayFluid::CompareEceffWithTabulated(){
     Eceff3 = REFluid->GetEffectiveCriticalField(0);
     delete REFluid;
 
-    real_t TabulatedEceff1 = 8.928710;
-    real_t TabulatedEceff2 = 8.062882;
-    real_t TabulatedEceff3 = 1.103813;
+    real_t TabulatedEceff1 = 8.910658;
+    real_t TabulatedEceff2 = 8.035439;
+    real_t TabulatedEceff3 = 1.103587;
     real_t delta1 = abs(Eceff1-TabulatedEceff1)/TabulatedEceff1;
     real_t delta2 = abs(Eceff2-TabulatedEceff2)/TabulatedEceff2;
     real_t delta3 = abs(Eceff3-TabulatedEceff3)/TabulatedEceff3;
@@ -366,9 +382,9 @@ bool RunawayFluid::CompareEceffWithTabulated(){
     real_t B0_LIST[N_PLASMAS_TO_TEST]                  = {0.1,     5,  0.1,  0.1,    5};
     real_t IMPURITY_DENSITY[N_PLASMAS_TO_TEST]         = {1e20, 1e20, 1e19, 1e20, 1e21};
     real_t Eceff;
-    real_t ECEFF_TABULATED_2[N_MODES][N_PLASMAS_TO_TEST] = {{1.754624, 2.041058, 0.272244, 0.888174, 2.148342},
-                                                            {1.666536, 1.980693, 0.260755, 0.861354, 2.106067},
-                                                            {1.666536, 1.980693, 0.260755, 0.861354, 2.106067} 
+    real_t ECEFF_TABULATED_2[N_MODES][N_PLASMAS_TO_TEST] = {{1.735862, 2.030673, 0.270077, 0.882106, 2.146706},
+                                                            {1.661919, 1.978209, 0.260230, 0.860079, 2.105692},
+                                                            {1.661919, 1.978209, 0.260230, 0.860079, 2.105692}
                                                             }; 
 
     real_t delta; 
