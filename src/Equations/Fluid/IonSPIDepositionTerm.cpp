@@ -31,6 +31,12 @@ IonSPIDepositionTerm::IonSPIDepositionTerm(
     len_t Nr = this->grid->GetNr();
     weights = new real_t[(Zion+1)*Nr];
     weightsCS = new real_t[Nr];
+    dWeightsdT = new real_t[(Zion+1)*Nr];
+    dWeightsdn = new real_t[(Zion+1)*Nr];
+    for(len_t i=0;i<(Zion+1)*Nr;i++){
+        dWeightsdT[i]=0;
+        dWeightsdn[i]=0;
+    }
         
     len_t nShard = SPI->GetNShard();
     this->SPIMolarFraction = new real_t[nShard];
@@ -56,6 +62,8 @@ IonSPIDepositionTerm::IonSPIDepositionTerm(
 IonSPIDepositionTerm::~IonSPIDepositionTerm() {
 	delete [] weights;
 	delete [] weightsCS;
+	delete [] dWeightsdT;
+	delete [] dWeightsdn;
 	delete [] SPIMolarFraction;
 }
 
@@ -90,17 +98,26 @@ void IonSPIDepositionTerm::Rebuild(
 		IonRateEquation::Rebuild(t,dt,unknowns);
 		
 		// ... and then use them to calculate the weights corresponding to the equilibrium
-		// charge state distribution
-		real_t sum;
+		// charge state distribution, w_(Z0+1) = w_Z0 * I_Z0/R_(Z0+1), normalised to
+		// a sum of 1, together with their derivatives with respect to T_cold and n_cold
+		// (through the rate coefficients)
+		real_t sum, dsumdT, dsumdn;
 		for(len_t ir=0;ir<Nr;ir++){
-			weights[ir*(Zion+1)]=1;
-			sum=1;
+			real_t *w=weights+ir*(Zion+1), *dwdT=dWeightsdT+ir*(Zion+1), *dwdn=dWeightsdn+ir*(Zion+1);
+			w[0]=1; dwdT[0]=0; dwdn[0]=0;
+			sum=1; dsumdT=0; dsumdn=0;
 			for(len_t iZ=0;iZ<Zion;iZ++){
-				weights[ir*(Zion+1)+iZ+1]=weights[ir*(Zion+1)+iZ]*Ion[iZ][ir]/Rec[iZ+1][ir];
-				sum+=weights[ir*(Zion+1)+iZ+1];
+				const real_t R=Rec[iZ+1][ir], q=Ion[iZ][ir]/R;
+				w[iZ+1]=w[iZ]*q;
+				dwdT[iZ+1]=dwdT[iZ]*q+w[iZ]*(PartialTIon[iZ][ir]-q*PartialTRec[iZ+1][ir])/R;
+				dwdn[iZ+1]=dwdn[iZ]*q+w[iZ]*(PartialNIon[iZ][ir]-q*PartialNRec[iZ+1][ir])/R;
+				sum+=w[iZ+1]; dsumdT+=dwdT[iZ+1]; dsumdn+=dwdn[iZ+1];
 			}
-			for(len_t iZ=0;iZ<Zion+1;iZ++)
-				weights[ir*(Zion+1)+iZ]*=1/sum;
+			for(len_t iZ=0;iZ<Zion+1;iZ++){
+				w[iZ]/=sum;
+				dwdT[iZ]=dwdT[iZ]/sum-w[iZ]*dsumdT/sum;
+				dwdn[iZ]=dwdn[iZ]/sum-w[iZ]*dsumdn/sum;
+			}
 		}
 	}
 }
@@ -127,8 +144,20 @@ bool IonSPIDepositionTerm::SetCSJacobianBlock(
 	len_t Nr=this->grid->GetNr();
 	for(len_t ir=0;ir<Nr;ir++)
 		weightsCS[ir]=scaleFactor*weights[ir*(Zion+1)+Z0];
-		
-	return SPI->setJacobianDepositionRate(jac,derivId, weightsCS, SPIMolarFraction, rOffset);
+
+	bool contributes=SPI->setJacobianDepositionRate(jac,derivId, weightsCS, SPIMolarFraction, rOffset);
+
+	// The equilibrium charge state distribution depends on T_cold and n_cold
+	if(this->spi_abl_ioniz_mode==OptionConstants::EQTERM_SPI_ABL_IONIZ_MODE_SELF_CONSISTENT &&
+		(derivId==id_T_cold || derivId==id_n_cold)){
+		const real_t *dw=(derivId==id_T_cold) ? dWeightsdT : dWeightsdn;
+		const real_t *depositionRate=SPI->CalculateDepositionRate(SPIMolarFraction);
+		for(len_t ir=0;ir<Nr;ir++)
+			jac->SetElement(rOffset+ir, ir, scaleFactor*dw[ir*(Zion+1)+Z0]*depositionRate[ir]);
+		contributes=true;
+	}
+
+	return contributes;
 }
 
 /**
