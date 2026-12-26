@@ -13,6 +13,7 @@ namespace DREAMTESTS::FVM {
         bool CheckGridRCylPXi();
         bool CheckZeroCrossingPitchCell();
         bool CheckDeeplyTrappedVolume();
+        bool CheckBouncePointAccuracy();
 
         virtual bool Run(bool) override;
     };
