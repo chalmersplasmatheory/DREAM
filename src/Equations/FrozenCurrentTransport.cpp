@@ -7,6 +7,7 @@
 #include "DREAM/Equations/FrozenCurrentTransport.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "FVM/Interpolator1D.hpp"
+#include <cmath>
 
 
 using namespace DREAM;
@@ -65,9 +66,10 @@ void FrozenCurrentTransport::Rebuild(
 					Drr(ir,i,j) += D_I;
 			} else if (this->transportMode == TRANSPORT_MODE_BETAPAR) {
 				if (kinetic) {
+					// |v_par|/c (a diffusion coefficient must not be negative)
 					real_t beta = p[i] / sqrt(1+p[i]*p[i]);
 					for (len_t j = 0; j < nxi; j++)
-						Drr(ir,i,j) += D_I * beta * xi0[j];
+						Drr(ir,i,j) += D_I * beta * std::abs(xi0[j]);
 				} else {
 					Drr(ir,0,0) += D_I;
 				}
@@ -109,7 +111,7 @@ void FrozenCurrentTransport::SetPartialDiffusionTerm(
 				if (kinetic) {
 					real_t beta = p[i] / sqrt(1+p[i]*p[i]);
 					for (len_t j = 0; j < nxi; j++)
-						dDrr(ir,i,j,0) = beta * xi0[j];
+						dDrr(ir,i,j,0) = beta * std::abs(xi0[j]);
 				} else {
 					dDrr(ir,0,0,0) = 1;
 				}
