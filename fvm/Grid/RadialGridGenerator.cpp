@@ -237,7 +237,10 @@ real_t RadialGridGenerator::FindClosestApproach(
     // length scale in this context
     real_t lengthScale=sqrt((x1-x2)*(x1-x2)+(y1-y2)*(y1-y2)+(z1-z2)*(z1-z2));
     
-    real_t r;
+    // Starting guess for the radial coordinate of the first point, at the
+    // middle of the line (exact without shaping and toroidicity; y is the
+    // vertical coordinate)
+    real_t r=hypot((x1+x2)/2, (y1+y2)/2);
     real_t theta;
     real_t phi;
     real_t *gradr = new real_t[3];
