@@ -12,6 +12,7 @@
 #include "FVM/UnknownQuantityHandler.hpp"
 #include "DREAM/NotImplementedException.hpp"
 #include "FVM/FVMException.hpp"
+#include <algorithm>
 #include <string>
 #include "gsl/gsl_sf_bessel.h"
 
@@ -707,11 +708,16 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
         ionLnLContrib = new real_t[N];
     }
     
-    for(len_t it = 0; it<N; it++){
-        partQty[it] = 0;
-        ionLnLContrib[it] = 0;
+    // On p/xi grids all these contributions use the same momentum
+    // index at every pitch, except for the non-screened lnLee term.
+    // Build the first pitch slice in the original order, then broadcast.
+    const bool repeatPitch = isPXiGrid && !isNonScreened && np2 > 1;
+    const len_t stride = np1*np2;
+    const len_t count = repeatPitch ? np1 : stride;
+    for (len_t block = 0; block < nzs*nr; ++block) {
+        std::fill_n(partQty + block*stride, count, 0);
+        std::fill_n(ionLnLContrib + block*stride, count, 0);
     }
-    
 
     real_t **lnLEE_partialNi = new real_t*[nr];
     real_t **lnLEI_partialNi = new real_t*[nr];
@@ -739,7 +745,7 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
                 for(len_t indZ=0; indZ<nzs; indZ++){
                     real_t lnLContrib = electronTerm * lnLEE_partialNi[ir][indZ];
                     len_t rind = (indZ*nr+ir)*N + i;
-                    len_t Nmax = rind + N; 
+                    len_t Nmax = rind + count;
                     for(len_t ind = rind; ind<Nmax; ind+=np1){
                         ionLnLContrib[ind] += lnLContrib; 
                         partQty[ind] += lnLContrib;
@@ -782,7 +788,7 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
                             real_t lnLContrib = Zfact*DpartContrib;
                             real_t tmpQty = Zfact*partContrib + lnLContrib;
                             len_t rind = (indZ*nr+ir)*N + i;
-                            len_t Nmax = rind + N; 
+                            len_t Nmax = rind + count;
                             for(len_t ind = rind; ind<Nmax; ind+=np1){
                                 ionLnLContrib[ind] += lnLContrib;
                                 partQty[ind] += tmpQty;
@@ -819,7 +825,7 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
             np2_store = np2;
         len_t N_store = np1*np2_store;
         for(len_t i = 0; i<np1; i++)
-            for(len_t j = 0; j<np2; j++){
+            for(len_t j = 0; j<(repeatPitch ? 1 : np2); j++){
                 pind = np1*j+i;
                 if(isPXiGrid) 
                     pindStore = i;
@@ -859,7 +865,7 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
                     for(len_t ir = 0; ir<nr; ir++){
                         real_t tmpQty = preFactor[i]*( screenedTerm[indZ*np1*np2_store + i] + stoppingTerm[indZ*np1*np2_store + i] );
                         len_t rInd = indZ*nr*N + ir*N + i;
-                        len_t Nmax = rInd + N;
+                        len_t Nmax = rInd + count;
                         for(len_t j = rInd; j<Nmax; j+=np1)
                             partQty[j] += tmpQty;
                     }
@@ -873,6 +879,16 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
     for(len_t ir=0; ir<nr; ir++){
         delete [] lnLEE_partialNi[ir];
         delete [] lnLEI_partialNi[ir];
+    }
+    if (repeatPitch) {
+        for (len_t block = 0; block < nzs*nr; ++block) {
+            real_t *part = partQty + block*stride;
+            real_t *lnL = ionLnLContrib + block*stride;
+            for (len_t j = 1; j < np2; ++j) {
+                std::copy_n(part, np1, part + j*np1);
+                std::copy_n(lnL, np1, lnL + j*np1);
+            }
+        }
     }
     delete [] lnLEE_partialNi;
     delete [] lnLEI_partialNi;
