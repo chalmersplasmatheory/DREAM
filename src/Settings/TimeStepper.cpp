@@ -2,6 +2,7 @@
  * Construct a time stepper object.
  */
 
+#include <cmath>
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
 #include "DREAM/TimeStepper/TimeStepper.hpp"
@@ -205,20 +206,12 @@ TimeStepperPrescribed *SimulationGenerator::ConstructTimeStepper_prescribed(
     // Disallow mixing with dt/nt for clarity.
     real_t dt = s->GetReal(MODULENAME "/dt", false);
     int_t  nt = s->GetInteger(MODULENAME "/nt", false);
-    if (dt > 0 || nt > 0)
+    if (dt != 0 || nt != 0)
         throw SettingsException(
             "TimeStepper prescribed: "
             "Ambiguous time step specified. 'dt'/'nt' cannot be used together "
             "with the prescribed time grid 'times'."
         );
-
-    int_t nSaveSteps_i = s->GetInteger(MODULENAME "/nsavesteps");
-    if (nSaveSteps_i < 0)
-        throw SettingsException(
-            "TimeStepper prescribed: "
-            "Invalid negative value assigned to 'nsavesteps': %d.", nSaveSteps_i
-        );
-    len_t nSaveSteps = (len_t)nSaveSteps_i;
 
     // Load prescribed time array (1D).
     len_t dims[1] = {0};
@@ -231,6 +224,13 @@ TimeStepperPrescribed *SimulationGenerator::ConstructTimeStepper_prescribed(
             "Invalid time grid. 'times' must contain at least two time points."
         );
 
+    const int_t nSaveSteps = s->GetInteger(MODULENAME "/nsavesteps");
+    if (nSaveSteps < 0 || static_cast<len_t>(nSaveSteps) > ntimes-1)
+        throw SettingsException(
+            "TimeStepper prescribed: 'nsavesteps' must be between 0 and "
+            LEN_T_PRINTF_FMT ".", ntimes-1
+        );
+
     // Validate time grid.
     if (times[0] != 0)
         throw SettingsException(
@@ -239,19 +239,15 @@ TimeStepperPrescribed *SimulationGenerator::ConstructTimeStepper_prescribed(
         );
 
     for (len_t i = 1; i < ntimes; i++) {
-        if (times[i] <= times[i-1])
+        if (!std::isfinite(times[i]) || times[i] <= times[i-1])
             throw SettingsException(
                 "TimeStepper prescribed: "
-                "Invalid time grid. 'times' must be strictly increasing."
+                "Invalid time grid. 'times' must be finite and strictly increasing."
             );
     }
 
     const real_t tmax_times = times[ntimes-1];
-    if (tmax <= 0) {
-        // If user did not set tmax, accept and implicitly use the last time point.
-        // (We still keep 'tmax' in settings for consistency with other steppers.)
-        tmax = tmax_times;
-    } else if (tmax != tmax_times) {
+    if (tmax != 0 && tmax != tmax_times) {
         throw SettingsException(
             "TimeStepper prescribed: "
             "Inconsistent final time. 'tmax' (= %.16e) must match times[end] (= %.16e).",

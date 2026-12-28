@@ -29,11 +29,15 @@ class TimeStepper:
         """
         self.type = int(ttype)
 
+        if times is not None and (dt is not None or nt is not None):
+            raise DREAMException("TimeStepper prescribed: 'dt' and 'nt' cannot be specified with 'times'.")
+
         self.setCheckInterval(checkevery)
-        self.setTmax(tmax)
         self.setDt(dt)
         self.setNt(nt)
         self.setTimes(times)
+        if times is None or tmax is not None:
+            self.setTmax(tmax)
         self.setMinSaveTimestep(minsavedt)
         self.setNumberOfSaveSteps(nSaveSteps)
         self.setVerbose(verbose)
@@ -112,29 +116,30 @@ class TimeStepper:
         self.nSaveSteps = nSaveSteps
 
 
+    @staticmethod
+    def _verifyTimes(t):
+        if t.ndim != 1 or t.size < 2:
+            raise DREAMException("TimeStepper prescribed: 'times' must be a 1D array with at least two points.")
+        if t[0] != 0:
+            raise DREAMException("TimeStepper prescribed: The first time point in 'times' must be 0.")
+        if not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+            raise DREAMException("TimeStepper prescribed: 'times' must be finite and strictly increasing.")
+
+
     def setTimes(self, times):
         """
-        Sets a prescribed array of times to step to. 
-        The times array must start with t=0 and be monotonically increasing.
-
-        Also sets tmax to times[-1] and resets Nt, dt.
+        Select the prescribed time stepper and replace any previous dt or nt.
+        The time grid must start at zero and end at the desired final time.
         """
         if times is None:
             self.times = None
             return
 
-        t = np.array(times, dtype=float).flatten()
-        if t.size < 2:
-            raise DREAMException("TimeStepper prescribed: 'times' must contain at least two time points.")
-        if t[0] != 0:
-            raise DREAMException("TimeStepper prescribed: The first time point in 'times' must be 0.")
-        if np.any(np.diff(t) <= 0):
-            raise DREAMException("TimeStepper prescribed: 'times' must be strictly increasing.")
-
-        # Disallow mixing with dt/nt.
+        t = np.array(times, dtype=float)
+        self._verifyTimes(t)
+        self.type = TYPE_PRESCRIBED
         self.dt = None
         self.nt = None
-
         self.times = t
         self.tmax = float(t[-1])
 
@@ -214,6 +219,9 @@ class TimeStepper:
 
         self.type = int(scal(data['type']))
         self.tmax = float(scal(data['tmax']))
+        if self.type == TYPE_PRESCRIBED:
+            self.dt = self.nt = self.times = None
+            self.nSaveSteps = 0
 
         if 'automaticstep' in data: self.automaticstep = float(scal(data['automaticstep']))
         if 'checkevery' in data: self.checkevery = int(scal(data['checkevery']))
@@ -222,8 +230,10 @@ class TimeStepper:
         if 'dtmax' in data: self.dtmax = float(scal(data['dtmax']))
         if 'minsavedt' in data: self.minsavedt = float(scal(data['minsavedt']))
         if 'nt' in data: self.nt = int(scal(data['nt']))
-        if 'times' in data: self.times = np.array(data['times'], dtype=float).flatten()
-        if 'nsavesteps' in data: self.nSaveSteps = int(scal(data['nsavesteps']))
+        if 'times' in data: self.times = np.array(data['times'], dtype=float)
+        if 'nsavesteps' in data:
+            n = scal(data['nsavesteps'])
+            self.nSaveSteps = n if self.type == TYPE_PRESCRIBED else int(n)
         if 'verbose' in data: self.verbose = bool(scal(data['verbose']))
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
@@ -322,13 +332,8 @@ class TimeStepper:
         elif self.type == TYPE_PRESCRIBED:
             if self.times is None:
                 raise DREAMException("TimeStepper prescribed: 'times' must be set.")
-            t = np.array(self.times, dtype=float).flatten()
-            if t.size < 2:
-                raise DREAMException("TimeStepper prescribed: 'times' must contain at least two time points.")
-            if t[0] != 0:
-                raise DREAMException("TimeStepper prescribed: The first time point in 'times' must be 0.")
-            if np.any(np.diff(t) <= 0):
-                raise DREAMException("TimeStepper prescribed: 'times' must be strictly increasing.")
+            t = self.times
+            self._verifyTimes(t)
 
             # Ensure tmax consistency (and set it if missing).
             if self.tmax is None:
@@ -337,14 +342,14 @@ class TimeStepper:
                 raise DREAMException("TimeStepper prescribed: 'tmax' must match times[-1].")
 
             # Disallow dt/nt.
-            if self.dt is not None and self.dt > 0:
+            if self.dt is not None and self.dt != 0:
                 raise DREAMException("TimeStepper prescribed: 'dt' cannot be used with prescribed 'times'.")
-            if self.nt is not None and self.nt > 0:
+            if self.nt is not None and self.nt != 0:
                 raise DREAMException("TimeStepper prescribed: 'nt' cannot be used with prescribed 'times'.")
 
-            Nt = t.size - 1
-            if self.nSaveSteps < 0 or self.nSaveSteps > Nt:
-                raise DREAMException("TimeStepper prescribed: Invalid value assigned to 'nSaveSteps'. Must be between 0 and Nt.")
+            n = scal(self.nSaveSteps)
+            if not isinstance(n, int) or not 0 <= n < t.size:
+                raise DREAMException("TimeStepper prescribed: 'nSaveSteps' must be an integer between 0 and Nt.")
 
         else:
             raise DREAMException("Unrecognized time stepper type selected: {}.".format(self.type))

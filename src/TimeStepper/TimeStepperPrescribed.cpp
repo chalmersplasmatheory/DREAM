@@ -3,6 +3,8 @@
  */
 
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 #include "DREAM/TimeStepper/TimeStepperPrescribed.hpp"
 
@@ -47,12 +49,8 @@ real_t TimeStepperPrescribed::CurrentTime() const {
  * Initialize the save-step checker.
  */
 void TimeStepperPrescribed::InitSaveSteps() {
-    if (this->nSaveSteps == 0) {
+    if (this->nSaveSteps == 0)
         return;
-    } else if (this->nSaveSteps > this->Nt) {
-        this->nSaveSteps = 0;
-        return;
-    }
 
     this->dSaveStep = real_t(this->Nt) / real_t(this->nSaveSteps);
     this->nextSaveStep = this->dSaveStep;
@@ -108,7 +106,15 @@ real_t TimeStepperPrescribed::NextTime() {
         this->nextSaveStep_l = round(this->nextSaveStep);
     }
 
-    return this->times[this->tIndex];
+    // Print the target before the solver logs the iterations for this step.
+    const real_t t = this->times[this->tIndex];
+    if (solver && solver->Verbose()) {
+        std::printf("Step " LEN_T_PRINTF_FMT " (t = %.5e, dt = %.5e)\n",
+            tIndex, t, t - CurrentTime());
+        std::fflush(stdout);
+    }
+
+    return t;
 }
 
 
@@ -116,12 +122,17 @@ real_t TimeStepperPrescribed::NextTime() {
  * Print current progress to stdout.
  */
 void TimeStepperPrescribed::PrintProgress() {
-    if (IsSaveStep())
-        std::cout << "\x1B[1;32m" << this->tIndex << "\x1B[0m... ";
-    else
-        std::cout << this->tIndex << "... ";
+    if (solver && solver->Verbose())
+        return;
 
-    if (this->tIndex % 10 == 0) std::cout << std::endl;
+    const real_t t = times[tIndex];
+    const real_t fraction = t / tMax;
+    constexpr len_t width = 20;
+    const len_t filled = static_cast<len_t>(fraction * width);
+    const std::string bar = std::string(filled, '#') + std::string(width-filled, '-');
+    std::printf("\r[%s] %6.2f%% (step " LEN_T_PRINTF_FMT ", t = %.5e, dt = %.5e)",
+        bar.c_str(), 100*fraction, tIndex, t, t - CurrentTime());
+    std::fflush(stdout);
 }
 
 

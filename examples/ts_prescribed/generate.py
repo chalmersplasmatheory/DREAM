@@ -24,7 +24,6 @@ import DREAM.Settings.Equations.ElectricField as Efield
 import DREAM.Settings.Equations.HotElectronDistribution as FHot
 import DREAM.Settings.Equations.ColdElectronTemperature as T_cold
 import DREAM.Settings.Solver as Solver
-import DREAM.Settings.TimeStepper as TimeStepper
 
 INIT_SETTINGS_NAME = "init_settings.h5"
 INIT_OUTPUT_NAME = "output_init.h5"
@@ -61,7 +60,6 @@ def configure_solver(ds):
     ds.solver.setType(Solver.NONLINEAR)
     ds.solver.tolerance.set(reltol=1e-4)
     ds.solver.setMaxIterations(maxiter=100)
-    ds.solver.setVerbose(True)
 
 
 def configure_hottail(ds, enabled, nxi, np, pmax, T0):
@@ -110,7 +108,6 @@ def build_initial_settings(
     ds.radialgrid.setNr(Nr)
 
     # Prescribed time stepper: cluster points near t=0
-    ds.timestep.setType(TimeStepper.TYPE_PRESCRIBED)
     ds.timestep.setTimes(quadratic_time_grid(tmax_init, n_init_times))
 
     # Ions
@@ -159,7 +156,6 @@ def build_restart_settings(
         ds.eqsys.T_cold.setType(ttype=T_cold.TYPE_SELFCONSISTENT)
 
     # Prescribed time grid for restart (fine early, then coarser)
-    ds.timestep.setType(TimeStepper.TYPE_PRESCRIBED)
     ds.timestep.setTimes(piecewise_linear_time_grid(tmax_restart))
 
     ds.output.setFilename(RESTART_OUTPUT_NAME)

@@ -97,8 +97,9 @@ where :math:`t_0=0` and :math:`t_{k} > t_{k-1}`. The stepper advances from
 :math:`t_{k-1}` to :math:`t_k` at each time step. The final simulation time
 is given by :math:`t_{\rm max}=t_{N}`.
 
-In the Python interface, this mode is enabled by setting a prescribed time
-array:
+Call ``setTimes()`` with a one-dimensional array of finite, strictly increasing
+times starting at zero. This selects the prescribed time stepper and replaces
+any previous ``dt`` or ``nt`` setting.
 
 .. code-block:: python
 
@@ -114,6 +115,11 @@ This mode is useful when you want to enforce output and solver time points at
 specific times (for example to align with external data sampling or to help resolve
 rapid initial transients).
 
+The progress bar shows the fraction of simulation time completed, the step
+number, the time reached and the step length. With ``ds.solver.setVerbose(True)``,
+DREAM prints the target time and step length before each solver iteration
+sequence instead.
+
 .. note::
 
    The final time is set by the last entry in ``times``. If ``tmax`` is set
@@ -121,8 +127,9 @@ rapid initial transients).
 
 .. note::
 
-   The number of stored output time points can be reduced using
-   ``setNumberOfSaveSteps()``; see :ref:`ds-timestep-savesteps`.
+   For a grid of :math:`N+1` points, ``setNumberOfSaveSteps()`` accepts
+   values from 0 to :math:`N`. Zero saves all steps. The initial state is
+   always saved in addition to the selected steps.
 
 .. _ds-timestep-savesteps:
 
@@ -141,10 +148,10 @@ steps in the final output file. This is achieved using the
    ds.timestep.setNumberOfSaveSteps(1000)
 
 For the constant and prescribed time steppers, this causes DREAM to select
-approximately evenly spaced steps (in step index, not evenly distributed in time) 
-from the internally taken steps to store in the output. The solution is unaffected 
+approximately evenly spaced steps (in step index, not evenly distributed in time)
+from the internally taken steps to store in the output. The solution is unaffected
 by this downsampling: the full time resolution is still used for evolving the
-system in time, and only the output contains fewer stored time slices. 
+system in time, and only the output contains fewer stored time slices.
 
 
 
