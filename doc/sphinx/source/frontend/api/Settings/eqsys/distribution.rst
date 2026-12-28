@@ -695,11 +695,12 @@ field line. In DREAM, the user provides the magnetic perturbation
 
 .. note::
 
-   For simplicity in this equation term, DREAM does not calculate the normalized 
-   safety factor :math:`q(r)R_0` dynamically from the current profile. Instead, 
-   in the implementation of this operator it is set to :math:`qR_0=1\,\mathrm{m}`, 
-   effectively requiring the user to provide this dependence in the input
-   parameter :math:`\delta B/B`.
+   DREAM does not calculate the safety factor :math:`q(r)` from the current
+   profile in this operator. The product :math:`qR_0` can be given with the
+   ``qR0`` argument of ``setMagneticPerturbation()`` (in metres, constant).
+   Otherwise DREAM uses :math:`q=1` and the major radius of the radial grid,
+   or :math:`qR_0=1\,\mathrm{m}` in cylindrical geometry, where the grid has
+   no major radius.
 
 Example
 ^^^^^^^
@@ -728,6 +729,13 @@ If a constant and uniform perturbation level is desired, the more compact syntax
 can also be used. In this example, the magnetic perturbation
 :math:`\delta B/B = 10^{-3}` is used in every time step and at all radial
 positions.
+
+To use a given :math:`qR_0`, for example :math:`qR_0 = 6\,\mathrm{m}` in a
+cylindrical simulation:
+
+.. code-block:: python
+
+   ds.eqsys.f_hot.transport.setMagneticPerturbation(dBB=1e-3, qR0=6)
 
 
 Frozen current mode
@@ -897,7 +905,7 @@ Rosenbluth-Putvinski source term
 (`Rosenbluth and Putvinski 1997 <https://doi.org/10.1088/0029-5515/37/10/I03>`_).
 This source term is however enabled on the :ref:`n_re <ds-eqsys-n_re>` settings
 object using the ``setAvalanche()`` method with the option
-``RunawayElectrons.AVALANCHE_MODE_KINETIC``.
+``RunawayElectrons.AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI``.
 
 Since the source term diverges in the origin, creating an infinite number of knock-ons,
 a cutoff parameter ``pCutAvalanche`` is introduced, defined as the minimum momentum
@@ -919,7 +927,7 @@ Kinetic avalanche runaways can be included in the simulation thusly:
 
    ds = DREAMSettings()
    ...
-   ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_KINETIC, pCutAvalanche=0.1)
+   ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_ROSENBLUTH_PUTVINSKI, pCutAvalanche=0.1)
 
 This will add the Rosenbluth-Putvinski source term to all kinetic equations
 in the simulation.

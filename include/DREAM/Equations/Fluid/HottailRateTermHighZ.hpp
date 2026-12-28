@@ -25,6 +25,8 @@ namespace DREAM {
         PcParams gsl_params;
 
         real_t tPrev = -1.0;
+        // Whether pCrit holds the critical momentum of a previous rebuild
+        bool hasPCritPrev = false;
         real_t dt;
         const real_t RELTOL_FOR_PC = 1e-10;
         const real_t ABSTOL_FOR_PC = 0.0;

@@ -1,22 +1,19 @@
 # Base class for kinetic (radius + momentum + time) quantities
 #
 
-import matplotlib.animation as animation
+from matplotlib import animation
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy
-
-from matplotlib import animation
 
 from . OutputException import OutputException
 from . UnknownQuantity import UnknownQuantity
 
 from .. import GeriMap
-from .. Settings.MomentumGrid import TYPE_PXI, TYPE_PPARPPERP
+from .. Settings.MomentumGrid import TYPE_PXI
 
 
 class KineticQuantity(UnknownQuantity):
-    
 
     def __init__(self, name, data, grid, output, momentumgrid=None, attr=list()):
         """
@@ -80,6 +77,29 @@ class KineticQuantity(UnknownQuantity):
         """
         return self.data[index]
 
+    def new_like(self, name=None, data=None, grid=None, output=None, attr=None, momentumgrid=None):
+        """
+        Creates a new object of the same type where the provided quantities replace
+        those of self.
+        """
+        if name is None:
+            name = self.name
+        if data is None:
+            data = self.data
+        if grid is None:
+            grid = self.grid
+        if output is None:
+            output = self.output
+        if attr is None:
+            attr = {}
+            if hasattr(self, "description"):
+                attr["description"] = self.description
+            if hasattr(self, "description_eqn"):
+                attr["equation"] = self.description_eqn
+        if momentumgrid is None:
+            momentumgrid = self.momentumgrid
+
+        return type(self)(name=name, data=data, grid=grid, output=output, momentumgrid=momentumgrid, attr=attr)
 
     def angleAveraged(self, t=None, r=None, moment='distribution'):
         r"""
@@ -234,10 +254,11 @@ class KineticQuantity(UnknownQuantity):
         ty = lymin+yp*(lymax-lymin)
         txt = ax.text(tx, 10**ty, r't = {:.3f} {}'.format(self.time[0]*tfac, tunits[idx]), usetex=False)
 
-        ax.set_xlabel(r'$r/a$ (m)')
+        ax.set_xlabel(r'$p/mc$')
 
         # Create the animation
-        ani = animation.FuncAnimation(fig, update_ani, frames=self.time.size,
+        nframes = int(self.time.size)
+        ani = animation.FuncAnimation(fig, update_ani, frames=nframes,
             interval=speed, repeat_delay=repeat_delay, repeat=repeat, blit=blit,
             fargs=(self, ax, lines, txt, favg, keeplines, tfac, tunits[idx], keep))
 
@@ -269,39 +290,44 @@ class KineticQuantity(UnknownQuantity):
         return self.data[tuple(sel)]
 
 
-    def moment(self, weight, t=None, r=None):
+    def moment(self, weight, t=None, r=None, cumulative=False):
         """
         Evaluate a moment of this distribution function with the given weighting
         factor.
+
+        weight:     Weight function. Scalar, or array with shape (np1,),
+                    (np2, np1), (nr, np2, np1) or (nt, nr, np2, np1).
+        t:          Time index/indices (default: all).
+        r:          Radial index/indices (default: all).
+        cumulative: If True, integrate cumulatively in p1.
+
+        Returns an array of shape (len(t), len(r)), or (len(t), len(r), np1)
+        if cumulative.
         """
         if t is None:
             t = range(len(self.time))
         if r is None:
             r = range(len(self.grid.r))
 
-        if np.isscalar(t):
-            t = np.asarray([t])
-        if np.isscalar(r):
-            r = np.asarray([r])
+        t = np.atleast_1d(t)
+        r = np.atleast_1d(r)
+        weight = np.asarray(weight)
 
-        if np.ndim(weight) != 4:
-            _weight = np.ones((self.time.size,self.grid.r.size,self.momentumgrid.p2.size,self.momentumgrid.p1.size))
-            
-            if np.ndim(weight) == 0:
-                weight = _weight*weight
-            if np.ndim(weight) == 1:
-                weight = _weight*weight[np.newaxis,np.newaxis,np.newaxis,:]
-            elif np.ndim(weight) == 2:
-                weight = _weight*weight[np.newaxis,np.newaxis,:]
-            elif np.ndim(weight) == 3:
-                weight = _weight*weight[np.newaxis,:]
-                
-        q = np.zeros((len(t), len(r)))
-        for iT in range(len(t)):
-            for iR in range(len(r)):
-                q[iT,iR] = self.momentumgrid.integrate2D(self.data[t[iT],r[iR],:] * weight[t[iT],r[iR],:])[iR]
-        
-        return q
+        if cumulative:
+            integrate = self.momentumgrid.integrate2DCumulative
+        else:
+            integrate = self.momentumgrid.integrate2D
+
+        q = []
+        for it in t:
+            if weight.ndim == 4:
+                w = weight[it]
+            else:
+                w = weight
+            Q = integrate(self.data[it,:] * w)
+            q.append(Q[r])
+
+        return np.asarray(q)
 
 
     def plot(self, t=-1, r=0, ax=None, show=None, logarithmic=False, coordinates=None, interpolateCylindrical=False, **kwargs):
@@ -375,9 +401,8 @@ class KineticQuantity(UnknownQuantity):
 
         ax.set_title(f'{sign}{self.getTeXName()}')
 
-        cb = None
         if genax:
-            cb = plt.colorbar(mappable=cp, ax=ax)
+            plt.colorbar(mappable=cp, ax=ax)
 
         if show:
             plt.show(block=False)
@@ -497,6 +522,9 @@ class KineticQuantity(UnknownQuantity):
             ax.clear()
             ax=kq.plotPolar(colorbar=False, show=False, t=t,**kwargs)
             
+        if speed is None:
+            speed = 50
+
         # Create the animation
         ani = animation.FuncAnimation(fig, update_ani, frames=t,
             repeat=repeat, repeat_delay=repeat_delay, interval=speed,
@@ -504,7 +532,7 @@ class KineticQuantity(UnknownQuantity):
             
         if save:
             # Make animation
-            writer = animation.FFMpegFileWriter(fps=fps)
+            writer = animation.FFMpegFileWriter(fps=1000/speed)
             writer.setup(fig, save, dpi=dpi)
             ani.save(save, writer=writer)
             print("Done saving video to '{}'.".format(save))

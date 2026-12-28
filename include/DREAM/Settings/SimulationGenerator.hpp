@@ -67,6 +67,7 @@ namespace DREAM {
         static FVM::RadialGrid *ConstructRadialGrid_ToroidalAnalytical(const int_t, Settings*);
         static FVM::RadialGrid *ConstructRadialGrid_Numerical(const int_t, Settings*);
 
+        static void VerifyTrappedPitchGrid(Settings*, FVM::Grid*, FVM::Grid*);
         static FVM::PXiGrid::PXiMomentumGrid *Construct_PXiGrid(
             Settings*, const std::string&, const real_t, FVM::RadialGrid*
         );
@@ -149,11 +150,16 @@ namespace DREAM {
             DREAM::RipplePitchScattering **rps=nullptr, DREAM::SynchrotronTerm **st=nullptr,
 			DREAM::TimeVaryingBTerm **tvbt=nullptr, bool rescaleMaxwellian=false
         );
+        static DREAM::FVM::Operator *ConstructTransportOperator_f(
+            Settings*, const std::string&, DREAM::EquationSystem*, len_t,
+            DREAM::FVM::Grid*, enum OptionConstants::momentumgrid_type
+        );
 		static void ConstructEquation_f_prescribed(const len_t, EquationSystem*, FVM::Grid*, Settings*, const std::string&);
         static DREAM::RipplePitchScattering *ConstructEquation_f_ripple(Settings*, const std::string&, FVM::Grid*, enum OptionConstants::momentumgrid_type);
         static DREAM::TimeVaryingBTerm *ConstructEquation_f_timevaryingb(Settings*, const std::string&, FVM::Grid*);
-        static void ConstructEquation_S_particle_explicit(EquationSystem*, Settings*, struct OtherQuantityHandler::eqn_terms*);
+        static void ConstructEquation_S_particle_explicit(EquationSystem*, Settings*, struct OtherQuantityHandler::eqn_terms*, FVM::Operator*);
         static void ConstructEquation_S_particle_implicit(EquationSystem*, Settings*);
+        static bool HasExplicitParticleSource(EquationSystem*, Settings*);
 
         static void ConstructEquation_Ions(EquationSystem*, Settings*, ADAS*, AMJUEL*, struct OtherQuantityHandler::eqn_terms*);
         static void ConstructEquation_Ions_abl(EquationSystem*, Settings*, ADAS*, AMJUEL*);
@@ -194,6 +200,7 @@ namespace DREAM {
 
         static void ConstructEquation_n_re(EquationSystem*, Settings*, struct OtherQuantityHandler::eqn_terms*, FVM::Operator*);
         static void ConstructEquation_n_re_neg(EquationSystem*, Settings*);
+        static void SetAdvectionInterpolation_n_re(FVM::Operator*, Settings*, len_t);
 
         static void ConstructEquation_n_tot(EquationSystem*, Settings*);
 
@@ -223,7 +230,7 @@ namespace DREAM {
         template<class T1, class T2>
         static T1 *ConstructTransportBoundaryCondition(
             enum OptionConstants::eqterm_transport_bc, T2*,
-            FVM::Operator*, const std::string&, FVM::Grid*
+            FVM::Operator*, const std::string&, FVM::Grid*, bool heat
         );
         template<typename T>
         static T *ConstructSvenssonTransportTerm_internal(const std::string&, FVM::Grid*, EquationSystem*, Settings*, const std::string& subname="transport");

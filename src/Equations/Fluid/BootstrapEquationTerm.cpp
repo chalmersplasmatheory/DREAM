@@ -110,21 +110,29 @@ void BootstrapEquationTerm::setJacobianElement(len_t derivId, FVM::Matrix *jac, 
  */
 void BootstrapEquationTerm::SetMatrixElements(FVM::Matrix *mat, real_t* /* rhs */) {
     for (len_t ir = 0; ir < nr; ir++)
-        setMatrixElement(mat, rOffset + ir, GetCoefficient(ir));
+        setMatrixElement(mat, ir, GetCoefficient(ir));
 }
 /**
  * Helper function.
  * Sets a single linear operator matrix element, with a backward finite difference for the grid point by the plasma edge.
+ *
+ * The row index 'ir' refers to the (single radial block) bootstrap current
+ * equation, while the column indices are shifted by 'rOffset' to address the
+ * correct ion species block of the operand unknown.
  */
 void BootstrapEquationTerm::setMatrixElement(FVM::Matrix *mat, len_t ir, real_t weight) {
-    if (ir % nr == 0)
-        mat->SetElement(ir, ir, -scaleFactor * weight);
+    const len_t jr = rOffset + ir;
+    real_t diagonal = 0;
+    if (ir == 0)
+        diagonal -= weight;
     else
-        mat->SetElement(ir, ir-1, -scaleFactor * weight);
-    if (ir % nr == nr - 1)
-        mat->SetElement(ir, ir, scaleFactor * weight);
+        mat->SetElement(ir, jr-1, -scaleFactor * weight);
+    if (ir == nr - 1)
+        diagonal += weight;
     else
-        mat->SetElement(ir, ir+1, scaleFactor * weight);
+        mat->SetElement(ir, jr+1, scaleFactor * weight);
+    if (diagonal != 0)
+        mat->SetElement(ir, jr, scaleFactor * diagonal);
 }
 
 

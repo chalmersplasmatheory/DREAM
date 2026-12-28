@@ -6,6 +6,7 @@
 
 namespace DREAMTESTS::FVM {
     class AdvectionDiffusionTerm : public EquationTerm {
+        bool CheckRadialReflection(DREAM::FVM::Grid*, bool);
     public:
         AdvectionDiffusionTerm(const std::string& name) : EquationTerm(name) {}
 

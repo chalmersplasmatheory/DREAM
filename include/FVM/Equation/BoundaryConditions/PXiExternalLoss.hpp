@@ -57,10 +57,14 @@ namespace DREAM::FVM::BC {
         enum bc_type boundaryCondition = BC_PHI_CONST;
         enum boundary_type boundary    = BOUNDARY_KINETIC;
 
-        void __SetElements(std::function<void(const len_t, const len_t, const real_t)>);
         void __SetElements(
             std::function<void(const len_t, const len_t, const real_t)>,
-            const real_t *const*, const real_t *const*, const real_t *const*
+            AdvectionInterpolationCoefficient::adv_interp_mode mode = AdvectionInterpolationCoefficient::AD_INTERP_MODE_FULL
+        );
+        void __SetElements(
+            std::function<void(const len_t, const len_t, const real_t)>,
+            const real_t *const*, const real_t *const*, const real_t *const*,
+            AdvectionInterpolationCoefficient::adv_interp_mode mode = AdvectionInterpolationCoefficient::AD_INTERP_MODE_FULL
         );
 
     public:

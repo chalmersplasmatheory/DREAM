@@ -27,6 +27,7 @@
 
 static PyMethodDef dreampyMethods[] = {
     {"get_current_time", dreampy_get_current_time, METH_VARARGS, "Returns the current time of the given simulation."},
+	{"get_grid", dreampy_get_grid, METH_VARARGS, "Returns the 'grid' object from a DREAM output file."},
     {"get_max_time", dreampy_get_max_time, METH_VARARGS, "Returns the maximum simulation time of the given simulation."},
     {"get_others", dreampy_get_others, METH_VARARGS, "Returns a dictionary with information about all other quantities of the equation system."},
     {"get_other_data", (PyCFunction)(void(*)(void))dreampy_get_other_data, METH_VARARGS | METH_KEYWORDS, "Returns a dictionary with data for the other quantity corresponding to all completed time steps."},
@@ -252,28 +253,15 @@ static PyObject *dreampy_run_simulation(
         }
     }
 
-    // De-initialize the DREAM kernel
+    PyObject *result = success ? sfp->GetPythonDict() : nullptr;
+    delete ogs;
+
+    // Destroy the simulation and its solver contexts while PETSc is active.
+    delete sim;
     dream_finalize();
     std::signal(SIGQUIT, SIG_DFL);
 
-    if (success) {
-        SFile_Python *sfp = static_cast<SFile_Python*>(ogs->GetSFile());
-        PyObject *d = sfp->GetPythonDict();
-        
-        // TODO delete simulation
-
-		if (ogs != nullptr)
-			delete ogs;
-
-        delete sim;
-        return d;
-    } else {
-		if (ogs != nullptr)
-			delete ogs;
-
-        delete sim;
-        return NULL;
-    }
+    return result;
 }
 
 /**

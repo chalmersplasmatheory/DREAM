@@ -11,6 +11,8 @@
  * 
  */
 #include "DREAM/DREAMException.hpp"
+#include <gsl/gsl_errno.h>
+#include "FVM/GSLException.hpp"
 #include "DREAM/Equations/EffectiveCriticalField.hpp"
 
 
@@ -155,7 +157,18 @@ void EffectiveCriticalField::CalculateEffectiveCriticalField(const real_t *Ec_to
                 UExtremumFunc.params = &gsl_parameters; 
 
                 real_t E_root = ECRIT_ECEFFOVERECTOT_PREV[ir] * Ec_tot[ir];
-                RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                try {
+                    RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                } catch (FVM::GSLException&) {
+                    // The previous solution, used as initial guess, can be far
+                    // from the current one, e.g. if it was obtained for an
+                    // unphysical Newton iterate in a time step which was then
+                    // retried. Start again from the default initial guess.
+                    gsl_parameters.p_ex_lo = 0.98 * POPTIMUM_INITGUESS;
+                    gsl_parameters.p_ex_up = 1.02 * POPTIMUM_INITGUESS;
+                    E_root = ECEFFOVERECTOT_INITGUESS * Ec_tot[ir];
+                    RunawayFluid::FindRoot_fdf(E_root, UExtremumFunc,fdfsolve, 2e-3, 0);
+                }
                 effectiveCriticalField[ir] = E_root;
 
                 ECRIT_ECEFFOVERECTOT_PREV[ir] = effectiveCriticalField[ir]/Ec_tot[ir];
@@ -267,8 +280,13 @@ real_t EffectiveCriticalField::FindUExtremumAtE(real_t Eterm, void *par){
 
     // If the extremum is at a larger momentum than p_upper_threshold (or doesn't exist at all), 
     // we will define Eceff as the value where U(p_upper_threshold) = 0. 
-    if(p_ex_up > p_upper_threshold)
+    if(p_ex_up > p_upper_threshold){
+        // Start the next search from the threshold too, rather than from the
+        // momentum of an earlier minimization (for another field, or in
+        // another radial cell)
+        params->p_optimum = p_upper_threshold;
         return UAtPFunc(p_upper_threshold,params);
+    }
 
     gsl_min_fminimizer_set_with_values(
         gsl_fmin, &F, 
@@ -331,17 +349,19 @@ void EffectiveCriticalField::FindPExInterval(
     else if ( F_ex_guess > F_ex_lower) // Minimum located at p<p_ex_guess
         while(F_ex_guess > F_ex_lower){
             p_ex_upper = p_ex_guess;
+            F_ex_upper = F_ex_guess;
             p_ex_guess = p_ex_lower;
+            F_ex_guess = F_ex_lower;
             p_ex_lower /= 1.2;
-            F_ex_guess = F_ex_lower; //UAtPFunc(*p_ex_guess,params);
             F_ex_lower = UAtPFunc(p_ex_lower,params);
         }
     else // Minimum at p>p_ex_guess
         while( (F_ex_guess > F_ex_upper) && (p_ex_upper < p_upper_threshold)){
             p_ex_lower = p_ex_guess;
+            F_ex_lower = F_ex_guess;
             p_ex_guess = p_ex_upper;
+            F_ex_guess = F_ex_upper;
             p_ex_upper *= 1.2;
-            F_ex_guess = F_ex_upper;//UAtPFunc(*p_ex_guess,params);
             F_ex_upper = UAtPFunc(p_ex_upper,params);
         }
 }
