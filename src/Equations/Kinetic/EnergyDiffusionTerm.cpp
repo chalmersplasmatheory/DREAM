@@ -69,8 +69,11 @@ void EnergyDiffusionTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuanti
 
 // Set jacobian of the diffusion coefficients for this diffusion term
 void EnergyDiffusionTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiples){
-    ResetDifferentiationCoefficients();
     const bool gridtypePXI = gridtype == OptionConstants::MOMENTUMGRID_TYPE_PXI;
+    // On p-xi grids this term overwrites every active derivative. The
+    // other components stay zero from allocation, also after a grid rebuild.
+    if (!gridtypePXI)
+        ResetDifferentiationCoefficients();
     const bool gridtypePPARPPERP = gridtype == OptionConstants::MOMENTUMGRID_TYPE_PPARPPERP;
 
     // The collision frequency reuses the same buffer for both face grids.
@@ -86,7 +89,7 @@ void EnergyDiffusionTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiple
                 for (len_t i = 0; i < np1+1; i++) {
                     const real_t partial = dNuPar[offset + j*(np1+1) + i];
                     if (gridtypePXI)
-                        dD11(ir, i, j, n) += partial;
+                        dD11(ir, i, j, n) = partial;
                     else if (gridtypePPARPPERP) {
                         const real_t xi = mg->GetXi0_f1(i,j);
                         dD11(ir, i, j, n) += xi*xi * partial;

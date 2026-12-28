@@ -90,7 +90,10 @@ void PitchScatterTerm::Rebuild(const real_t, const real_t, FVM::UnknownQuantityH
 
 // Set jacobian of the diffusion coefficients for this diffusion term
 void PitchScatterTerm::SetPartialDiffusionTerm(len_t derivId, len_t nMultiples){
-    ResetDifferentiationCoefficients();
+    // On p-xi grids this term overwrites every active derivative. The
+    // other components stay zero from allocation, also after a grid rebuild.
+    if (gridtype != OptionConstants::MOMENTUMGRID_TYPE_PXI)
+        ResetDifferentiationCoefficients();
 
     const len_t nr = grid->GetNr();
 
