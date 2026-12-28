@@ -2,6 +2,8 @@
  * Implementation of a general advection term.
  */
 
+#include <cstdlib>
+#include <new>
 #include "FVM/Equation/AdvectionTerm.hpp"
 #include "FVM/Grid/Grid.hpp"
 
@@ -116,13 +118,16 @@ void AdvectionTerm::AllocateCoefficients() {
  */
 void AdvectionTerm::AllocateDifferentiationCoefficients() {
     DeallocateDifferentiationCoefficients();
-    len_t nMultiples = GetMaxNumberOfMultiplesJacobian();
+    const len_t nMultiples = GetMaxNumberOfMultiplesJacobian();
+    if (nMultiples == 0)
+        return;
+    if (nMultiples > SIZE_MAX / (nr+1) / sizeof(real_t*) || nMultiples > SIZE_MAX / sizeof(real_t))
+        throw std::bad_array_new_length();
 
-    this->dfr = new real_t*[(nr+1)*nMultiples];
-    this->df1 = new real_t*[nr*nMultiples];
-    this->df2 = new real_t*[nr*nMultiples];
-
-    this->df1pSqAtZero = new real_t*[nr*nMultiples];
+    this->dfr = new real_t*[(nr+1)*nMultiples]{};
+    this->df1 = new real_t*[nr*nMultiples]{};
+    this->df2 = new real_t*[nr*nMultiples]{};
+    this->df1pSqAtZero = new real_t*[nr*nMultiples]{};
     this->JacobianColumn = new real_t[grid->GetNCells()];
 
     len_t
@@ -137,12 +142,22 @@ void AdvectionTerm::AllocateDifferentiationCoefficients() {
         nElements_f2 += n1[i]*(n2[i]+1);
         nElements_f1pSq += n2[i];
     }
-    
-    for (len_t n = 0; n<nMultiples; n++){
-        this->dfr[n*(nr+1)] = new real_t[nElements_fr];
-        this->df1[n*nr] = new real_t[nElements_f1];
-        this->df2[n*nr] = new real_t[nElements_f2];
-        this->df1pSqAtZero[n*nr] = new real_t[nElements_f1pSq];
+
+    // One zeroed block per component. calloc lets unused directions stay
+    // untouched, and the first row owns the data for all multiples.
+    const size_t bytesPerCell = nMultiples * sizeof(real_t);
+    dfr[0] = static_cast<real_t*>(std::calloc(nElements_fr, bytesPerCell));
+    df1[0] = static_cast<real_t*>(std::calloc(nElements_f1, bytesPerCell));
+    df2[0] = static_cast<real_t*>(std::calloc(nElements_f2, bytesPerCell));
+    df1pSqAtZero[0] = static_cast<real_t*>(std::calloc(nElements_f1pSq, bytesPerCell));
+    if (!dfr[0] || !df1[0] || !df2[0] || !df1pSqAtZero[0])
+        throw std::bad_alloc();
+
+    for (len_t n = 1; n < nMultiples; n++) {
+        dfr[n*(nr+1)] = dfr[0] + n*nElements_fr;
+        df1[n*nr] = df1[0] + n*nElements_f1;
+        df2[n*nr] = df2[0] + n*nElements_f2;
+        df1pSqAtZero[n*nr] = df1pSqAtZero[0] + n*nElements_f1pSq;
     }
     for (len_t n = 0; n<nMultiples; n++){
         for (len_t ir = 1; ir < nr; ir++) {
@@ -157,8 +172,6 @@ void AdvectionTerm::AllocateDifferentiationCoefficients() {
         // (and the same for n2)
         this->dfr[nr+n*(nr+1)] = this->dfr[nr-1+n*(nr+1)] + n1[nr-1]*n2[nr-1];
     }
-
-    this->ResetDifferentiationCoefficients();
 }
 
 /**
@@ -191,26 +204,15 @@ void AdvectionTerm::DeallocateCoefficients() {
  * Dellocate the memory used by the differentiation coefficients.
  */
 void AdvectionTerm::DeallocateDifferentiationCoefficients() {
-    // Differentiation coefficients
-    if (df2 != nullptr) {
-        delete [] df2[0];
-        delete [] df2;
+    for (real_t **coeff : {dfr, df1, df2, df1pSqAtZero}) {
+        if (coeff != nullptr) {
+            std::free(coeff[0]);
+            delete [] coeff;
+        }
     }
-    if (df1 != nullptr) {
-        delete [] df1[0];
-        delete [] df1;
-    }
-    if (dfr != nullptr) {
-        delete [] dfr[0];
-        delete [] dfr;
-    }
-    if (JacobianColumn != nullptr){
-        delete [] JacobianColumn;
-    }
-	if (df1pSqAtZero != nullptr) {
-		delete [] df1pSqAtZero[0];
-		delete [] df1pSqAtZero;
-	}
+    dfr = df1 = df2 = df1pSqAtZero = nullptr;
+    delete [] JacobianColumn;
+    JacobianColumn = nullptr;
 }
 
 /**
