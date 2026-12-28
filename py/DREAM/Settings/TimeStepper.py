@@ -338,6 +338,9 @@ class TimeStepper:
             data['saveinfo'] = self.saveinfo
             data['tolerance'] = self.tolerance.todict()
             data['verbose'] = self.verbose
+
+            if self.terminatefunc is not None:
+                data['terminatefunc'] = self.terminatefunc
         elif self.type == TYPE_IONIZATION:
             if self.dtmax is not None: data['dtmax'] = self.dtmax
             data['automaticstep'] = self.automaticstep
