@@ -512,7 +512,28 @@ void AdvectionTerm::ResetJacobianColumn(){
 void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
     jacobian_interp_mode set = NO_JACOBIAN;
     mat->BeginBufferedSet(ADD_VALUES, (PetscInt)this->GetNumberOfNonZerosPerRow());
-    #define f(K,I,J,V) mat->SetElement(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V))
+
+    // A change in the upwind direction can activate the other outer p1
+    // neighbour. Keep these slots on the first assembly of large kinetic
+    // Jacobians, before PETSc packs the rows and late insertions get costly.
+    constexpr len_t minCells = 200000;
+    bool reserveP1 = false;
+    if (interp_mode == AdvectionInterpolationCoefficient::AD_INTERP_MODE_JACOBIAN &&
+        grid->GetNr() > 1 && grid->GetNCells() >= minCells &&
+        delta1->HasWideJacobianStencil()) {
+        MatInfo info;
+        if (!MatGetInfo(mat->mat(), MAT_LOCAL, &info))
+            reserveP1 = (info.assemblies == 0);
+    }
+
+    auto insert = [mat, reserveP1](PetscInt row, PetscInt col, PetscScalar v, bool outerP1) {
+        if (reserveP1 && outerP1 && v == 0)
+            mat->SetRow(row, 1, &col, &v, ADD_VALUES); // SetElement skips zeros
+        else
+            mat->SetElement(row, col, v);
+    };
+    #define f(K,I,J,V) insert(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V), \
+                             (I)+2 == i || (I) == i+2)
     #   include "AdvectionTerm.set.cpp"
     #undef f
     mat->EndBufferedSet();

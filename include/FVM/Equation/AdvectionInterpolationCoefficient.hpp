@@ -236,6 +236,10 @@ namespace DREAM::FVM {
         len_t GetKmin(len_t ind, len_t *n);
         len_t GetKmax(len_t ind, len_t N);
         
+        bool HasWideJacobianStencil() const {
+            return nnzPerRow_offDiag > 2 && jac_mode != OptionConstants::AD_INTERP_JACOBIAN_UPWIND;
+        }
+
         // Returns the number of non-zeroes per row of an advection sterm
         // using this inteprolation coefficient
         len_t GetOffDiagonalNNZPerRow(){return nnzPerRow_offDiag;}
