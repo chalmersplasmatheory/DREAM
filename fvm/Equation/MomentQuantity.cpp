@@ -339,7 +339,17 @@ bool MomentQuantity::SetJacobianBlock(
     if(derivId==id_Tcold)
         AddDiffEnvelope();
     
-    len_t offset_n = 0;
+    SetDiffJacobianColumns(jac, f, nMultiples, 0, nMultiples);
+    return true;
+}
+
+/**
+ * Integrate the active fluid derivatives in [first, end). Keep the original
+ * zero insertions outside that range so the matrix pattern is unchanged.
+ */
+void MomentQuantity::SetDiffJacobianColumns(
+    Matrix *jac, const real_t *f, len_t nMultiples, len_t first, len_t end
+) {
     #define X(ID,V) \
         VAL += (V)*f[offset+(ID)]*diffIntegrand[offset_n + (ID)];
     #define ApplyX(IR) \
@@ -348,14 +358,18 @@ bool MomentQuantity::SetJacobianBlock(
         VAL = 0;
     PetscInt IND;
     PetscScalar VAL = 0;
-    for(len_t n=0; n<nMultiples;n++){
+    for (len_t n = 0; n < nMultiples; n++) {
+        if (n < first || n >= end) {
+            for (len_t ir = 0; ir < nr; ir++) {
+                ApplyX(ir)
+            }
+            continue;
+        }
+        const len_t offset_n = n*nIntegrand;
         #include "MomentQuantity.setel.cpp"
-        offset_n += offset; 
     }
     #undef ApplyX
     #undef X
-
-    return true;
 }
 
 /**
