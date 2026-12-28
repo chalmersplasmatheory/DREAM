@@ -284,20 +284,24 @@ void CollisionFrequency::AssembleQuantity(real_t **&collisionQuantity,  len_t nr
     real_t *ionLnLContrib;
     const real_t *ionContribution = GetNiPartialContribution(fluxGridType, &ionLnLContrib);
 
-    len_t Nc = np1*np2;
-    len_t nrNc = nr*Nc;
-    for(len_t ir=0; ir<nr; ir++)
-        for(len_t pind=0; pind<Nc; pind++){
-            // the collision frequencies are linear in ncold
-            collQty = ncold[ir]*nColdContribution[Nc*ir + pind];
-            len_t ind0 = ir*Nc + pind;
-            for(len_t indZ = 0; indZ<nzs; indZ++){
-                len_t ind = ind0 + indZ*nrNc;
-                // when subtracting the lnLambda terms, the collision frequencies are linear in ion densities
-                collQty += ionDensities[ir][indZ]*(ionContribution[ind] - ionLnLContrib[ind]);
+    const len_t Nc = np1*np2;
+    // The correction for the density dependence of the Coulomb logs
+    // is independent of pitch on p-xi grids. The Jacobian stays full.
+    const len_t logStride = isPXiGrid ? np1 : Nc;
+    for (len_t ir = 0; ir < nr; ir++)
+        for (len_t j = 0; j < np2; j++)
+            for (len_t i = 0; i < np1; i++) {
+                const len_t pind = j*np1 + i;
+                const len_t logIndex = isPXiGrid ? i : pind;
+                collQty = ncold[ir]*nColdContribution[ir*Nc + pind];
+                for (len_t indZ = 0; indZ < nzs; indZ++) {
+                    const len_t block = indZ*nr + ir;
+                    collQty += ionDensities[ir][indZ] * (
+                        ionContribution[block*Nc+pind] - ionLnLContrib[block*logStride+logIndex]
+                    );
+                }
+                collisionQuantity[ir][pind] = collQty;
             }
-            collisionQuantity[ir][pind] = collQty; 
-        }
 }
 
 
@@ -703,9 +707,10 @@ real_t CollisionFrequency::evaluateExp1OverThetaK(real_t Theta, real_t n) {
 
 void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *ionTerm, real_t *screenedTerm, real_t *stoppingTerm, real_t *bremsTerm, real_t *preFactor, real_t *const* lnLee,  real_t *const* lnLei, len_t nr, len_t np1, len_t np2, real_t *&partQty, real_t *&ionLnLContrib){
     len_t N = nzs*np1*np2*nr;
+    const len_t nLog = isPXiGrid ? nzs*nr*np1 : N;
     if(partQty==nullptr){
         partQty = new real_t[N];
-        ionLnLContrib = new real_t[N];
+        ionLnLContrib = new real_t[nLog];
     }
     
     // On p/xi grids all these contributions use the same momentum
@@ -716,8 +721,8 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
     const len_t count = repeatPitch ? np1 : stride;
     for (len_t block = 0; block < nzs*nr; ++block) {
         std::fill_n(partQty + block*stride, count, 0);
-        std::fill_n(ionLnLContrib + block*stride, count, 0);
     }
+    std::fill_n(ionLnLContrib, nLog, 0);
 
     real_t **lnLEE_partialNi = new real_t*[nr];
     real_t **lnLEI_partialNi = new real_t*[nr];
@@ -744,10 +749,10 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
                 electronTerm = ntarget*nColdTerm[ir][i]*preFactor[i];
                 for(len_t indZ=0; indZ<nzs; indZ++){
                     real_t lnLContrib = electronTerm * lnLEE_partialNi[ir][indZ];
+                    ionLnLContrib[(indZ*nr+ir)*np1 + i] += lnLContrib;
                     len_t rind = (indZ*nr+ir)*N + i;
                     len_t Nmax = rind + count;
                     for(len_t ind = rind; ind<Nmax; ind+=np1){
-                        ionLnLContrib[ind] += lnLContrib; 
                         partQty[ind] += lnLContrib;
                     }
                 }
@@ -787,10 +792,10 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
                                 Zfact = Z0*Z0*ionTerm[zind+i];
                             real_t lnLContrib = Zfact*DpartContrib;
                             real_t tmpQty = Zfact*partContrib + lnLContrib;
+                            ionLnLContrib[(indZ*nr+ir)*np1 + i] += lnLContrib;
                             len_t rind = (indZ*nr+ir)*N + i;
                             len_t Nmax = rind + count;
                             for(len_t ind = rind; ind<Nmax; ind+=np1){
-                                ionLnLContrib[ind] += lnLContrib;
                                 partQty[ind] += tmpQty;
                             }
                     }
@@ -883,10 +888,8 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
     if (repeatPitch) {
         for (len_t block = 0; block < nzs*nr; ++block) {
             real_t *part = partQty + block*stride;
-            real_t *lnL = ionLnLContrib + block*stride;
             for (len_t j = 1; j < np2; ++j) {
                 std::copy_n(part, np1, part + j*np1);
-                std::copy_n(lnL, np1, lnL + j*np1);
             }
         }
     }
@@ -1053,8 +1056,8 @@ void CollisionFrequency::AllocatePartialQuantities(){
         }
         ionPartialContribution    = new real_t[nzs*nr*np1*np2];
         ionPartialContribution_fr = new real_t[nzs*(nr+1)*np1*np2];
-        ionLnLambdaPartialContribution    = new real_t[nzs*nr*np1*np2];
-        ionLnLambdaPartialContribution_fr = new real_t[nzs*(nr+1)*np1*np2];
+        ionLnLambdaPartialContribution    = new real_t[nzs*nr*np1*np2_store];
+        ionLnLambdaPartialContribution_fr = new real_t[nzs*(nr+1)*np1*np2_store];
         
         if(isPartiallyScreened){
             screenedTerm    = new real_t[nzs*np1*np2_store];
@@ -1085,8 +1088,8 @@ void CollisionFrequency::AllocatePartialQuantities(){
     }
     ionPartialContribution_f1 = new real_t[nzs*nr*(np1+1)*np2];
     ionPartialContribution_f2 = new real_t[nzs*nr*np1*(np2+1)];
-    ionLnLambdaPartialContribution_f1 = new real_t[nzs*nr*(np1+1)*np2];
-    ionLnLambdaPartialContribution_f2 = new real_t[nzs*nr*np1*(np2+1)];
+    ionLnLambdaPartialContribution_f1 = new real_t[nzs*nr*(np1+1)*np2_store];
+    ionLnLambdaPartialContribution_f2 = new real_t[nzs*nr*np1*(isPXiGrid ? 1 : np2+1)];
     if(isPartiallyScreened){
         screenedTerm_f1 = new real_t[nzs*(np1+1)*np2_store];
         screenedTerm_f2 = new real_t[nzs*np1*(np2_store+1)];
