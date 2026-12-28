@@ -18,6 +18,7 @@
 
 // TODO: Implement real_t *GetUnknownPartialContribution(len_t id_unknown,len_t fluxGridMode, real_t *&partQty);
 
+#include <algorithm>
 #include "DREAM/Equations/ParallelDiffusionFrequency.hpp"
 #include "DREAM/NotImplementedException.hpp"
 
@@ -89,9 +90,6 @@ void ParallelDiffusionFrequency::AssembleQuantity(real_t **&collisionQuantity, l
 void ParallelDiffusionFrequency::AllocatePartialQuantities(){
     DeallocatePartialQuantities();
     Theta = new real_t[nr];
-    partContrib = new real_t[nzs*(nr+1)*(np1+1)*(np2+1)];
-    for(len_t i=0; i<nzs*(nr+1)*(np1+1)*(np2+1); i++) // reset entire partContrib array
-        partContrib[i] = 0;
     if (isNonlinear){
         nonlinearMat = new real_t*[np1+1]; 
         for (len_t i = 0; i<np1+1; i++)
@@ -112,8 +110,8 @@ void ParallelDiffusionFrequency::DeallocatePartialQuantities(){
     if(Theta !=nullptr)
         delete [] Theta;
 
-    if(partContrib != nullptr)
-        delete [] partContrib;
+    delete [] partContrib;
+    partContrib = nullptr;
 
     if(nonlinearMat != nullptr){
         for(len_t i = 0; i<np1+1;i++)
@@ -277,12 +275,15 @@ void ParallelDiffusionFrequency::calculateIsotropicNonlinearOperatorMatrix(){
  */
 const real_t* ParallelDiffusionFrequency::GetUnknownPartialContribution(len_t id_unknown, FVM::fluxGridType fluxGridType){
     if( (id_unknown == id_ncold) || (id_unknown == id_ni) || (id_unknown == id_Tcold)){ // for ncold and ni, simply rescale the values from nuS
-        if(!includeDiffusion)
+        // A disabled term may never ask for derivatives. Preserve the
+        // zero array for callers that do, without reserving it at rebuild.
+        const len_t N = nzs*(this->nr+1)*(this->np1+1)*(this->np2+1);
+        if (!partContrib)
+            partContrib = new real_t[N]();
+        else if (includeDiffusion)
+            std::fill_n(partContrib, N, 0);
+        if (!includeDiffusion)
             return partContrib;
-        
-        len_t N = nzs*(this->nr+1)*(this->np1+1)*(this->np2+1);
-        for(len_t i=0; i<N; i++) // reset entire partContrib array
-            partContrib[i] = 0;
 
         const real_t *gammaVec = mg->GetGamma(fluxGridType);
         
