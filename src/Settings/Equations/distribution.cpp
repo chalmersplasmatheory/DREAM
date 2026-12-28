@@ -200,12 +200,13 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         withFullIonJacobian
     ));
 
-    // Energy diffusion
-    eqn->AddTerm(new EnergyDiffusionTerm(
-        grid, cqty, gridtype,
-        eqsys->GetUnknownHandler(),
-        withFullIonJacobian
-    ));
+    // Avoid assembling zero coefficients and their Jacobian columns.
+    if (cqty->GetNuPar()->HasEnergyDiffusion())
+        eqn->AddTerm(new EnergyDiffusionTerm(
+            grid, cqty, gridtype,
+            eqsys->GetUnknownHandler(),
+            withFullIonJacobian
+        ));
 
     // Synchrotron losses
     enum OptionConstants::eqterm_synchrotron_mode synchmode =

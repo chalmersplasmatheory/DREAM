@@ -38,6 +38,9 @@ namespace DREAM {
         using CollisionQuantity::evaluateAtP;
         using CollisionQuantity::evaluatePartialAtP;
 
+        // A disabled thermal contribution does not rule out nonlinear diffusion.
+        bool HasEnergyDiffusion() const { return includeDiffusion || isNonlinear; }
+
         void AddNonlinearContribution();
         
         const real_t *GetUnknownPartialContribution(len_t id_unknown,FVM::fluxGridType);
