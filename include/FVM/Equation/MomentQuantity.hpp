@@ -51,6 +51,9 @@ namespace DREAM::FVM {
         virtual void SetDiffIntegrand(len_t){}
 
         void AllocateDiffIntegrand();
+        void SetDiffJacobianColumns(
+            Matrix*, const real_t*, len_t nMultiples, len_t first, len_t end
+        );
 
     private:
         real_t pThreshold;

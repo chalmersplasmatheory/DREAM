@@ -274,7 +274,14 @@ bool IonKineticIonizationTerm::SetCSJacobianBlock(
 
         this->Z0ForDiffIntegrand = Z0;
         this->rOffsetForDiffIntegrand = rOffset;
-        this->FVM::MomentQuantity::SetJacobianBlock(uqtyId, derivId, jac, f);
+        // An ionization event removes a particle at Z0 and populates Z0+1.
+        // SetDiffIntegrand overwrites both active slices, or just the loss
+        // slice for neutrals. Never read or reset inactive slices.
+        const len_t current = rOffset/nr;
+        SetDiffIntegrand(derivId);
+        SetDiffJacobianColumns(
+            jac, f, ions->GetNzs(), current - (Z0 > 0), current + 1
+        );
     }
 
     if(derivId == id_nfast){
