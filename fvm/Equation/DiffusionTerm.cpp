@@ -2,6 +2,8 @@
  * Implementation of a general diffusion term.
  */
 
+#include <cstdlib>
+#include <new>
 #include "FVM/config.h"
 #include "FVM/Equation/DiffusionTerm.hpp"
 #include "FVM/Grid/Grid.hpp"
@@ -96,16 +98,18 @@ void DiffusionTerm::AllocateCoefficients() {
 
 void DiffusionTerm::AllocateDifferentiationCoefficients() {
     DeallocateDifferentiationCoefficients();
-    len_t nMultiples = GetMaxNumberOfMultiplesJacobian();
+    const len_t nMultiples = GetMaxNumberOfMultiplesJacobian();
+    if (nMultiples == 0)
+        return;
+    if (nMultiples > SIZE_MAX / (nr+1) / sizeof(real_t*) || nMultiples > SIZE_MAX / sizeof(real_t))
+        throw std::bad_array_new_length();
 
-    this->ddrr = new real_t*[(nr+1)*nMultiples];
-    this->dd11 = new real_t*[nr*nMultiples];
-    this->dd12 = new real_t*[nr*nMultiples];
-    this->dd21 = new real_t*[nr*nMultiples];
-    this->dd22 = new real_t*[nr*nMultiples];
-
+    this->ddrr = new real_t*[(nr+1)*nMultiples]{};
+    this->dd11 = new real_t*[nr*nMultiples]{};
+    this->dd12 = new real_t*[nr*nMultiples]{};
+    this->dd21 = new real_t*[nr*nMultiples]{};
+    this->dd22 = new real_t*[nr*nMultiples]{};
     this->JacobianColumn = new real_t[grid->GetNCells()];
-
 
     len_t
         nElements_fr = n1[nr-1]*n2[nr-1],
@@ -118,16 +122,24 @@ void DiffusionTerm::AllocateDifferentiationCoefficients() {
         nElements_f2 += n1[i]*(n2[i]+1);
     }
 
+    // One zeroed block per component. calloc lets unused directions stay
+    // untouched, and the first row owns the data for all multiples.
+    const size_t bytesPerCell = nMultiples * sizeof(real_t);
+    ddrr[0] = static_cast<real_t*>(std::calloc(nElements_fr, bytesPerCell));
+    dd11[0] = static_cast<real_t*>(std::calloc(nElements_f1, bytesPerCell));
+    dd12[0] = static_cast<real_t*>(std::calloc(nElements_f1, bytesPerCell));
+    dd21[0] = static_cast<real_t*>(std::calloc(nElements_f2, bytesPerCell));
+    dd22[0] = static_cast<real_t*>(std::calloc(nElements_f2, bytesPerCell));
+    if (!ddrr[0] || !dd11[0] || !dd12[0] || !dd21[0] || !dd22[0])
+        throw std::bad_alloc();
 
-    for (len_t n = 0; n<nMultiples; n++){
-        this->ddrr[n*(nr+1)] = new real_t[nElements_fr];
-        this->dd11[n*nr] = new real_t[nElements_f1];
-        this->dd12[n*nr] = new real_t[nElements_f1];
-        this->dd22[n*nr] = new real_t[nElements_f2];
-        this->dd21[n*nr] = new real_t[nElements_f2];
+    for (len_t n = 1; n < nMultiples; n++) {
+        ddrr[n*(nr+1)] = ddrr[0] + n*nElements_fr;
+        dd11[n*nr] = dd11[0] + n*nElements_f1;
+        dd12[n*nr] = dd12[0] + n*nElements_f1;
+        dd21[n*nr] = dd21[0] + n*nElements_f2;
+        dd22[n*nr] = dd22[0] + n*nElements_f2;
     }
-
-
     for (len_t n = 0; n<nMultiples; n++){
         for (len_t i = 1; i < nr; i++) {
             this->ddrr[i+n*(nr+1)] = this->ddrr[i-1+n*(nr+1)] + (n1[i-1]*n2[i-1]);
@@ -142,8 +154,6 @@ void DiffusionTerm::AllocateDifferentiationCoefficients() {
         this->ddrr[nr+n*(nr+1)] = this->ddrr[nr-1+n*(nr+1)] + (n1[nr-1]*n2[nr-1]);
 
     }
-    
-    this->ResetDifferentiationCoefficients();
 }
 
 /**
@@ -179,29 +189,15 @@ void DiffusionTerm::DeallocateCoefficients() {
  * Deallocates the memory used by the diffusion coefficients.
  */
 void DiffusionTerm::DeallocateDifferentiationCoefficients() {
-    if (ddrr != nullptr) {
-        delete [] ddrr[0];
-        delete [] ddrr;
+    for (real_t **coeff : {ddrr, dd11, dd12, dd21, dd22}) {
+        if (coeff != nullptr) {
+            std::free(coeff[0]);
+            delete [] coeff;
+        }
     }
-    if (dd11 != nullptr) {
-        delete [] dd11[0];
-        delete [] dd11;
-    }
-    if (dd12 != nullptr) {
-        delete [] dd12[0];
-        delete [] dd12;
-    }
-    if (dd21 != nullptr) {
-        delete [] dd21[0];
-        delete [] dd21;
-    }
-    if (dd22 != nullptr) {
-        delete [] dd22[0];
-        delete [] dd22;
-    }
-
-    if(JacobianColumn != nullptr)
-        delete [] JacobianColumn;
+    ddrr = dd11 = dd12 = dd21 = dd22 = nullptr;
+    delete [] JacobianColumn;
+    JacobianColumn = nullptr;
 }
 
 /**
