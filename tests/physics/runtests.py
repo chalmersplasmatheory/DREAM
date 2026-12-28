@@ -31,6 +31,7 @@ from particle_balance import particle_balance
 from runaway_transport import runaway_transport
 from trapping_conductivity import trapping_conductivity
 from ts_adaptive import ts_adaptive
+from ts_prescribed import ts_prescribed
 from runiface_parallel import runiface_parallel
 
 
@@ -45,6 +46,7 @@ TESTS = [
     'runaway_transport',
     'trapping_conductivity',
     'ts_adaptive',
+    'ts_prescribed',
     'runiface_parallel'
 ]
 
