@@ -237,6 +237,72 @@ use of four different LU factorization algorithms, namely
 +---------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 
+Kinetic defect correction (experimental)
+****************************************
+For kinetic problems the nonlinear solver can try a structured iterative
+solve before invoking the selected linear solver. This option is off by
+default. Keep a working linear solver configured for fallback.
+
+.. code-block:: python
+
+   import DREAM.Settings.Solver as Solver
+
+   ds.solver.setType(Solver.NONLINEAR)
+   ds.solver.setLinearSolver(Solver.LINEAR_SOLVER_MKL)  # if available
+   ds.solver.setKineticSolver(True)
+   ds.solver.setSaveStatistics(True)
+
+This is separate from the equation and unknown scaling controlled by
+``ds.solver.preconditioner``. The iterative solver works on the same scaled
+Newton matrix and right-hand side as the selected solver. Each attempt starts
+at zero and rebuilds all factors from the current Jacobian. It does not change
+the nonlinear tolerances or any term in the equations.
+
+The kinetic block uses an incomplete LU per radius and evolved distribution
+(``f_hot`` or ``f_re``). Elimination retains the pitch connectivity, including
+trapped-particle constraints, and drops fill beyond four cells in momentum.
+The remaining equations use a small dense factorization. Each correction
+solves the fluid block, sweeps the kinetic blocks, then solves the fluid
+block again with the updated kinetic contribution. Radial kinetic coupling
+is retained in the residual. Strong radial transport can make this iteration
+ineffective.
+
+A candidate :math:`x` must satisfy both tests on the full system
+:math:`A x=b`, with :math:`r=b-A x`,
+
+.. math::
+
+   \\max_i \\frac{|r_i|}{(|A| |x|+|b|)_i} \\leq 5\\times10^{-14},
+   \\qquad \\|r\\|_\\infty \\leq 5\\times10^{-8}\\|b\\|_\\infty .
+
+A row with zero denominator contributes zero. The last four of at most
+24 corrections suppress roundoff-sized defects in the correction right-hand
+side only. The acceptance tests always use the complete residual.
+
+This implementation requires a serial PETSc SeqAIJ matrix, p-first
+:math:`(p,\\xi)` grids and at most 1024 nonkinetic unknown elements. Wide
+stencils, excessive fill, unsafe pivots and failed residual tests cause
+fallback to the selected solver on the original system. The existing backup
+solver remains available if that solver fails. After two failed attempts the
+next 12 systems go directly to the selected solver. A successful retry clears
+the failure history. A time-step change greater than 10% resets it immediately.
+
+When statistics are enabled, ``do.solver.kinetic_status`` records one entry
+per main Newton system considered, including skipped trials. These records
+are separate from the per-step ``backupinverter`` flag.
+
+* 0 means the correction passed both tests.
+* 1 means the layout or matrix type is unsupported.
+* 2 means factorization, storage or arithmetic checks failed.
+* 3 means the iteration limit was reached.
+* 4 means a trial was skipped after repeated failures.
+
+``kinetic_iterations`` counts correction passes. ``kinetic_backward_error``
+and ``kinetic_relative_residual`` report the most recent complete checks
+or -1 when unavailable. The inversion timer includes any fallback cost.
+Benchmark representative time steps with and without this option.
+
+
 Backup linear solver
 --------------------
 Some linear solvers are less robust than others. The less robust solvers however

@@ -1,0 +1,462 @@
+/**
+ * Optional defect correction for a kinetic Newton system. Only the inverse
+ * action is approximate. Test every update against the full scaled Jacobian.
+ * All numeric data are specific to this call, including after a rejected step.
+ */
+#include "DREAM/Solver/KineticPreconditioner.hpp"
+#include "DREAM/Solver/Solver.hpp"
+
+#include <algorithm>
+#include <cfenv>
+#include <cmath>
+#include <limits>
+#include <new>
+#include <set>
+#include <vector>
+
+using namespace DREAM;
+using namespace DREAM::KineticPreconditioner;
+
+namespace {
+    using Index = PetscInt;
+    using Vector = std::vector<double>;
+
+    constexpr int width = 4;
+    constexpr int band = 2 * width + 1;
+    constexpr int maxIterations = 24;
+    constexpr int cleanupPasses = 4;
+    constexpr double backwardTolerance = 5e-14;
+    constexpr double relativeTolerance = 5e-8;
+    constexpr double pivotFloor = 64 * std::numeric_limits<double>::epsilon();
+
+    void Check(PetscErrorCode err) {
+        if (err)
+            throw SolverException("Kinetic preconditioner PETSc error %d.", static_cast<int>(err));
+    }
+
+    // Borrow one assembled, zero-based SeqAIJ view. Release all PETSc views
+    // before either returning to Newton or using the ordinary linear solver.
+    struct System {
+        Mat A;
+        Vec b;
+        Index n = 0;
+        const Index *row = nullptr, *col = nullptr;
+        const PetscScalar *value = nullptr, *rhs = nullptr;
+        PetscBool done = PETSC_FALSE;
+
+        System(Mat A, Vec b) : A(A), b(b) {}
+        System(const System &) = delete;
+        System &operator=(const System &) = delete;
+
+        bool Open(Vec x) {
+            PetscBool seq;
+            Check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(A), MATSEQAIJ, &seq));
+            if (!seq || b == x)
+                return false;
+            Index m, k, l;
+            Check(MatGetSize(A, &m, &k));
+            Check(VecGetLocalSize(b, &l));
+            if (m != k || l != m)
+                return false;
+            Check(VecGetLocalSize(x, &l));
+            if (m != l)
+                return false;
+            Check(MatGetRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &n, &row, &col, &done));
+            if (!done)
+                return false;
+            Check(MatSeqAIJGetArrayRead(A, &value));
+            Check(VecGetArrayRead(b, &rhs));
+            return true;
+        }
+
+        ~System() {
+            if (rhs)
+                VecRestoreArrayRead(b, &rhs);
+            if (value)
+                MatSeqAIJRestoreArrayRead(A, &value);
+            if (done)
+                MatRestoreRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &n, &row, &col, &done);
+        }
+
+        bool Residual(const Vector &x, Vector &r, Result &info) const {
+            double eta = 0, rmax = 0, bmax = 0;
+            for (Index i = 0; i < n; i++) {
+                double d = std::abs(rhs[i]), v = rhs[i];
+                for (Index p = row[i]; p < row[i + 1]; p++) {
+                    const double a = value[p] * x[col[p]];
+                    v -= a;
+                    d += std::abs(a);
+                }
+                if (!std::isfinite(v) || !std::isfinite(d) || !std::isfinite(x[i]))
+                    return false;
+                // In the last few corrections, avoid transferring roundoff
+                // from already balanced equations into much smaller ones.
+                // Only change the next preconditioner RHS. Both acceptance
+                // tests below still use the full, unmodified residual v.
+                const bool cleanup = info.iterations >= maxIterations - cleanupPasses;
+                r[i] = cleanup && std::abs(v) <= 8 * std::numeric_limits<double>::epsilon() * d ? 0 : v;
+                if (d > 0)
+                    eta = std::max(eta, std::abs(v) / d);
+                bmax = std::max(bmax, std::abs(rhs[i]));
+                rmax = std::max(rmax, std::abs(v));
+            }
+            const double relative = bmax == 0 ? (rmax == 0 ? 0 : 1) : rmax / bmax;
+            if (!std::isfinite(relative))
+                return false;
+            info.backwardError = eta;
+            info.relativeResidual = relative;
+            return true;
+        }
+    };
+
+    // Each pitch-pitch submatrix is a narrow band in p. Retain the pitch
+    // elimination graph, including nonadjacent trapped-particle constraints.
+    class SurfaceLU {
+        struct Block {
+            Index pitch;
+            int center;
+        };
+        struct Line {
+            std::vector<Block> blocks;
+            int diag = -1, stride = 0;
+            size_t base = 0;
+        };
+        const Index start, np, nxi;
+        std::vector<Line> lines;
+        Vector lu;
+
+        bool Local(Index j) const { return j >= start && j < start + np * nxi; }
+
+        // Fill from earlier pitch lines must be visited in increasing order.
+        // Bound storage even if the input contains dense nonlocal operators.
+        bool Pattern(const System &a) {
+            size_t count = 0;
+            for (Index h = 0; h < nxi; h++) {
+                std::set<Index> cols;
+                const Index first = start + h * np;
+                for (Index p = a.row[first]; p < a.row[first + np]; p++)
+                    if (Local(a.col[p]) && a.value[p] != 0)
+                        cols.insert((a.col[p] - start) / np);
+                auto &line = lines[h];
+                line.base = count;
+                for (Index j : cols) {
+                    if (j < h)
+                        for (const auto &g : lines[j].blocks)
+                            if (g.pitch > j)
+                                cols.insert(g.pitch);
+                    if (j == h)
+                        line.diag = static_cast<int>(line.blocks.size());
+                    if (line.stride > std::numeric_limits<int>::max() - band)
+                        return false;
+                    line.blocks.push_back({j, line.stride + width});
+                    line.stride += band;
+                    count += size_t(np) * band;
+                    if (count > size_t(12) * band * np * nxi)
+                        return false;
+                }
+                if (line.diag < 0)
+                    return false;
+            }
+            lu.resize(count);
+            return true;
+        }
+
+      public:
+        explicit SurfaceLU(const Surface &s) : start(s.first), np(s.np), nxi(s.nxi), lines(nxi) {}
+
+        bool Factor(const System &a) {
+            if (!Pattern(a))
+                return false;
+            std::vector<int> offset(nxi);
+            for (Index h = 0; h < nxi; h++) {
+                const auto &line = lines[h];
+                for (const auto &g : line.blocks)
+                    offset[g.pitch] = g.center;
+
+                for (Index i = 0; i < np; i++) {
+                    double *r = lu.data() + line.base + size_t(i) * line.stride;
+                    const Index row = start + h * np + i;
+                    double largest = 0;
+                    for (Index p = a.row[row]; p < a.row[row + 1]; p++) {
+                        if (!Local(a.col[p]) || a.value[p] == 0)
+                            continue;
+                        const Index col = a.col[p] - start;
+                        const Index d = col % np - i;
+                        if (std::abs(d) > width)
+                            return false;
+                        r[offset[col / np] + d] = a.value[p];
+                        largest = std::max(largest, std::abs(a.value[p]));
+                    }
+                    // Store unit-diagonal L and the reciprocal pivots of U.
+                    for (int k = 0; k <= line.diag; k++) {
+                        const auto &g = line.blocks[k];
+                        const auto &upper = lines[g.pitch];
+                        const int last = g.pitch == h ? -1 : width;
+                        for (int d = std::max<Index>(-width, -i); d <= std::min<Index>(last, np - 1 - i);
+                             d++) {
+                            double &l = r[g.center + d];
+                            if (l == 0)
+                                continue;
+                            const double *u = lu.data() + upper.base + size_t(i + d) * upper.stride;
+                            l *= u[upper.blocks[upper.diag].center];
+                            for (size_t t = upper.diag; t < upper.blocks.size(); t++) {
+                                const auto &f = upper.blocks[t];
+                                const int begin = f.pitch == g.pitch ? 1 : std::max(-width, -width - d);
+                                const int end = std::min(width, width - d);
+                                for (int j = begin; j <= end; j++)
+                                    r[offset[f.pitch] + d + j] -= l * u[f.center + j];
+                            }
+                        }
+                    }
+                    double &pivot = r[offset[h]];
+                    if (!std::isfinite(pivot) || std::abs(pivot) <= pivotFloor * largest)
+                        return false;
+                    pivot = 1 / pivot;
+                }
+            }
+            return true;
+        }
+
+        // Apply L^{-1} or U^{-1} in place. The outer two indices are pitch
+        // and p. Only the diagonal block needs a triangular band limit.
+        template <bool forward> void Sweep(Vector &x) const {
+            for (Index k = 0; k < nxi; k++) {
+                const Index h = forward ? k : nxi - 1 - k;
+                const auto &l = lines[h];
+                const size_t end = forward ? size_t(l.diag) + 1 : l.blocks.size();
+                for (Index j = 0; j < np; j++) {
+                    const Index i = forward ? j : np - 1 - j;
+                    double &v = x[start + h * np + i];
+                    const double *r = lu.data() + l.base + size_t(i) * l.stride;
+                    for (size_t b = forward ? 0 : l.diag; b < end; b++) {
+                        const auto &g = l.blocks[b];
+                        const int lo = std::max<Index>(-i, g.pitch == h && !forward ? 1 : -width);
+                        const int hi = std::min<Index>(np - 1 - i, g.pitch == h && forward ? -1 : width);
+                        const Index base = start + g.pitch * np + i;
+                        for (int d = lo; d <= hi; d++)
+                            v -= r[g.center + d] * x[base + d];
+                    }
+                    if (!forward)
+                        v *= r[l.blocks[l.diag].center];
+                }
+            }
+        }
+    };
+
+    // The nonkinetic block is small for the intended grids. Equilibrate
+    // each equation and prefer the diagonal in near-ties to avoid polluting
+    // trace charge states with large current and energy rows.
+    class FluidLU {
+        Index n;
+        std::vector<Index> pivot;
+        Vector lu, scale;
+
+      public:
+        bool Factor(const System &a, const std::vector<Index> &rows, const std::vector<Index> &map) {
+            n = rows.size();
+            lu.resize(n * n);
+            pivot.resize(n);
+            scale.resize(n);
+            std::vector<bool> active(n);
+            for (Index i = 0; i < n; i++) {
+                const Index r = rows[i];
+                active[i] = a.rhs[r] != 0;
+                for (Index p = a.row[r]; p < a.row[r + 1]; p++) {
+                    const Index j = map[a.col[p]];
+                    if (j < 0) {
+                        if (a.value[p] != 0)
+                            active[i] = true;
+                        continue;
+                    }
+                    lu[i * n + j] = a.value[p];
+                    scale[i] = std::max(scale[i], std::abs(a.value[p]));
+                }
+                if (scale[i] == 0)
+                    return false;
+                for (Index j = 0; j < n; j++)
+                    lu[i * n + j] /= scale[i];
+            }
+
+            // Find the transitive closure of the forced fluid equations.
+            // The complement is an independent homogeneous square subsystem.
+            // Prevent pivoting from mixing it with the forced equations, so
+            // prescribed species and their dependents stay exactly zero.
+            std::vector<Index> queue;
+            for (Index i = 0; i < n; i++)
+                if (active[i])
+                    queue.push_back(i);
+            for (size_t j = 0; j < queue.size(); j++)
+                for (Index i = 0; i < n; i++)
+                    if (!active[i] && lu[i * n + queue[j]] != 0) {
+                        active[i] = true;
+                        queue.push_back(i);
+                    }
+            for (Index i : queue)
+                for (Index j = 0; j < n; j++)
+                    if (!active[j])
+                        lu[i * n + j] = 0;
+
+            for (Index i = 0; i < n; i++) {
+                Index best = i;
+                for (Index j = i + 1; j < n; j++)
+                    if (std::abs(lu[j * n + i]) > std::abs(lu[best * n + i]))
+                        best = j;
+                if (std::abs(lu[i * n + i]) >= 0.1 * std::abs(lu[best * n + i]))
+                    best = i;
+                if (!std::isfinite(lu[best * n + i]) || std::abs(lu[best * n + i]) <= pivotFloor)
+                    return false;
+                pivot[i] = best;
+                if (best != i)
+                    for (Index j = 0; j < n; j++)
+                        std::swap(lu[i * n + j], lu[best * n + j]);
+                for (Index j = i + 1; j < n; j++) {
+                    if (lu[j * n + i] == 0)
+                        continue;
+                    const double z = (lu[j * n + i] /= lu[i * n + i]);
+                    for (Index k = i + 1; k < n; k++)
+                        lu[j * n + k] -= z * lu[i * n + k];
+                }
+            }
+            return true;
+        }
+
+        void Solve(Vector &v) const {
+            for (Index i = 0; i < n; i++)
+                v[i] /= scale[i];
+            for (Index i = 0; i < n; i++) {
+                std::swap(v[i], v[pivot[i]]);
+            }
+            for (Index i = 0; i < n; i++)
+                for (Index j = 0; j < i; j++)
+                    v[i] -= lu[i * n + j] * v[j];
+            for (Index i = n; i-- > 0;) {
+                for (Index j = i + 1; j < n; j++)
+                    v[i] -= lu[i * n + j] * v[j];
+                v[i] /= lu[i * n + i];
+            }
+        }
+    };
+
+    Result Iterate(const System &a, const std::vector<Surface> &surfaces, Vector &x) {
+        Result result;
+        // Preserve the actual matrix order. Multiple kinetic grids, disjoint
+        // radial slices, and scalar unknowns between them are all permitted.
+        std::vector<Index> fluid, map(a.n, -1);
+        Index previous = 0;
+        for (const auto &s : surfaces) {
+            if (s.first < previous || s.first >= a.n || s.np < 1 || s.nxi < 1 ||
+                s.nxi > (a.n - s.first) / s.np)
+                return result;
+            for (Index i = previous; i < s.first; i++)
+                fluid.push_back(i);
+            previous = s.first + s.np * s.nxi;
+        }
+        for (Index i = previous; i < a.n; i++)
+            fluid.push_back(i);
+        // Keep the dense fluid factor at or below 8 MiB.
+        if (fluid.size() > 1024)
+            return result;
+        for (size_t j = 0; j < fluid.size(); j++)
+            map[fluid[j]] = j;
+
+        result.status = Status::BREAKDOWN;
+        std::vector<SurfaceLU> blocks;
+        blocks.reserve(surfaces.size());
+        for (const auto &s : surfaces) {
+            blocks.emplace_back(s);
+            if (!blocks.back().Factor(a))
+                return result;
+        }
+        FluidLU d;
+        if (!d.Factor(a, fluid, map))
+            return result;
+
+        Vector r(a.rhs, a.rhs + a.n), dx(a.n), y(fluid.size());
+        x.assign(a.n, 0);
+        for (int k = 1; k <= maxIterations; k++) {
+            result.iterations = k;
+            // Symmetric block Gauss-Seidel on [K B; C D]. Retain both
+            // directions of feedback without forming C K^{-1} B.
+            for (size_t j = 0; j < fluid.size(); j++)
+                y[j] = r[fluid[j]];
+            d.Solve(y);
+
+            for (Index i = 0; i < a.n; i++) {
+                if (map[i] >= 0)
+                    continue;
+                double v = r[i];
+                for (Index p = a.row[i]; p < a.row[i + 1]; p++) {
+                    const Index j = map[a.col[p]];
+                    if (j >= 0)
+                        v -= a.value[p] * y[j];
+                }
+                dx[i] = v;
+            }
+            for (const auto &block : blocks) {
+                block.Sweep<true>(dx);
+                block.Sweep<false>(dx);
+            }
+
+            for (size_t j = 0; j < fluid.size(); j++) {
+                const Index i = fluid[j];
+                double v = r[i];
+                for (Index p = a.row[i]; p < a.row[i + 1]; p++)
+                    if (map[a.col[p]] < 0)
+                        v -= a.value[p] * dx[a.col[p]];
+                y[j] = v;
+            }
+            d.Solve(y);
+            for (size_t j = 0; j < fluid.size(); j++)
+                dx[fluid[j]] = y[j];
+            for (Index i = 0; i < a.n; i++)
+                x[i] += dx[i];
+
+            if (!a.Residual(x, r, result))
+                return result;
+            if (result.backwardError <= backwardTolerance && result.relativeResidual <= relativeTolerance) {
+                result.status = Status::CONVERGED;
+                return result;
+            }
+        }
+        result.status = Status::ITERATION_LIMIT;
+        return result;
+    }
+
+    // Debug builds can trap arithmetic exceptions. Reject a bad trial instead
+    // of aborting before the selected solver gets a chance to solve it.
+    struct TrialEnvironment {
+        std::fenv_t saved;
+        bool active = std::feholdexcept(&saved) == 0;
+        ~TrialEnvironment() {
+            if (active)
+                std::fesetenv(&saved);
+        }
+    };
+} // namespace
+
+Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &surfaces) {
+    Vector candidate;
+    Result result;
+    {
+        System a(A, b);
+        if (surfaces.empty() || !a.Open(x))
+            return result;
+        TrialEnvironment env;
+        if (!env.active)
+            return result;
+        try {
+            result = Iterate(a, surfaces, candidate);
+        } catch (const std::bad_alloc &) {
+            result.status = Status::BREAKDOWN;
+        }
+        if (std::fetestexcept(FE_INVALID | FE_OVERFLOW | FE_DIVBYZERO))
+            result.status = Status::BREAKDOWN;
+    }
+    if (result.status == Status::CONVERGED) {
+        PetscScalar *out;
+        Check(VecGetArray(x, &out));
+        std::copy(candidate.begin(), candidate.end(), out);
+        Check(VecRestoreArray(x, &out));
+    }
+    return result;
+}

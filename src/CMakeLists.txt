@@ -213,6 +213,7 @@ set(dream_headers
 )
 
 set(dream_solvers
+    "${PROJECT_SOURCE_DIR}/src/Solver/KineticPreconditioner.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/ExternalIterator.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/Solver.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/SolverLinearlyImplicit.cpp"

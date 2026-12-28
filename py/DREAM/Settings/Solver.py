@@ -46,6 +46,7 @@ class Solver:
         self.debug_rescaled = False
 
         self.backupsolver = None
+        self.kinetic = False
         self.tolerance = ToleranceSettings()
         self.preconditioner = Preconditioner()
         self.setOption(linsolv=linsolv, maxiter=maxiter, verbose=verbose, checkresidual=checkresidual, saveconvergenceinfo=False, savestatistics=savestatistics)
@@ -94,6 +95,13 @@ class Solver:
         solver fails. Set to ``None`` to disable (default).
         """
         self.backupsolver = backup
+
+
+    def setKineticSolver(self, enabled=True):
+        """Try kinetic defect correction for each Newton system before the selected solver."""
+        if type(enabled) is not bool:
+            raise DREAMException("The kinetic solver switch must be boolean.")
+        self.kinetic = enabled
 
 
     def setLinearSolver(self, linsolv):
@@ -192,6 +200,7 @@ class Solver:
         """
         self.type = int(scal(data['type']))
         self.linsolv = int(scal(data['linsolv']))
+        self.kinetic = bool(scal(data['kinetic'])) if 'kinetic' in data else False
         
         if 'maxiter' in data:
             self.maxiter = int(scal(data['maxiter']))
@@ -277,6 +286,8 @@ class Solver:
                 data['backupsolver'] = self.backupsolver
 
             data['savestatistics'] = self.savestatistics
+            if self.kinetic:
+                data['kinetic'] = True
 
         return data
 
@@ -285,6 +296,8 @@ class Solver:
         """
         Verifies that the settings of this object are consistent.
         """
+        if self.kinetic and self.type != NONLINEAR:
+            raise DREAMException("Kinetic defect correction requires the nonlinear solver.")
         if self.type == LINEAR_IMPLICIT:
             self.verifyLinearSolverSettings()
 

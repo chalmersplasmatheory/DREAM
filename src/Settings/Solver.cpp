@@ -36,6 +36,8 @@ void SimulationGenerator::DefineOptions_Solver(Settings *s) {
 	s->DefineSetting(MODULENAME "/savestatistics", "Save statistics about number of iterations per time step and whether or not the backup inverter was used", (bool)true);
 	s->DefineSetting(MODULENAME "/saveconvergenceinfo", "If true, saves information about non-linear convergence to the output file", (bool)false);
 
+    s->DefineSetting(MODULENAME "/kinetic", "Try kinetic defect correction before the selected linear solver", false);
+
     DefineToleranceSettings(MODULENAME, s);
     DefinePreconditionerSettings(s);
 
@@ -62,6 +64,9 @@ void SimulationGenerator::DefineOptions_Solver(Settings *s) {
  */
 void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     enum OptionConstants::solver_type type = (enum OptionConstants::solver_type)s->GetInteger(MODULENAME "/type");
+
+    if (type != OptionConstants::SOLVER_TYPE_NONLINEAR && s->GetBool(MODULENAME "/kinetic"))
+        throw SettingsException("Kinetic defect correction requires the nonlinear solver.");
 
     FVM::UnknownQuantityHandler *u = eqsys->GetUnknownHandler();
     vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
@@ -169,6 +174,7 @@ SolverNonLinear *SimulationGenerator::ConstructSolver_nonlinear(
     bool savesystem   = s->GetBool(MODULENAME "/debug/savesystem");
 
     auto snl = new SolverNonLinear(u, eqns, eqsys, linsolv, backups, maxiter, reltol, verbose, checkRes, savestats);
+    snl->SetKineticSolver(s->GetBool(MODULENAME "/kinetic"));
     snl->SetDebugMode(printdebug, savesolution, savejacobian, saveresidual, savenumjac, timestep, iteration, savesystem, rescaled);
 
     return snl;
