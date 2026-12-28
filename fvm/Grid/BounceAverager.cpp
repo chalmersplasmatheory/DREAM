@@ -146,15 +146,15 @@ void BounceAverager::InitializeQuadrature(FluxSurfaceAverager::quadrature_method
  * Should be called after FluxSurfaceAverager->Rebuild().
  */
 void BounceAverager::Rebuild(){
-    UpdateGridResolution();
-    
-    // If data has been generated already, deallocate.
+    // Release the tables while the previous dimensions are still available.
     if(isTrapped!=nullptr){
         Metric->DeallocateData();
         BOverBmin->DeallocateData();
         ROverR0->DeallocateData();
         NablaR2->DeallocateData();
     }
+
+    UpdateGridResolution();
 
     // Initialize isTrapped and theta bounce points. True if any isTrapped.
     bool hasTrapped = InitializeBounceIntegralQuantities();

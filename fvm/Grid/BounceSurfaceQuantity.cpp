@@ -6,6 +6,7 @@
 
 #include "FVM/Grid/BounceSurfaceQuantity.hpp"
 #include "FVM/Grid/fluxGridType.enum.hpp"
+#include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
 
 
 using namespace DREAM::FVM;
@@ -35,7 +36,7 @@ void BounceSurfaceQuantity::InterpolateToBounceGrid(
     real_t ***&bounceData, fluxGridType fluxGridType
 ){
     len_t nr = this->nr + (fluxGridType==FLUXGRIDTYPE_RADIAL);
-    len_t n1 = np1[0] + (fluxGridType==FLUXGRIDTYPE_P1);
+    const len_t n1 = StoredNp1(fluxGridType);
     len_t n2 = np2[0] + (fluxGridType==FLUXGRIDTYPE_P2);
 
     // XXX optimization: assume p-xi grid
@@ -145,15 +146,12 @@ real_t BounceSurfaceQuantity::Theta_B2(len_t ir, len_t i, len_t j, fluxGridType 
  * Helper function to get data on the trapped grid.
  */
 const real_t *BounceSurfaceQuantity::GetBounceData(len_t ir, len_t i, len_t j, fluxGridType fluxGridType) const {
+    const len_t index = pitchOnly ? j : StoredNp1(fluxGridType)*j+i;
     switch(fluxGridType){
-        case FLUXGRIDTYPE_DISTRIBUTION:
-            return bounceData[ir][np1[ir]*j+i];
-        case FLUXGRIDTYPE_RADIAL:
-            return bounceData_fr[ir][np1[0]*j+i];
-        case FLUXGRIDTYPE_P1:
-            return bounceData_f1[ir][(np1[ir]+1)*j+i];
-        case FLUXGRIDTYPE_P2:
-            return bounceData_f2[ir][np1[ir]*j+i];
+        case FLUXGRIDTYPE_DISTRIBUTION: return bounceData[ir][index];
+        case FLUXGRIDTYPE_RADIAL:       return bounceData_fr[ir][index];
+        case FLUXGRIDTYPE_P1:           return bounceData_f1[ir][index];
+        case FLUXGRIDTYPE_P2:           return bounceData_f2[ir][index];
         default:
             throw FVMException("Invalid fluxGridType: '%d' called in BounceSurfaceQuantity.", fluxGridType);
             return nullptr;
@@ -197,63 +195,43 @@ real_t BounceSurfaceQuantity::ThetaBounceAtIt(len_t ir, len_t i, len_t j, len_t 
 }
 
 /**
- * Deallocate one bounceData.
- * XXX: assumes same momentum grid at all radii
+ * Unused slots (including adaptive quadrature and singular faces) are
+ * null. Cleanup never needs the trapping classification of the new grid.
  */
-void BounceSurfaceQuantity::DeleteData(real_t ***&data, len_t nr, len_t np1, len_t np2, fluxGridType fluxgrid){
-    for(len_t ir=0; ir < nr; ir++){
-        for (len_t j = 0; j < np2; j++)
-            for(len_t i = 0; i < np1; i++) {
-                bool del = false;
-                switch (fluxgrid) {
-                    case FLUXGRIDTYPE_DISTRIBUTION: del = grid->IsTrapped(ir, i, j); break;
-                    case FLUXGRIDTYPE_RADIAL: del = grid->IsTrapped_fr(ir, i, j); break;
-                    case FLUXGRIDTYPE_P1: del = grid->IsTrapped_f1(ir, i, j); break;
-                    case FLUXGRIDTYPE_P2: del = grid->IsTrapped_f2(ir, i, j); break;
-                    default: del = false; break;
-                }
-
-                if (del)
-                    delete [] data[ir][j*np1+i];
-            }
+void BounceSurfaceQuantity::DeleteData(real_t ***&data, len_t nr, len_t cells) {
+    for (len_t ir = 0; ir < nr; ir++) {
+        for (len_t k = 0; k < cells; k++)
+            delete [] data[ir][k];
         delete [] data[ir];
     }
     delete [] data;
-
-	data = nullptr;
+    data = nullptr;
 }
 
-/**
- * Deallocate all trapped data
- */
-void BounceSurfaceQuantity::DeallocateData(){
-    if(bounceData == nullptr)
+void BounceSurfaceQuantity::DeallocateData() {
+    if (!bounceData)
         return;
-    DeleteData(bounceData,    nr,   np1[0],   np2[0], FLUXGRIDTYPE_DISTRIBUTION);
-    DeleteData(bounceData_fr, nr+1, np1[0],   np2[0], FLUXGRIDTYPE_RADIAL);
-    DeleteData(bounceData_f1, nr,   np1[0]+1, np2[0], FLUXGRIDTYPE_P1);
-    DeleteData(bounceData_f2, nr,   np1[0],   np2[0]+1, FLUXGRIDTYPE_P2);
-    
-    trappedAllocated = false;
-    passingAllocated = false;
 
+    const len_t n = StoredNp1(FLUXGRIDTYPE_DISTRIBUTION);
+    DeleteData(bounceData, nr, n*np2[0]);
+    DeleteData(bounceData_fr, nr+1, n*np2[0]);
+    DeleteData(bounceData_f1, nr, StoredNp1(FLUXGRIDTYPE_P1)*np2[0]);
+    DeleteData(bounceData_f2, nr, n*(np2[0]+1));
 }
 
-/**
- * Allocate bounceData.
- */
-void BounceSurfaceQuantity::AllocateSingle(real_t ***&bounceData, len_t nr, len_t n1, len_t n2){
-    bounceData = new real_t**[nr];    
-    for(len_t ir = 0; ir<nr; ir++)
-        bounceData[ir] = new real_t*[n1*n2];
+void BounceSurfaceQuantity::AllocateSingle(real_t ***&data, len_t nr, len_t n1, len_t n2) {
+    data = new real_t**[nr];
+    for (len_t ir = 0; ir < nr; ir++)
+        data[ir] = new real_t*[n1*n2]();
 }
 
-/**
- * Allocate all trapped data.
- */
-void BounceSurfaceQuantity::AllocateData(){
-    AllocateSingle(bounceData, nr, np1[0], np2[0]);
-    AllocateSingle(bounceData_fr, nr+1, np1[0], np2[0]);
-    AllocateSingle(bounceData_f1, nr, np1[0]+1, np2[0]);
-    AllocateSingle(bounceData_f2, nr, np1[0], np2[0]+1);
+void BounceSurfaceQuantity::AllocateData() {
+    // All four grids have the same momentum coordinates at every radius.
+    pitchOnly = dynamic_cast<const PXiGrid::PXiMomentumGrid*>(grid->GetMomentumGrid(0)) != nullptr;
+
+    const len_t n = StoredNp1(FLUXGRIDTYPE_DISTRIBUTION);
+    AllocateSingle(bounceData, nr, n, np2[0]);
+    AllocateSingle(bounceData_fr, nr+1, n, np2[0]);
+    AllocateSingle(bounceData_f1, nr, StoredNp1(FLUXGRIDTYPE_P1), np2[0]);
+    AllocateSingle(bounceData_f2, nr, n, np2[0]+1);
 }

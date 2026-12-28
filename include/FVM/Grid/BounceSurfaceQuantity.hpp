@@ -31,8 +31,12 @@ namespace DREAM::FVM {
 
         FluxSurfaceQuantity *fluxSurfaceQuantity;
 
-        bool passingAllocated = false;
-        bool trappedAllocated = false;
+        // On p-xi grids these tables depend on pitch but not on p.
+        // This is the storage stride only. The physical grid is unchanged.
+        bool pitchOnly = false;
+        len_t StoredNp1(fluxGridType type) const {
+            return pitchOnly ? 1 : np1[0] + (type == FLUXGRIDTYPE_P1);
+        }
 
         Grid *grid; 
         len_t nr;        
@@ -48,7 +52,7 @@ namespace DREAM::FVM {
         real_t ThetaBounceAtIt(len_t ir, len_t i, len_t j, len_t it, fluxGridType fluxGridType);
 
         const real_t *GetBounceData(len_t ir, len_t i, len_t j, fluxGridType) const;
-        virtual void DeleteData(real_t ***&data, len_t nr, len_t np1, len_t np2, fluxGridType fluxGrid);
+        static void DeleteData(real_t ***&data, len_t nr, len_t cells);
     public:
         BounceSurfaceQuantity(Grid *grid, FluxSurfaceQuantity *fluxSurfaceQuantity);
         virtual ~BounceSurfaceQuantity();

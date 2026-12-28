@@ -18,13 +18,6 @@ BounceSurfaceMetric::BounceSurfaceMetric(Grid *g, FluxSurfaceQuantity *Jacobian,
     : BounceSurfaceQuantity(g,Jacobian), BOverBmin(BOverBmin), fluxSurfaceAverager(FSA){}
 
 /**
- * Destructor
- */
-BounceSurfaceMetric::~BounceSurfaceMetric() {
-	DeallocateData();
-}
-
-/**
  * Set data on passing grid (unlike BounceSurfaceQuantities where this is done 
  * in the FluxSurfaceQuantity instead).
  */
@@ -39,8 +32,6 @@ void BounceSurfaceMetric::SetDataForPassing(
         ntheta_interp_passing, theta_passing);
     InterpolateToFluxGrid(bounceData_f2, FLUXGRIDTYPE_P2,
         ntheta_interp_passing, theta_passing);
-
-    passingAllocated = true;
 }
 
 
@@ -54,7 +45,7 @@ void BounceSurfaceMetric::InterpolateToBounceGrid(
     real_t ***&bounceData, fluxGridType fluxGridType)
 {
     len_t nr = this->nr + (fluxGridType==FLUXGRIDTYPE_RADIAL);
-    len_t n1 = np1[0] + (fluxGridType==FLUXGRIDTYPE_P1);
+    const len_t n1 = StoredNp1(fluxGridType);
     len_t n2 = np2[0] + (fluxGridType==FLUXGRIDTYPE_P2);
     const real_t *Bmin;
     if(fluxGridType == FLUXGRIDTYPE_RADIAL)
@@ -116,7 +107,6 @@ void BounceSurfaceMetric::InterpolateToBounceGrid(
                     }
     }
     delete [] sqrtg_tmp;
-    trappedAllocated = true;
 }
 
 /**
@@ -135,7 +125,7 @@ void BounceSurfaceMetric::InterpolateToFluxGrid(
     len_t ntheta_interp_passing, const real_t *theta_passing){
     
     len_t nr = this->nr + (fluxGridType==FLUXGRIDTYPE_RADIAL);
-    len_t n1 = np1[0] + (fluxGridType==FLUXGRIDTYPE_P1);
+    const len_t n1 = StoredNp1(fluxGridType);
     len_t n2 = np2[0] + (fluxGridType==FLUXGRIDTYPE_P2);
 
     for(len_t ir = 0; ir<nr; ir++){
@@ -170,48 +160,3 @@ const real_t BounceSurfaceMetric::evaluateAtTheta(len_t /*ir*/, len_t i, len_t j
     grid->GetMomentumGrid(0)->EvaluateMetricOverP2(i,j,fluxGridType, 1, &theta,&BOverBmin, sqrtg);
     return *(sqrtg) * Jacobian;
 }
-
-/**
- * Deallocate all passing data
- */
-void BounceSurfaceMetric::DeallocateData(){
-    if(bounceData == nullptr)
-        return;
-    DeleteData(bounceData,    nr,   np1[0],   np2[0], FLUXGRIDTYPE_DISTRIBUTION);
-    DeleteData(bounceData_fr, nr+1, np1[0],   np2[0], FLUXGRIDTYPE_RADIAL);
-    DeleteData(bounceData_f1, nr,   np1[0]+1, np2[0], FLUXGRIDTYPE_P1);
-    DeleteData(bounceData_f2, nr,   np1[0],   np2[0]+1, FLUXGRIDTYPE_P2);
-    
-    trappedAllocated = false;
-    passingAllocated = false;
-
-}
-
-/**
- * Deallocator
- */
-void BounceSurfaceMetric::DeleteData(real_t ***&data, len_t nr, len_t np1, len_t np2, fluxGridType fluxGrid){
-    for(len_t ir=0; ir<nr; ir++){
-        for (len_t j = 0; j < np2; j++) {
-            for(len_t i = 0; i<np1; i++){
-                bool trap = false;
-                switch (fluxGrid) {
-                    case FLUXGRIDTYPE_DISTRIBUTION: trap = grid->IsTrapped(ir, i, j); break;
-                    case FLUXGRIDTYPE_RADIAL: trap = grid->IsTrapped_fr(ir, i, j); break;
-                    case FLUXGRIDTYPE_P1: trap = grid->IsTrapped_f1(ir, i, j); break;
-                    case FLUXGRIDTYPE_P2: trap = grid->IsTrapped_f2(ir, i, j); break;
-                    default: break;
-                }
-
-                // delete only if allocated
-                if( (trap && trappedAllocated) || ( (!trap) && passingAllocated) ) 
-                    delete [] data[ir][j*np1 + i];
-            }
-        }         
-        delete [] data[ir];
-    }
-    delete [] data;
-
-	data = nullptr;
-}
-    
