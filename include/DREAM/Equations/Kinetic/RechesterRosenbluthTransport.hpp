@@ -12,9 +12,10 @@ namespace DREAM {
     private:
         enum OptionConstants::momentumgrid_type mgtype;
         FVM::Interpolator1D *deltaBOverB;
+        real_t qR0;
 
     public:
-        RechesterRosenbluthTransport(FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Interpolator1D*);
+        RechesterRosenbluthTransport(FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Interpolator1D*, const real_t qR0=0);
         ~RechesterRosenbluthTransport();
 
         virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler*) override;

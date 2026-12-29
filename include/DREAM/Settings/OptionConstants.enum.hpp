@@ -148,7 +148,8 @@ enum timestepper_type {
     TIMESTEPPER_TYPE_CONSTANT=1,
     TIMESTEPPER_TYPE_ADAPTIVE=2,
 	TIMESTEPPER_TYPE_IONIZATION=3,
-    TIMESTEPPER_TYPE_PYTHON_TERMINATE=4
+    TIMESTEPPER_TYPE_PYTHON_TERMINATE=4,
+    TIMESTEPPER_TYPE_PRESCRIBED=5
 };
 
 /////////////////////////////////////
@@ -442,9 +443,9 @@ enum eqterm_bootstrap_mode {
     EQTERM_BOOTSTRAP_MODE_REDL = 2,
 };
 
-enum eqterm_bootstrap_init_mode {
-    EQTERM_BOOTSTRAP_INIT_MODE_OHMIC = 1, 
-    EQTERM_BOOTSTRAP_INIT_MODE_TOTAL = 2
+enum eqterm_bootstrap_init_mode {                   
+    EQTERM_BOOTSTRAP_INIT_MODE_TOTAL = 1,           // Prescribed/initial current is j_ohm + j_bs (+ j_re)
+    EQTERM_BOOTSTRAP_INIT_MODE_OHMIC = 2            // Prescribed/initial current is only the Ohmic part
 };
 
 enum eqterm_lcfs_loss_mode {                        // Loss term

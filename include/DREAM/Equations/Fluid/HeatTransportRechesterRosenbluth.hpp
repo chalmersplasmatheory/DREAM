@@ -13,17 +13,19 @@ namespace DREAM {
         FVM::Interpolator1D *deltaBOverB=nullptr;
         FVM::UnknownQuantityHandler *unknowns;
         real_t *dD=nullptr;
+        real_t qR0;
 
         // IDs of unknown quantities used by the operator...
         len_t id_n_cold, id_T_cold;
 
         void AllocateDiffCoeff();
+        real_t GetQR0();
         virtual void SetPartialDiffusionTerm(len_t, len_t) override;
 
 		virtual const real_t *EvaluateDeltaBOverB(const real_t t) { return this->deltaBOverB->Eval(t); }
 
     public:
-        HeatTransportRechesterRosenbluth(FVM::Grid*, FVM::Interpolator1D*, FVM::UnknownQuantityHandler*);
+        HeatTransportRechesterRosenbluth(FVM::Grid*, FVM::Interpolator1D*, FVM::UnknownQuantityHandler*, const real_t qR0=0);
         virtual ~HeatTransportRechesterRosenbluth();
 
         virtual bool GridRebuilt() override;

@@ -18,7 +18,7 @@ difference between the grids appears in the kernel where the runaway grid has
 
    The **flux grid** is indexed with half-indices, starting with :math:`1/2`
    which denotes the point on the lower boundary, and ending with :math:`N+1/2`
-   or :math:`\rm max`, denoting the point on the upper boundary. The flux grid 
+   or :math:`\rm max`, denoting the point on the upper boundary. The flux grid
    is so called because it is where particle fluxes are evaluated.
 
    The points of the **distribution grid** are situated in between the points
@@ -33,17 +33,168 @@ been designed with the intention of allowing the use of cylindrical coordinates
 at some point in the future (i.e. momentum parallel :math:`p_\parallel` and
 perpendicular :math:`p_\perp` to the magnetic field).
 
-.. todo::
+Enabling and disabling the grids
+--------------------------------
+Both momentum grids are enabled by default, but without resolution settings. A grid
+that is not used must therefore be disabled explicitly, or the settings cannot
+be saved:
 
-   Describe the need to explicitly disabled undesired momentum grids.
+.. code-block:: python
 
-.. todo::
+   ds = DREAMSettings()
+   ...
+   # Fluid simulation: no kinetic grids
+   ds.hottailgrid.setEnabled(False)
+   ds.runawaygrid.setEnabled(False)
 
-   Describe the use of the bi-uniform momentum grids.
+The settings of a disabled grid are not checked. When only the runaway grid
+is enabled, its lower boundary is ``pmin`` (0 by default, set with
+``setPmin``) instead of the maximum momentum of the hot-tail grid.
 
-.. todo::
+Uniform grids
+-------------
+By default, both grids are uniform: :math:`p` is split into ``np`` equal cells
+between the lower boundary of the grid and ``pmax``, and :math:`\xi` into
+``nxi`` equal cells between :math:`-1` and :math:`1`. The lower boundary is
+:math:`p=0` on the hot-tail grid, and on the runaway grid as described above
+(``pmin`` if the hot-tail grid is disabled). With
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setXiType`
+and the type ``XiGrid.TYPE_UNIFORM_THETA``, the pitch grid is instead uniform
+in the pitch angle :math:`\theta = \arccos\xi`, which gives narrower cells in
+:math:`\xi` close to :math:`\xi = \pm 1`.
 
-   Describe the use of the custom momentum grids.
+.. code-block:: python
+
+   from DREAM.DREAMSettings import DREAMSettings
+   import DREAM.Settings.XiGrid as XiGrid
+
+   ds = DREAMSettings()
+   ...
+   ds.hottailgrid.setNp(200)
+   ds.hottailgrid.setPmax(1.5)
+   ds.hottailgrid.setNxi(20)
+
+   # Pitch grid uniform in theta instead of xi
+   ds.hottailgrid.setXiType(XiGrid.TYPE_UNIFORM_THETA)
+
+Bi-uniform grids
+----------------
+The method :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setBiuniformGrid`
+splits a grid into two uniform regions with different cell widths:
+
+* ``psep``: ``npsep`` cells between the lower boundary and ``psep``, and
+  ``np - npsep`` cells between ``psep`` and ``pmax``.
+* ``xisep``: ``nxisep`` cells in :math:`-1 < \xi <` ``xisep``, and
+  ``nxi - nxisep`` cells in ``xisep`` :math:`< \xi < 1`.
+* ``thetasep``: a pitch grid uniform in :math:`\theta` in each region, with
+  ``nthetasep`` cells in :math:`0 < \theta <` ``thetasep`` (i.e. close to
+  :math:`\xi = 1`) and ``nxi - nthetasep`` cells in ``thetasep``
+  :math:`< \theta < \pi`.
+
+Instead of the number of cells in the first region, its fraction of the total
+number of cells can be given (``npsep_frac``, ``nxisep_frac`` or
+``nthetasep_frac``). The total numbers of cells are set with ``setNp`` and
+``setNxi``, and the momentum and pitch grids can be bi-uniform independently.
+Bi-uniform grids can be a useful tool to e.g. refine the thermal region of the
+hot-tail grid in fully kinetic simulations, or increase the resolution near
+:math:`\xi = 1`.
+
+.. code-block:: python
+
+   from DREAM.DREAMSettings import DREAMSettings
+
+   ds = DREAMSettings()
+   ...
+   ds.hottailgrid.setNp(200)
+   ds.hottailgrid.setPmax(1.5)
+   # 100 cells in p < 0.1, and 100 cells in 0.1 < p < 1.5
+   ds.hottailgrid.setBiuniformGrid(psep=0.1, npsep=100)
+
+Custom grids
+------------
+The method :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`
+sets the faces of the cells directly, as the increasing arrays ``p_f`` and
+``xi_f``. The number of cells is then given by the arrays, and ``pmax`` is the
+last element of ``p_f``. The first element of ``p_f`` is replaced by the lower
+boundary of the grid, with a warning if they differ. ``xi_f`` must start at
+:math:`-1` and end at :math:`1`. Either array may be omitted, in which case
+that coordinate keeps its other settings.
+
+.. code-block:: python
+
+   import numpy as np
+   from DREAM.DREAMSettings import DREAMSettings
+
+   ds = DREAMSettings()
+   ...
+   # Hot-tail grid: 200 uniform cells up to p = 1.5
+   ds.hottailgrid.setNp(200)
+   ds.hottailgrid.setPmax(1.5)
+
+   # Runaway grid: 200 cells from p = 1.5 to 200, whose width increases
+   # quadratically from that of the last hot-tail cell
+   p0, pmax, n = 1.5, 200, 200
+   dp0 = 1.5/200
+   i = np.arange(n)
+   dp = dp0 + (pmax - p0 - n*dp0) * i**2 / np.sum(i**2)
+   p_f = p0 + np.concatenate(([0], np.cumsum(dp)))
+   xi_f = np.linspace(-1, 1, 41)
+   ds.runawaygrid.setCustomGrid(p_f=p_f, xi_f=xi_f)
+
+Refinement towards :math:`\xi_0=1`
+----------------------------------
+Runaway electrons are often concentrated very close to :math:`\xi_0=1`, in a
+beam that becomes narrower in pitch as the momentum increases. A uniform pitch
+grid can only resolve this with very many cells. The function
+:py:func:`DREAM.Settings.XiGrid.refinePitchGridAtXi1` takes the faces
+``xi_f`` of a pitch grid, and returns the faces of a grid refined towards
+:math:`\xi_0=1`, which can then be passed to
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setCustomGrid`. The cells
+of the given grid near :math:`\xi_0=1` are replaced by cells that start
+with the width ``dxiAtXi1`` at :math:`\xi_0=1` and grow by the factor
+``growthFactor`` (default 1.2), until they are as wide as the cells of the
+given grid. The faces of the given grid next to the refined cells may be
+moved, so that the cell widths keep increasing, and the rest of the input grid
+is kept. With ``refineXiMinus1=True``, the grid is also refined towards
+:math:`\xi_0=-1`.
+
+If the beam width is not known in advance, ``NxiInvGammaMax`` and ``pmax``
+can be given instead of ``dxiAtXi1``. They set ``dxiAtXi1`` so that
+``NxiInvGammaMax`` cells cover :math:`1-\xi_0 < 1/\gamma_{\rm max}`, where
+:math:`\gamma_{\rm max}` is the Lorentz factor at the maximum momentum
+``pmax`` of the grid. This scale follows from the kinematics of large-angle
+collisions: a knock-on electron of momentum :math:`p` created by a primary
+moving along the magnetic field, as in the Rosenbluth-Putvinski source, has
+:math:`\xi_0 = p/(\gamma+1)`, i.e. :math:`1-\xi_0 \approx 1/\gamma` for
+:math:`p \gg 1`. Since it depends only on ``pmax``, the same
+``NxiInvGammaMax`` gives a similar resolution of the beam when ``pmax`` is
+changed. Note that the width of the runaway beam in practice often is smaller
+than :math:`1/\gamma`, depending on the electric field, the plasma composition,
+and which avalanche model is used.
+
+.. code-block:: python
+
+   import numpy as np
+   from DREAM.DREAMSettings import DREAMSettings
+   from DREAM.Settings.XiGrid import refinePitchGridAtXi1
+
+   ds = DREAMSettings()
+   ...
+   ds.runawaygrid.setEnabled(True)
+   ds.runawaygrid.setNp(200)
+   ds.runawaygrid.setPmax(300)
+
+   # Refine a uniform grid, putting 8 pitch cells in 1 - xi0 < 1/gamma_max
+   # (gamma_max = sqrt(1+300^2))
+   xi_f = np.linspace(-1, 1, 101)
+   xi_f = refinePitchGridAtXi1(xi_f, NxiInvGammaMax=8, pmax=300)
+   ds.runawaygrid.setCustomGrid(xi_f=xi_f)
+
+   # Alternatively, give the width of the cell at xi0 = 1, and refine
+   # towards xi0 = -1 as well
+   xi_f = np.linspace(-1, 1, 101)
+   xi_f = refinePitchGridAtXi1(xi_f, dxiAtXi1=2e-4, growthFactor=1.1, refineXiMinus1=True)
+   ds.runawaygrid.setCustomGrid(xi_f=xi_f)
 
 .. _ds-momentumgrid-trapped:
 
@@ -62,48 +213,61 @@ magnetic field strength experienced along the flux surface/orbit, and
 :math:`B_{\rm min}` is the minimum magnetic field strength, at which point the
 particle instantaneously has :math:`\xi = \xi_0`.
 
-To accurately resolve a distribution function in a toroidal magnetic, the set of
-points :math:`\xi_{0,{\rm T}}` referred to as the trapped-passing
+To accurately resolve a distribution function in a toroidal magnetic field, the
+set of points :math:`\xi_{0,{\rm T}}` referred to as the trapped-passing
 boundary---which separates the particles which are trapped from those that are
 passing in momentum space---must be resolved very accurately (i.e. we must place
-grid points very close to these points). DREAM provides a particular grid type
-for automatically locating the trapped-passing boundary and placing grid points
-in appropriate locations. To use this grid, call the method
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
-on the desired momentum grid.
+grid points very close to these points). Each radial grid point has its own
+trapped-passing boundary. Since the pitch grid is the same at all radial grid
+points, it contains a boundary layer for each of them, so the number of pitch
+cells grows with the number of radial grid points. DREAM calculates the
+trapped-passing boundaries during initialization, and warns if a pitch grid
+with more than one cell has no boundary layers in toroidal geometry.
 
-Since the grid is automatically assembled based on the location of the
-trapped-passing boundaries, there are limited options for the user to customize
-the grid spacing. The method 
-:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
-takes four arguments, and typically the user may at least want to specify the
-parameter ``dxiMax`` to indicate to DREAM the maximum allowed size of each grid
-cell. The user can also fine tune the spacing in the fully-trapped and
-fully-passing regions separately using the ``nxiPass`` and ``nxiTrap``
-parameters, which set (half) the number of grid points to place in each of the
-two regions. Finally, the parameter ``boundaryLayerWidth`` indicates how close
-points should be placed to the trapped-passing boundary points
-:math:`\xi_{0,{\rm T}}` in order to resolve them accurately, and should
-generally be a very small number. If the boundary layer width is too large,
-the solution can behave weirdly close to the trapped-passing boundary.
+Trapped-passing boundary layers
+*******************************
+Boundary layers are inserted into any of the pitch grids above (uniform,
+bi-uniform, or custom) by calling
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayers`.
+DREAM then places each :math:`\pm\xi_{0,{\rm T}}` in the middle of a narrow
+cell, of width about ``boundaryLayerWidth`` (boundaries that are very close
+may share a cell). Adding boundary layers changes the pitch grid as follows:
 
-.. note::
+* In the trapped region at :math:`\xi_0<0`, the faces are replaced by the
+  mirror image of those at :math:`\xi_0>0`.
+* Faces that end up inside boundary layer cells are removed, and faces located
+  very close to the boundary layer cells may be moved or removed to avoid
+  excessively narrow pitch cells.
 
-   The original version of the method
-   :py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
-   required the user to manually specify the location of the trapped-passing
-   boundary at every radius using the ``xi0Trapped`` parameter. In more recent
-   versions, however, the trapped-passing boundary can be automatically
-   calculated by DREAM during initialization. This is practically always the
-   desired behaviour, in which case ``xi0Trapped`` need not be specified.
+By adding trapped-passing boundary layers, a (symmetric) grid grows by at most
+four cells per radial grid point compared with the original grid. The boundary layer
+cells should be narrow enough to have a negligible volume; a width of about
+:math:`10^{-4}` (the default) is typically sufficient.
 
-Example
-*******
 .. code-block:: python
+
+   from DREAM.DREAMSettings import DREAMSettings
 
    ds = DREAMSettings()
    ...
-   ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax=1e-3, boundaryLayerWidth=1e-4)
+   ds.hottailgrid.setNxi(40)
+   ds.hottailgrid.setTrappedPassingBoundaryLayers(insert=True, boundaryLayerWidth=1e-4)
+
+Trapped-passing boundary layer grid
+***********************************
+The method
+:py:meth:`DREAM.Settings.MomentumGrid.MomentumGrid.setTrappedPassingBoundaryLayerGrid`
+instead generates a complete pitch grid with boundary layers. Each
+:math:`\pm\xi_{0,{\rm T}}` lies in the middle of a cell of width
+``boundaryLayerWidth``, the passing regions are split into ``NxiPass`` uniform
+cells each, the deeply trapped region into ``NxiTrap`` uniform cells on each
+side of :math:`\xi_0=0`, and every cell wider than ``dxiMax`` is split into
+uniform cells. (The trapped-passing boundaries can also be given explicitly,
+with ``xi0Trapped``, which is rarely needed.)
+
+.. code-block:: python
+
+   ds.hottailgrid.setTrappedPassingBoundaryLayerGrid(dxiMax=0.05, boundaryLayerWidth=1e-4)
 
 Object documentation
 --------------------
@@ -113,19 +277,4 @@ Object documentation
    :undoc-members:
    :special-members: __init__, __contains__, __getitem__
 
-Examples
---------
-Run with a basic hot-tail grid and no fluid runaways:
-
-.. code-block:: python
-
-   from DREAM.DREAMSettings import DREAMSettings
-   import DREAM.Settings.CollisionHandler as Collisions
-
-   ds = DREAMSettings()
-   ...
-   ds.hottailgrid.set(np=500, nxi=10, pmax=5)
-   ds.runawaygrid.setEnabled(False)
-   ...
-
-
+.. autofunction:: DREAM.Settings.XiGrid.refinePitchGridAtXi1

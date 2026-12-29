@@ -36,6 +36,7 @@
 #include "tests/FVM/Interpolator3D.hpp"
 #include "tests/FVM/Matrix.hpp"
 #include "tests/FVM/PXiExternalKineticKinetic.hpp"
+#include "tests/FVM/XiBoundaryLayerInsertion.hpp"
 
 using namespace std;
 using namespace DREAMTESTS;
@@ -65,6 +66,7 @@ void init() {
     add_test(new DREAMTESTS::FVM::Interpolator3D("fvm/interpolator3d"));
     add_test(new DREAMTESTS::FVM::Matrix("fvm/matrix"));
     add_test(new DREAMTESTS::FVM::PXiExternalKineticKinetic("fvm/boundaryflux/2kinetic"));
+    add_test(new DREAMTESTS::FVM::XiBoundaryLayerInsertion("fvm/xiboundarylayers"));
 }
 
 /**

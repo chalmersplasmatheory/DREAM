@@ -3,6 +3,7 @@
  * distribution function.
  */
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <gsl/gsl_sf_bessel.h>
@@ -103,10 +104,17 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     bool addExternalBC = not eqsys->HasRunawayGrid();
     bool addInternalBC = true;
     bool rescaleMaxwellian = true;
+    const bool collfreqModeFull =
+        s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
+    const auto particleSource = static_cast<OptionConstants::eqterm_particle_source_mode>(
+        s->GetInteger(MODULENAME "/particleSource")
+    );
+    const bool explicitParticleSource = HasExplicitParticleSource(eqsys, s);
+    FVM::Operator *transport_fhot = nullptr;
     FVM::Operator *eqn = ConstructEquation_f_general(
         s, MODULENAME, eqsys, id_f_hot, hottailGrid, eqsys->GetHotTailGridType(),
         eqsys->GetHotTailCollisionHandler(), addExternalBC, addInternalBC,
-        nullptr,    // transport operator (only used for f_re)
+        explicitParticleSource ? &transport_fhot : nullptr,
         &oqty_terms->f_hot_advective_bc, &oqty_terms->f_hot_diffusive_bc,
         &oqty_terms->f_hot_ripple_Dxx, &oqty_terms->f_hot_synchrotron,
 		&oqty_terms->f_hot_timevaryingb, rescaleMaxwellian
@@ -202,8 +210,6 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     // PARTICLE SOURCE TERMS
     const len_t id_Sp = eqsys->GetUnknownID(OptionConstants::UQTY_S_PARTICLE);
 
-    bool collfreqModeFull = ((enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL);
-    OptionConstants::eqterm_particle_source_mode particleSource = (OptionConstants::eqterm_particle_source_mode)s->GetInteger(MODULENAME "/particleSource"); 
     OptionConstants::eqterm_particle_source_shape pSourceShape  = (OptionConstants::eqterm_particle_source_shape)s->GetInteger(MODULENAME "/particleSourceShape");
     // Enable particle source term ?
     if(collfreqModeFull){
@@ -235,8 +241,8 @@ void SimulationGenerator::ConstructEquation_f_hot_kineq(
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
     if(particleSource==OptionConstants::EQTERM_PARTICLE_SOURCE_IMPLICIT && collfreqModeFull)
         ConstructEquation_S_particle_implicit(eqsys, s);
-    else if(particleSource==OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT && collfreqModeFull)
-        ConstructEquation_S_particle_explicit(eqsys, s, oqty_terms);
+    else if (explicitParticleSource)
+        ConstructEquation_S_particle_explicit(eqsys, s, oqty_terms, transport_fhot);
     else {
         // if inactivated, just prescribe to 0
         FVM::Operator *Op = new FVM::Operator(fluidGrid);
@@ -279,6 +285,21 @@ void SimulationGenerator::ConstructEquation_f_hot_prescribed(
 }
 
 /**
+ * Returns true if S_particle is given by the explicit model
+ * (see 'ConstructEquation_S_particle_explicit()').
+ */
+bool SimulationGenerator::HasExplicitParticleSource(EquationSystem *eqsys, Settings *s) {
+    const bool collfreqModeFull =
+        s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
+    const auto particleSource = static_cast<OptionConstants::eqterm_particle_source_mode>(
+        s->GetInteger(MODULENAME "/particleSource")
+    );
+
+    return eqsys->HasHotTailGrid() && collfreqModeFull
+        && particleSource == OptionConstants::EQTERM_PARTICLE_SOURCE_EXPLICIT;
+}
+
+/**
  * Build the equation for S_particle, which contains the rate at which the total local free electron density changes
  * (i.e. by ionization, transport of hot electrons, runaway sources).
  * Uses the implicit method, where the source amplitude is indirectly set by requiring
@@ -310,7 +331,10 @@ void SimulationGenerator::ConstructEquation_S_particle_implicit(EquationSystem *
  * Uses the explicit model, where the required amplitude of S_particle is directly set
  * by setting it to the sum of all equation terms that modify the electron density
  */
-void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *eqsys, Settings *s, struct OtherQuantityHandler::eqn_terms *oqty_terms){
+void SimulationGenerator::ConstructEquation_S_particle_explicit(
+    EquationSystem *eqsys, Settings *s, struct OtherQuantityHandler::eqn_terms *oqty_terms,
+    FVM::Operator *transport_fhot
+) {
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
     FVM::Grid *hottailGrid = eqsys->GetHotTailGrid();
     FVM::UnknownQuantityHandler *unknowns = eqsys->GetUnknownHandler();
@@ -403,16 +427,19 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
             DREAM::IO::PrintWarning(
                 DREAM::IO::WARNING_TRITIUM_GENERATION_INVALID,
                 "Momentum limit of hot-tail grid (%.2f) is lower than upper "
-                "limit for momentum of tritium beta decay (%.2f), causing the "
-                "tritium generation mechanism to be underestimated.", pMax, pLimTritium
+                "limit for momentum of tritium beta decay (%.2f). The electrons "
+                "created above the hot-tail grid are added directly to n_re.", pMax, pLimTritium
             );
         if(eqsys->GetHotTailGridType() != OptionConstants::MOMENTUMGRID_TYPE_PXI)
             throw NotImplementedException("f_hot: Kinetic tritium source only implemented for p-xi grid.");
         
+        // Electrons created above the hot-tail grid are counted by the
+        // fluid tritium source (added with the runaway sources below)
+        const real_t pUpper = std::min(pMax, pLimTritium);
         const len_t *ti = eqsys->GetIonHandler()->GetTritiumIndices();
         for(len_t iT=0; iT<eqsys->GetIonHandler()->GetNTritiumIndices(); iT++){
             Op_Ni->AddTerm(
-                new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pLimTritium, unknowns, eqsys->GetIonHandler(), ti[iT], -1.0)
+                new TotalElectronDensityFromKineticTritium(fluidGrid, 0, pUpper, unknowns, eqsys->GetIonHandler(), ti[iT], -1.0)
             );
         }
 
@@ -436,31 +463,23 @@ void SimulationGenerator::ConstructEquation_S_particle_explicit(EquationSystem *
         eqsys,s, false, false,
         &oqty_terms->n_re_advective_bc, &oqty_terms->n_re_diffusive_bc
     );
-    if(hasNreTransport)
+    if (hasNreTransport) {
+        SetAdvectionInterpolation_n_re(Op_Nre, s, id_nre);
         desc += " - re transport";
+    }
 
     eqsys->SetOperator(id_Sp, id_nre, Op_Nre);
     eqsys->SetOperator(id_Sp, id_ntot, Op_Ntot);
     eqsys->SetOperator(id_Sp, id_ni, Op_Ni);
 
-    // F_HOT TRANSPORT TERM
-    FVM::Operator *Op_fhot_tmp = new FVM::Operator(eqsys->GetHotTailGrid()); // add all kinetic terms not conserving local electron density in this operator
-    // Add transport term
-    bool hasFHotTerm = ConstructTransportTerm(
-        Op_fhot_tmp, "eqsys/f_hot", eqsys->GetHotTailGrid(),
-        OptionConstants::MOMENTUMGRID_TYPE_PXI, 
-        eqsys,s, true, false,
-        &oqty_terms->f_hot_advective_bc, &oqty_terms->f_hot_diffusive_bc
-    );
-    if(hasFHotTerm){ // add kinetic term integrated over momentum
+    if (transport_fhot != nullptr) {
         FVM::Operator *Op_fhot = new FVM::Operator(fluidGrid);
-           Op_fhot->AddTerm(new KineticEquationTermIntegratedOverMomentum(
-               fluidGrid, eqsys->GetHotTailGrid(), Op_fhot_tmp, id_fhot, eqsys->GetUnknownHandler()
-           ));
+        Op_fhot->AddTerm(new KineticEquationTermIntegratedOverMomentum(
+            fluidGrid, hottailGrid, transport_fhot, id_fhot, unknowns
+        ));
         desc += " - f_hot transport";
         eqsys->SetOperator(id_Sp, id_fhot, Op_fhot);
-    } else
-		delete Op_fhot_tmp;
+    }
 
     eqsys->SetOperator(id_Sp, id_Sp, Op_Sp, desc);
 }

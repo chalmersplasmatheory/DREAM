@@ -29,11 +29,14 @@
             *dp2    = mg->GetDp2();
 
         for (len_t j = 0; j < np2; j++) {
-            // Do not set terms in the negative trapped region where the 
-            // distribution is mirrored and Vp=0
-            if(grid->IsNegativePitchTrappedIgnorableCell(ir,j))
-                continue; 
-            bool isNegativeTrappedRadial = grid->IsNegativePitchTrappedIgnorableRadialFluxCell(ir,j);
+            // Keep the signed columns of the radial stencil. Only the row
+            // and its inventory change when f(-xi0) is constrained to f(xi0).
+            // A flux spanning dp2[j] feeds a cell of width dp2[jr].
+            const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
+            if (mirrored && grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
+                continue;
+            const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
+            const real_t widthRatio = mirrored ? dp2[jr]/dp2[j] : 1;
 
             for (len_t i = 0; i < np1; i++) {
                 real_t 
@@ -41,7 +44,8 @@
                     S_o; // advection coefficient on right-hand face of the cell
                 real_t *delta;
                 const len_t ij = j*np1 + i;
-                const real_t vp_ij = Vp[ij];
+                const len_t row = offset + jr*np1 + i;
+                const real_t vp_ij = Vp[jr*np1+i] * widthRatio;
                 /////////////////////////
                 // RADIUS
                 /////////////////////////
@@ -59,11 +63,9 @@
                 // a bit more thinking if we wanted to interpolate generally between
                 // two different momentum grids)
 
-                // Trapping BC: even if the cell is not ignorable, it may still 
-                // be such that the radial flux should be mirrored 
                 const real_t fr_i = Fr(ir, i, j, fr);
                 const real_t fr_o = Fr(ir+1, i, j, fr);
-                if( !isNegativeTrappedRadial && ( fr_i || fr_o ) ) {
+                if (fr_i || fr_o) {
                     S_i = fr_i *  Vp_fr[ij] / (vp_ij * dr[ir]);
                     S_o = fr_o * Vp_fr1[ij] / (vp_ij * dr[ir]);
 
@@ -72,10 +74,10 @@
                         S_o = 0;
                     } else if(set==JACOBIAN_SET_CENTER) {
                         S_i *= deltaRadialFlux[ir];
-                        S_o *= 1 - deltaRadialFlux[ir];
+                        S_o *= 1 - deltaRadialFlux[ir+1];
                     } else if(set==JACOBIAN_SET_UPPER) {
                         S_i = 0;
-                        S_o *= deltaRadialFlux[ir];
+                        S_o *= deltaRadialFlux[ir+1];
                     }
 
                     delta = deltar->GetCoefficient(ir,i,j,interp_mode);
@@ -95,7 +97,7 @@
                 }
                 #undef X
                 
-                if(set==JACOBIAN_SET_LOWER || set==JACOBIAN_SET_UPPER)
+                if (mirrored || set==JACOBIAN_SET_LOWER || set==JACOBIAN_SET_UPPER)
                     continue;
 
                 /////////////////////////

@@ -100,6 +100,7 @@ class TransportSettings:
         self.dBB   = None
         self.dBB_t = None
         self.dBB_r = None
+        self.qR0   = None
 
         # MHD-like Rechester-Rosenbluth (diffusive) heat transport
         self.mhdlike_dBB0 = None
@@ -118,6 +119,25 @@ class TransportSettings:
 
 
     def isKinetic(self): return self.kinetic
+
+
+    def hasTransport(self):
+        """
+        Returns ``True`` if the kernel will apply radial transport, i.e. if
+        transport coefficients are set or the frozen current mode is enabled.
+        """
+        if self.frozen_current_mode != FROZEN_CURRENT_MODE_DISABLED:
+            return True
+        elif self.type == TRANSPORT_PRESCRIBED:
+            return self.ar is not None or self.drr is not None
+        elif self.type == TRANSPORT_SVENSSON:
+            return self.s_ar is not None or self.s_drr is not None
+        elif self.type == TRANSPORT_RECHESTER_ROSENBLUTH:
+            return self.dBB is not None
+        elif self.type in [TRANSPORT_MHD_LIKE, TRANSPORT_MHD_LIKE_LOCAL]:
+            return True
+        else:
+            return False
     
 
     def prescribeAdvection(self, ar, t=None, r=None, p=None, xi=None, ppar=None, pperp=None):
@@ -265,15 +285,22 @@ class TransportSettings:
             raise TransportException("Invalid dimensions of prescribed coefficient: {}. Expected {} dimensions.".format(coeff.shape, 4 if (self.kinetic or override_kinetic) else 2))
 
             
-    def setMagneticPerturbation(self, dBB, t=None, r=None):
+    def setMagneticPerturbation(self, dBB, t=None, r=None, qR0=None):
         """
         Prescribes the evolution of the magnetic perturbation level (dB/B).
 
         :param dBB: Magnetic perturbation level.
         :param t:   Time grid on which the perturbation is defined.
         :param r:   Radial grid on which the perturbation is defined.
+        :param qR0: Safety factor times major radius (m) in the diffusion
+                    coefficient. If ``None``, the current value is kept (for
+                    example one loaded from an earlier output). If 0, or if
+                    never set, the major radius of the radial grid is used,
+                    or 1 m in cylindrical geometry.
         """
         self.type = TRANSPORT_RECHESTER_ROSENBLUTH
+        if qR0 is not None:
+            self.qR0 = qR0 if qR0 != 0 else None
 
         if np.isscalar(dBB):
             dBB = dBB * np.ones((1,1))
@@ -395,6 +422,7 @@ class TransportSettings:
         self.dBB = None
         self.dBB_r = None
         self.dBB_t = None
+        self.qR0 = None
 
         self.mhdlike_dBB0 = None
         self.mhdlike_grad_j_tot_max = None
@@ -469,6 +497,11 @@ class TransportSettings:
             self.dBB   = data['dBB']['x']
             self.dBB_r = data['dBB']['r']
             self.dBB_t = data['dBB']['t']
+
+        if 'qR0' in data:
+            # 0 (the kernel's default, written to outputs): not given
+            qR0 = float(scal(data['qR0']))
+            self.qR0 = qR0 if qR0 > 0 else None
 
         if 'mhdlike_dBB0' in data:
             self.mhdlike_dBB0 = float(scal(data['mhdlike_dBB0']))
@@ -587,6 +620,9 @@ class TransportSettings:
             data['mhdlike_gradient_normalized'] = 1 if self.mhdlike_gradient_normalized else 0
             data['mhdlike_suppression_level'] = self.mhdlike_suppression_level
 
+        if self.type == TRANSPORT_RECHESTER_ROSENBLUTH and self.qR0 is not None:
+            data['qR0'] = self.qR0
+
         data['frozen_current_mode'] = self.frozen_current_mode
         data['D_I_min'] = self.frozen_current_D_I_min
         data['D_I_max'] = self.frozen_current_D_I_max
@@ -620,6 +656,7 @@ class TransportSettings:
             self.verifyBoundaryCondition() 
         elif self.type == TRANSPORT_RECHESTER_ROSENBLUTH:
             self.verifySettingsRechesterRosenbluth()
+            self.verifyQR0()
             self.verifyBoundaryCondition()
         elif self.type == TRANSPORT_FROZEN_CURRENT:
             self.verifyFrozenCurrent()
@@ -695,6 +732,15 @@ class TransportSettings:
             raise TransportException("Rechester-Rosenbluth: Invalid dimensions of time vector. Expected {} elements.".format(self.dBB.shape[0]))
         elif self.dBB_r.ndim != 1 or self.dBB_r.size != self.dBB.shape[1]:
             raise TransportException("Rechester-Rosenbluth: Invalid dimensions of radius vector. Expected {} elements.".format(self.dBB.shape[1]))
+
+
+    def verifyQR0(self):
+        """
+        Verify the safety factor times major radius of the Rechester-Rosenbluth
+        transport, if given.
+        """
+        if self.qR0 is not None and not (np.isfinite(self.qR0) and self.qR0 > 0):
+            raise TransportException("Rechester-Rosenbluth: qR0 must be finite and positive (or 0 for the default): {}".format(self.qR0))
 
 
     def verifyFrozenCurrent(self):

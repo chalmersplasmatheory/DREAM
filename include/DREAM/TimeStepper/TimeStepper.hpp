@@ -18,7 +18,7 @@ namespace DREAM {
         EquationSystem *eqsys;
 
         // Pointer to Solver object used for inverting equation system
-        Solver *solver;
+        Solver *solver = nullptr;
 
         // Python termination members
         timestep_terminate_func_t python_caller;

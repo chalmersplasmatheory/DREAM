@@ -88,10 +88,19 @@ equation are
         e^4\ln\Lambda_{kl}}{\left(2\pi\right)^{3/2}\epsilon_0^2 m_k m_l}
         \frac{T_k - T_l}{\left(\frac{T_k}{m_k} + \frac{T_l}{m_l} \right)^{3/2}},\\
      \Delta\dot{E}_ee &= 4\pi n_{\rm cold} r_0^2 \ln\Lambda_{ee}\frac{m_ec^4}{v},
-- **Radial transport** of heat. DREAM uses and advection-diffusion heat
+- **Radial transport** of heat. DREAM uses an advection-diffusion heat
   transport model with either arbitrary coefficients :math:`A_W` and
   :math:`D_W`, or a Rechester-Rosenbluth diffusion model requiring the magnetic
-  perurbation level :math:`\delta B/B` to be specified.
+  perturbation level :math:`\delta B/B` to be specified. The
+  Rechester-Rosenbluth diffusion coefficient is proportional to
+  :math:`qR_0(\delta B/B)^2`, where :math:`q` is the safety factor and
+  :math:`R_0` the major radius. DREAM does not calculate :math:`q` from the
+  current profile. The product :math:`qR_0` can be given (in metres, constant)
+  with the ``qR0`` argument,
+  ``ds.eqsys.T_cold.transport.setMagneticPerturbation(dBB=1e-3, qR0=6)``.
+  Otherwise DREAM uses :math:`q=1` and the major radius of the radial grid, or
+  :math:`qR_0=1\,\mathrm{m}` in cylindrical geometry, where the grid has no
+  major radius.
 
 To solve for the electron temperature self-consistently, the user should call
 the method ``setType()`` with the argument ``TYPE_SELFCONSISTENT``.

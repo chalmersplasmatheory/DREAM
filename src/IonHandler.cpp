@@ -206,7 +206,7 @@ void IonHandler::Rebuild(){
                 nZ0Z0[ir]  += Z0*Z0*ni;
                 nZZ[ir]    += Zs[iz]*Zs[iz]*ni;
                 nZ0Z[ir]   += Z0*Zs[iz]*ni;
-                nZ0_Z[ir]  += (Z0/Zs[iz])*ni;
+                nZ0_Z[ir]  += ((real_t)Z0/Zs[iz])*ni;
             }
         nbound[ir] = ntot[ir] - nfree[ir];
         if(nfree[ir])

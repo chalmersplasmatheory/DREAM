@@ -32,28 +32,30 @@
             *dp2_f  = mg->GetDp2_f();
 
         for (len_t j = 0; j < np2; j++) {
-            // Do not set terms in the negative trapped region where the 
-            // distribution is mirrored and Vp=0
-            if(grid->IsNegativePitchTrappedIgnorableCell(ir,j))
-                continue; 
-            bool isNegativeTrappedRadial = grid->IsNegativePitchTrappedIgnorableRadialFluxCell(ir,j);
+            // Keep the signed columns of the radial stencil. Only the row
+            // and its inventory change when f(-xi0) is constrained to f(xi0).
+            // A flux spanning dp2[j] feeds a cell of width dp2[jr].
+            const bool mirrored = grid->IsNegativePitchTrappedIgnorableCell(ir,j);
+            if (mirrored && grid->IsTrapped_fr(ir,0,j) && grid->IsTrapped_fr(ir+1,0,j))
+                continue;
+            const len_t jr = mirrored ? grid->GetMirroredPitchIndex(ir,j) : j;
+            const real_t widthRatio = mirrored ? dp2[jr]/dp2[j] : 1;
 
             for (len_t i = 0; i < np1; i++) {
                 real_t S;
                 const len_t ij = j*np1 + i;
-                const real_t vp_ij = Vp[ij];
+                const len_t row = offset + jr*np1 + i;
+                const real_t vp_ij = Vp[jr*np1+i] * widthRatio;
                 /////////////////////////
                 // RADIUS
                 /////////////////////////
-                // Trapping BC: even if the cell is not ignorable, it may still 
-                // be such that the radial flux should be mirrored 
                 
                 // For the Ions in DREAM the transient term is defined such that the 
                 // diffusion coefficients should must be negative to get the correct
                 // sign on the diffusion term, which is why we use abs(Drr) here. 
                 // This should however probably be reworked in a better way...
 
-                if(!isNegativeTrappedRadial) {
+                {
                     const real_t drr_i = Drr(ir, i, j, drr);
                     const real_t drr_o = Drr(ir+1, i, j, drr);
                     #define X(K,V) f((K),i,j,(V))
@@ -92,7 +94,7 @@
                     }
                     #undef X
                 }
-                if(set==JACOBIAN_SET_LOWER || set==JACOBIAN_SET_UPPER)
+                if (mirrored || set==JACOBIAN_SET_LOWER || set==JACOBIAN_SET_UPPER)
                     continue;
                 
                 #define X(I,J,V) f(ir,(I),(J),(V))
