@@ -231,15 +231,20 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::BeginInterval(bool forceCheck
     this->tIntervalEnd = this->tAccepted + this->dtInterval;
 
     // Adjust for final time point (and avoid a final step which is
-    // only a round-off error long)
+    // only a round-off error long). The comparison with dtMax allows the
+    // same round-off, since the time steps limited by dtMax need not add
+    // up to tMax exactly.
     const real_t remaining = this->tMax - this->tAccepted;
     if (remaining <= this->dtInterval*(1+FINAL_STEP_TOLERANCE) &&
-        (this->dtMax <= 0 || remaining <= this->dtMax)) {
+        (this->dtMax <= 0 || remaining <= this->dtMax*(1+FINAL_STEP_TOLERANCE))) {
         this->dtInterval = remaining;
         this->tIntervalEnd = this->tMax;
     }
 
-    if (this->tIntervalEnd <= this->tAccepted)
+    // The interval, and its midpoint (the end of the first half step),
+    // must advance the time
+    const real_t tMid = HalfStepTime();
+    if (!(tMid > this->tAccepted && tMid < this->tIntervalEnd))
         throw TimeStepperException(
             "The time step (%e) is too short to advance the time %e.",
             this->dtInterval, this->tAccepted

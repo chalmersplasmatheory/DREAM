@@ -198,6 +198,19 @@ def runErrorControl(quiet=True):
             dreamtests.print_error("{}: time steps much shorter than the tolerance allows. mean(err/tol) = {:.3f} over {} steps".format(name, np.mean(err[:-1]), dt.size))
             success = False
 
+    # Time steps limited by dtmax which do not add up to tmax exactly: the
+    # last interval must end at tmax, without a last interval which is only
+    # a round-off error long
+    for tMaxR, nint in [(1e-2, 25), (1e-5, 7)]:
+        ds = genSettingsAvalanche(tMaxR, RELTOL, dtmax=tMaxR/nint)
+        ds.timestep.setDt(tMaxR/nint)
+        ds.timestep.tolerance.set('n_re', abstol=1e30, reltol=RELTOL)  # Error control inactive
+        do = DREAM.runiface(ds, quiet=quiet)
+        t = do.grid.t[:]
+        if t[-1] != tMaxR or t.size != nint+1:
+            dreamtests.print_error("dtmax = tmax/{}: did not reach tmax in {} intervals. t[-1]/tmax - 1 = {:.3e}, {} intervals".format(nint, nint, t[-1]/tMaxR-1, t.size-1))
+            success = False
+
     # Saving fewer steps must not change the solution
     minsavedt = tMax/20
     do = DREAM.runiface(genSettingsAvalanche(tMax, RELTOL, minsavedt=minsavedt), quiet=quiet)
