@@ -1,6 +1,7 @@
 /** Exercise the preconditioner on small systems with known solutions. */
 #include "KineticPreconditioner.hpp"
 #include "DREAM/Solver/KineticPreconditioner.hpp"
+#include <cfenv>
 #include <cmath>
 #include <limits>
 
@@ -75,6 +76,45 @@ namespace {
             return info.status == reason && sameA && sameB && sameX;
         }
     };
+
+    // A is the ordinary preconditioned Jacobian. F and the accepted
+    // correction are physical. A rejected trial must leave x and F intact.
+    bool CheckScaling(double f, double p, double invQ, double pivot, Status expected) {
+        Problem z;
+        z.Set(1, 1, pivot);
+        z.Assemble();
+        Vec left, right, saved;
+        VecDuplicate(z.b, &left);
+        VecDuplicate(z.b, &right);
+        VecDuplicate(z.b, &saved);
+        VecSet(left, p);
+        VecSet(right, invQ);
+        VecSet(z.b, f);
+        VecSet(z.x, -7);
+        if (expected == Status::CONVERGED) {
+            // An unshifted multiplication by p would destroy this entry.
+            PetscScalar *b;
+            VecGetArray(z.b, &b);
+            b[2] = std::numeric_limits<double>::denorm_min();
+            VecRestoreArray(z.b, &b);
+        }
+        VecCopy(z.b, saved);
+        if (expected == Status::CONVERGED)
+            VecCopy(z.b, z.exact);
+        else
+            VecCopy(z.x, z.exact);
+        const int flags = FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO;
+        const int before = std::fetestexcept(flags);
+        const auto info = TrySolve(z.A, z.b, z.x, z.surfaces, left, right);
+        const bool restored = std::fetestexcept(flags) == before;
+        PetscBool sameB, sameX;
+        VecEqual(saved, z.b, &sameB);
+        VecEqual(z.exact, z.x, &sameX);
+        VecDestroy(&saved);
+        VecDestroy(&right);
+        VecDestroy(&left);
+        return sameB && sameX && restored && info.status == expected;
+    }
 } // namespace
 
 bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
@@ -149,6 +189,17 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
     q.Set(0, 0, 0);
     q.Assemble();
     if (!q.Reject(q.surfaces, Status::BREAKDOWN))
+        return false;
+
+    // A tail value survives the round trip, including with a very large F.
+    // The safe shift depends on the units. A fixed 2^512 would overflow
+    // a large RHS, and even an initially safe RHS can grow in a sweep.
+    if (!CheckScaling(1, 0x1p-70, 0x1p70, 1, Status::CONVERGED) ||
+        !CheckScaling(0x1p400, 0x1p-70, 0x1p70, 1, Status::CONVERGED) ||
+        !CheckScaling(0x1p-600, 0x1p900, 0x1p-900, 1, Status::CONVERGED) ||
+        !CheckScaling(0x1p800, 1, 1, 1, Status::UNSUPPORTED) ||
+        !CheckScaling(1, 1, 1, 0x1p-900, Status::BREAKDOWN) ||
+        !CheckScaling(0x1p100, 1, 0x1p1000, 1, Status::BREAKDOWN))
         return false;
 
     Problem overflow;

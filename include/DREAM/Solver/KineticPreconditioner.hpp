@@ -19,6 +19,9 @@ namespace DREAM::KineticPreconditioner {
     };
 
     // The correction is committed only on convergence. A and b remain unchanged.
-    Result TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &);
+    // A is already preconditioned. With both weights, b and x are in
+    // physical units. Otherwise they use the original linear coordinates.
+    Result TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &,
+        Vec left = nullptr, Vec right = nullptr);
 } // namespace DREAM::KineticPreconditioner
 #endif

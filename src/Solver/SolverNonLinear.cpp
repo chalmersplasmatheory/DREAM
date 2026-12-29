@@ -382,18 +382,28 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
 	this->BuildJacobian(this->t, this->dt, this->jacobian);
     this->timeKeeper->StopTimer(timerJacobian);
 
+    // Let the kinetic trial see the physical residual before multiplying
+    // by P can underflow. The matrix and the direct solve keep their usual
+    // scaling. Preserve the existing rescaled debug dump convention.
+    const bool attempt = kineticSolver && inverter == mainInverter;
+    const bool physical = attempt && diag_prec && !debugrescaled;
     // Print/save debug info and apply preconditioner (if enabled)
     if (this->debugrescaled) {
         this->Precondition(this->jacobian, this->petsc_F);
         this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
     } else {
         this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
-        this->Precondition(this->jacobian, this->petsc_F);
+        if (physical)
+            diag_prec->RescaleMatrix(jacobian);
+        else
+            this->Precondition(this->jacobian, this->petsc_F);
     }
 
 	// Solve J*dx = F
     this->timeKeeper->StartTimer(timerInvert);
-    const bool solved = kineticSolver && inverter == mainInverter && TryKineticSolve();
+    const bool solved = attempt && TryKineticSolve(physical);
+    if (physical)
+        diag_prec->RescaleRHSVector(petsc_F); // fallback and nonlinear residual check
     if (!solved)
         inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
 
@@ -413,14 +423,10 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
         this->SaveDebugInfoAfter(this->nTimeStep, this->iteration);
         this->UnPrecondition(this->petsc_dx);
     } else {
-        this->UnPrecondition(this->petsc_dx);
+        if (!(physical && solved))
+            this->UnPrecondition(this->petsc_dx);
         this->SaveDebugInfoAfter(this->nTimeStep, this->iteration);
     }
-
-    // The nonlinear residual check uses Pb, independent of the extra
-    // normalization used by the linear solver. Restore it for that check.
-    if (diag_prec && diag_prec->GetLinearScale() != 1)
-        VecScale(petsc_F, 1 / diag_prec->GetLinearScale());
 
 	// Copy dx
 	VecGetArray(this->petsc_dx, &fvec);
@@ -724,7 +730,7 @@ void SolverNonLinear::SetDebugMode(
  * Re-read the current layout for each attempt. A field may be prescribed,
  * absent or separated from another distribution by fluid unknowns.
  */
-bool SolverNonLinear::TryKineticSolve() {
+bool SolverNonLinear::TryKineticSolve(bool physical) {
     using namespace KineticPreconditioner;
     vector<Surface> surfaces;
     const len_t n = jacobian->GetNRows();
@@ -758,7 +764,9 @@ bool SolverNonLinear::TryKineticSolve() {
         kineticSkip--;
         result.status = Status::SKIPPED;
     } else if (offset == n && !surfaces.empty()) {
-        result = TrySolve(jacobian->mat(), petsc_F, petsc_dx, surfaces);
+        result = TrySolve(jacobian->mat(), petsc_F, petsc_dx, surfaces,
+            physical ? diag_prec->GetEquationWeights() : nullptr,
+            physical ? diag_prec->GetUnknownWeights() : nullptr);
         // Strong radial transport can defeat the surface-local inverse.
         // After two failed trials, use the selected solver for the next
         // 12 corrections. Retry earlier if the step changes by over 10%.

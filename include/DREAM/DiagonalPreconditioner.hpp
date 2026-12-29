@@ -24,7 +24,6 @@ namespace DREAM {
 
         // Vectors representing diagonal scaling matrices and their inverses
         Vec iuqn, eqn;
-        real_t linearScale = 1;
 
         std::unordered_map<len_t, real_t> uqn_scales;   // Scaling factors for unknowns
         std::unordered_map<len_t, real_t> eqn_scales;   // Scaling factors for equations
@@ -38,8 +37,11 @@ namespace DREAM {
 		real_t GetEquationScale(const len_t i) { return this->eqn_scales[i]; }
 		real_t GetUnknownScale(const len_t i) { return this->uqn_scales[i]; }
 
-        real_t GetLinearScale() const { return linearScale; }
-        void Build(real_t linearScale = 1);
+        // Borrow these diagonal weights read-only during a kinetic trial.
+        Vec GetEquationWeights() const { return eqn; }
+        Vec GetUnknownWeights() const { return iuqn; }
+
+        void Build();
         void SetEquationScale(const len_t, const real_t);
         void SetUnknownScale(const len_t, const real_t);
         void SetDefaultScalings();

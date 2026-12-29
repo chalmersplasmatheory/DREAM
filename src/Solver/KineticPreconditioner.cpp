@@ -34,6 +34,33 @@ namespace {
             throw SolverException("Kinetic preconditioner PETSc error %d.", static_cast<int>(err));
     }
 
+    // Bound the squared norm of the private RHS by 2^(max_exponent-2).
+    // If |F_i| < 2^f and |P_i| < 2^p then |2^k P_i F_i| <= 2^(k+f+p),
+    // including rounding. Also keep both shifted diagonal weights normal.
+    // Use exponents only: even max(|F|)*max(|P|) need not be representable.
+    int TrialShift(Index n, const double *F, const double *P, const double *invQ) {
+        using Limits = std::numeric_limits<double>;
+        double maxF = 0, maxP = 0, minQ = Limits::max();
+        for (Index i = 0; i < n; ++i) {
+            if (!std::isfinite(F[i]) || !std::isnormal(P[i]) || !std::isnormal(invQ[i]))
+                return -1;
+            maxF = std::max(maxF, std::abs(F[i]));
+            maxP = std::max(maxP, std::abs(P[i]));
+            minQ = std::min(minQ, std::abs(invQ[i]));
+        }
+        if (maxF == 0)
+            return 0;
+        int f, p, q, logN = 0;
+        std::frexp(maxF, &f);
+        std::frexp(maxP, &p);
+        std::frexp(minQ, &q);
+        for (Index m = n-1; m > 0; m /= 2)
+            ++logN;
+        const int target = (Limits::max_exponent - 2 - logN) / 2;
+        return std::min({target - f - p, Limits::max_exponent - 2,
+            Limits::max_exponent - p, q - Limits::min_exponent});
+    }
+
     // Borrow one assembled, zero-based SeqAIJ view. Release all PETSc views
     // before either returning to Newton or using the ordinary linear solver.
     struct System {
@@ -41,7 +68,11 @@ namespace {
         Vec b;
         Index n = 0;
         const Index *row = nullptr, *col = nullptr;
-        const PetscScalar *value = nullptr, *rhs = nullptr;
+        const PetscScalar *value = nullptr, *original = nullptr, *rhs = nullptr;
+        Vec left = nullptr, right = nullptr;
+        const PetscScalar *P = nullptr, *invQ = nullptr;
+        Vector scaled;
+        double scale = 1;
         PetscBool done = PETSC_FALSE;
 
         System(Mat A, Vec b) : A(A), b(b) {}
@@ -65,13 +96,54 @@ namespace {
             if (!done)
                 return false;
             Check(MatSeqAIJGetArrayRead(A, &value));
-            Check(VecGetArrayRead(b, &rhs));
+            Check(VecGetArrayRead(b, &original));
+            rhs = original;
+            return true;
+        }
+
+        bool Normalize(Vec l, Vec r) {
+            Index nl, nr;
+            Check(VecGetLocalSize(l, &nl));
+            Check(VecGetLocalSize(r, &nr));
+            if (nl != n || nr != n)
+                return false;
+            left = l;
+            right = r;
+            Check(VecGetArrayRead(left, &P));
+            Check(VecGetArrayRead(right, &invQ));
+            const int shift = TrialShift(n, original, P, invQ);
+            if (shift < 0)
+                return false;
+            scale = std::ldexp(1.0, shift);
+            scaled.resize(n);
+            for (Index i = 0; i < n; ++i) {
+                scaled[i] = original[i] * (P[i] * scale);
+                if (!std::isfinite(scaled[i]) || (original[i] != 0 && scaled[i] == 0))
+                    return false;
+            }
+            rhs = scaled.data();
+            return true;
+        }
+
+        bool ToPhysical(Vector &x) const {
+            // Combine both scalings before multiplying the solution, avoiding
+            // an extra rounding into the subnormal range of the old coordinates.
+            const double inverse = 1 / scale;
+            for (Index i = 0; i < n; ++i) {
+                x[i] *= invQ[i] * inverse;
+                if (!std::isfinite(x[i]))
+                    return false;
+            }
             return true;
         }
 
         ~System() {
-            if (rhs)
-                VecRestoreArrayRead(b, &rhs);
+            if (invQ)
+                VecRestoreArrayRead(right, &invQ);
+            if (P)
+                VecRestoreArrayRead(left, &P);
+            if (original)
+                VecRestoreArrayRead(b, &original);
             if (value)
                 MatSeqAIJRestoreArrayRead(A, &value);
             if (done)
@@ -442,18 +514,23 @@ namespace {
     };
 } // namespace
 
-Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &surfaces) {
+Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &surfaces, Vec left, Vec right) {
     Vector candidate;
     Result result;
     {
         System a(A, b);
-        if (surfaces.empty() || !a.Open(x))
+        if (surfaces.empty() || (left == nullptr) != (right == nullptr) ||
+            left == x || right == x || !a.Open(x))
             return result;
         TrialEnvironment env;
         if (!env.active)
             return result;
         try {
+            if (left && !a.Normalize(left, right))
+                return result;
             result = Iterate(a, surfaces, candidate);
+            if (left && result.status == Status::CONVERGED && !a.ToPhysical(candidate))
+                result.status = Status::BREAKDOWN;
         } catch (const std::bad_alloc &) {
             result.status = Status::BREAKDOWN;
         }

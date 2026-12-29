@@ -253,14 +253,23 @@ default. Keep a working linear solver configured for fallback.
    ds.solver.setSaveStatistics(True)
 
 This is separate from the equation and unknown scaling controlled by
-``ds.solver.preconditioner``. The iterative solver works on the same scaled
-Newton matrix and right-hand side as the selected solver. Each attempt starts
-at zero and rebuilds all factors from the current Jacobian. It does not change
-the nonlinear tolerances or any term in the equations.
+``ds.solver.preconditioner``. The iterative solver uses the same Newton
+matrix as the selected solver. Each attempt starts at zero and rebuilds all
+factors from the current Jacobian. Both residual tolerances stay fixed.
+
+With diagonal preconditioning, the trial applies a common power of two to
+the linear right-hand side and solution. This reduces underflow in weakly
+populated regions. The exponent is bounded using the current residual,
+the diagonal weights and the system size. The trial forms its private
+right-hand side directly from the physical residual. It removes the scale
+when converting the solution to physical units. The selected direct solver
+and the nonlinear convergence check retain their usual scaling. Rescaled
+debug output and runs without diagonal preconditioning use the original
+linear coordinates without this additional shift.
 
 The kinetic block uses an incomplete LU per radius and evolved distribution
 (``f_hot`` or ``f_re``). Elimination retains the pitch connectivity, including
-trapped-particle constraints, and drops fill beyond four cells in momentum.
+trapped-particle constraints, and drops fill beyond six cells in momentum.
 The remaining equations use a small dense factorization. Each correction
 solves the fluid block, sweeps the kinetic blocks, then solves the fluid
 block again with the updated kinetic contribution. Radial kinetic coupling
@@ -275,9 +284,12 @@ A candidate :math:`x` must satisfy both tests on the full system
    \\max_i \\frac{|r_i|}{(|A| |x|+|b|)_i} \\leq 5\\times10^{-14},
    \\qquad \\|r\\|_\\infty \\leq 5\\times10^{-8}\\|b\\|_\\infty .
 
-A row with zero denominator contributes zero. The last four of at most
-24 corrections suppress roundoff-sized defects in the correction right-hand
-side only. The acceptance tests always use the complete residual.
+A row with zero denominator contributes zero. Passes 21 through 24
+suppress roundoff-sized defects in the correction right-hand side only.
+If only the infinity-norm test fails at pass 24, the iteration can continue
+for four unfiltered updates followed by up to four more with roundoff
+suppression. Both acceptance tests always use the complete residual
+in the trial coordinates.
 
 This implementation requires a serial PETSc SeqAIJ matrix, p-first
 :math:`(p,\\xi)` grids and at most 1024 nonkinetic unknown elements. Wide
@@ -292,7 +304,7 @@ per main Newton system considered, including skipped trials. These records
 are separate from the per-step ``backupinverter`` flag.
 
 * 0 means the correction passed both tests.
-* 1 means the layout or matrix type is unsupported.
+* 1 means the layout, matrix type or scaling is unsupported.
 * 2 means factorization, storage or arithmetic checks failed.
 * 3 means the iteration limit was reached.
 * 4 means a trial was skipped after repeated failures.

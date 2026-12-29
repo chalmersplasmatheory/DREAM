@@ -56,8 +56,7 @@ DiagonalPreconditioner::~DiagonalPreconditioner() {
  * Build the preconditioner vectors (this method
  * need only be called once per run).
  */
-void DiagonalPreconditioner::Build(real_t linearScale) {
-    this->linearScale = linearScale;
+void DiagonalPreconditioner::Build() {
     real_t *p, *iq;
     len_t offset = 0;
 
@@ -69,8 +68,8 @@ void DiagonalPreconditioner::Build(real_t linearScale) {
         const len_t N = uqh->GetUnknown(id)->NumberOfElements();
 
         for (len_t i = 0; i < N; i++) {
-            p[offset+i] = linearScale / this->eqn_scales[id];
-            iq[offset+i]  = (REL_ERROR * this->uqn_scales[id]) / linearScale;
+            p[offset+i] = 1/this->eqn_scales[id];
+            iq[offset+i]  = REL_ERROR * this->uqn_scales[id];
         }
 
         offset += N;

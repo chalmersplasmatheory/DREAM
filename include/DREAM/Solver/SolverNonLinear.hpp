@@ -46,7 +46,7 @@ namespace DREAM {
         int kineticSkip = 0;
         std::vector<int32_t> kineticStatus, kineticIterations;
         std::vector<real_t> kineticBackwardError, kineticRelativeResidual;
-        bool TryKineticSolve();
+        bool TryKineticSolve(bool physical);
 
 	protected:
 		virtual void initialize_internal(const len_t, std::vector<len_t>&) override;
