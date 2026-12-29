@@ -13,6 +13,9 @@
 #
 # The diagnostics saved under 'other' must be evaluated for the solution which
 # is kept after a checked step, with both solvers.
+#
+# A rejected check must leave no trace: the first accepted interval after it
+# must agree with a fresh simulation which takes that interval directly.
 
 import h5py
 import matplotlib.pyplot as plt
@@ -20,6 +23,7 @@ import numpy as np
 import pathlib
 import scipy.constants
 import sys
+import tempfile
 
 import dreamtests
 
@@ -319,24 +323,7 @@ def runDiagnostics(quiet=True):
     """
     success = True
     for sname, stype in [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]:
-        ds = DREAM.DREAMSettings()
-        ds.radialgrid.setB0(5)
-        ds.radialgrid.setNr(1)
-        ds.radialgrid.setMinorRadius(0.5)
-        ds.radialgrid.setWallRadius(0.5)
-        ds.eqsys.E_field.setPrescribedData(0.1)
-        ds.eqsys.T_cold.setPrescribedData(5)
-        ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC_FULLY_IONIZED, n=1e20)
-        ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_NEGLECT)
-        ds.hottailgrid.setEnabled(False)
-        ds.runawaygrid.setEnabled(False)
-        ds.solver.setType(stype)
-        ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
-        ds.other.include('fluid/ni_posRecombination')
-        ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
-        ds.timestep.setTmax(1e-5)
-        ds.timestep.setDt(1e-8)
-        ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+        ds = genSettingsRecombination(1e-5, 1e-8, solver=stype)
 
         do = DREAM.runiface(ds, quiet=quiet)
         rate = do.other.fluid.ni_posRecombination[:]
@@ -348,6 +335,111 @@ def runDiagnostics(quiet=True):
 
     if success:
         dreamtests.print_ok("Diagnostics are evaluated for the kept solution with both solvers.")
+
+    return success
+
+
+def genSettingsRecombination(tMax, dt, solver=Solver.LINEAR_IMPLICIT, reltol=1e-2):
+    """
+    Generate settings for recombining deuterium (fully ionized, 5 eV), for
+    which the ion rates are saved under 'other'.
+    """
+    ds = DREAM.DREAMSettings()
+    ds.radialgrid.setB0(5)
+    ds.radialgrid.setNr(1)
+    ds.radialgrid.setMinorRadius(0.5)
+    ds.radialgrid.setWallRadius(0.5)
+    ds.eqsys.E_field.setPrescribedData(0.1)
+    ds.eqsys.T_cold.setPrescribedData(5)
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_DYNAMIC_FULLY_IONIZED, n=1e20)
+    ds.eqsys.n_re.setAvalanche(Runaways.AVALANCHE_MODE_NEGLECT)
+    ds.hottailgrid.setEnabled(False)
+    ds.runawaygrid.setEnabled(False)
+    ds.solver.setType(solver)
+    ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+    ds.other.include('fluid/ni_posRecombination')
+    ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+    ds.timestep.setTmax(tMax)
+    ds.timestep.setDt(dt)
+    ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+    ds.timestep.setRelTol(reltol)
+    return ds
+
+
+BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]
+
+# Cases for the replay test: name and a function generating settings for a
+# given final time, initial time step and solver, an initial time step for
+# which the first check is rejected, and the solvers to test.
+REPLAY_CASES = [
+    ('ion recombination', lambda tMax, dt, solver: genSettingsRecombination(tMax, dt, solver=solver, reltol=1e-6), 1e-5, BOTH_SOLVERS),
+]
+
+
+def runReplay(quiet=True):
+    """
+    Check that a rejected check leaves no trace in the solution: the first
+    accepted interval after a rejected one must give the same solution,
+    error estimate and saved quantities as a fresh simulation which takes
+    that interval directly. Models which keep information between solves
+    (e.g. from the end of the previous step) would otherwise depend on the
+    rejected solves.
+    """
+    success = True
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for name, gen, dtReject, solvers in REPLAY_CASES:
+            for sname, stype in solvers:
+                fA = str(pathlib.Path(tmpdir) / 'replay_A.h5')
+                fB = str(pathlib.Path(tmpdir) / 'replay_B.h5')
+
+                ds = gen(10*dtReject, dtReject, stype)
+                ds.timestep.setSaveInfo(True)
+                doA = DREAM.runiface(ds, fA, quiet=quiet)
+                info = doA.timestepper
+                acc = np.where(info.outcome == 1)[0]
+                doA.close()
+                if info.outcome[0] != 2 or acc.size == 0:
+                    dreamtests.print_error("replay, {} ({} solver): the first check was not rejected.".format(name, sname))
+                    success = False
+                    continue
+                k = acc[0]
+                dtA, errA = info.dt[k], info.error[k]
+
+                ds = gen(dtA, dtA, stype)
+                ds.timestep.setSaveInfo(True)
+                doB = DREAM.runiface(ds, fB, quiet=quiet)
+                errB = doB.timestepper.error[0]
+                doB.close()
+
+                # Compare all unknowns and saved quantities at the end of
+                # the interval (the saved quantities are not saved for the
+                # initial state)
+                diffs = []
+                if abs(errB/errA - 1) > 1e-8:
+                    diffs.append('error estimate ({:.6e} vs {:.6e})'.format(errA, errB))
+                with h5py.File(fA, 'r') as hA, h5py.File(fB, 'r') as hB:
+                    def compare(group, it):
+                        for key in hA[group].keys():
+                            dA = hA[group][key]
+                            if isinstance(dA, h5py.Group):
+                                compare(group + '/' + key, it)
+                                continue
+                            if dA.ndim == 0 or dA.shape[0] <= it or key not in hB[group]:
+                                continue
+                            xA, xB = dA[it], hB[group][key][it]
+                            scale = max(np.amax(np.abs(xA)), np.amax(np.abs(xB)))
+                            if scale > 0 and np.amax(np.abs(xA - xB)) > 1e-8*scale:
+                                diffs.append('{}/{}'.format(group, key))
+                    compare('eqsys', 1)
+                    if 'other' in hA:
+                        compare('other', 0)
+
+                if diffs:
+                    dreamtests.print_error("replay, {} ({} solver): the first accepted interval after a rejection differs from a fresh run: {}".format(name, sname, ', '.join(diffs)))
+                    success = False
+
+    if success:
+        dreamtests.print_ok("A rejected check does not change the solution of the next interval.")
 
     return success
 
@@ -411,6 +503,7 @@ def run(args):
 
     success = runErrorControl(quiet=QUIET) and success
     success = runDiagnostics(quiet=QUIET) and success
+    success = runReplay(quiet=QUIET) and success
 
     return success
 
