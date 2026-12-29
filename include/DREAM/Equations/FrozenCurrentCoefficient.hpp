@@ -24,7 +24,7 @@ namespace DREAM {
 		real_t Ip_presc;
 		real_t *Ip;
 
-		real_t EstimateSolutionZeroth(FVM::UnknownQuantityHandler*, const real_t, const real_t);
+		real_t EstimateSolutionZeroth(FVM::UnknownQuantityHandler*, const real_t, const real_t, const real_t);
 		real_t EstimateSolutionLinear(const real_t);
 		real_t EstimateSolutionQuadratic(const real_t);
 

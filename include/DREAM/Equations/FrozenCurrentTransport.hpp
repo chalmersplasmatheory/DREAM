@@ -9,7 +9,7 @@ namespace DREAM {
 	public:
 		enum TransportMode {
 			TRANSPORT_MODE_CONSTANT,	// Transport independent of momentum
-			TRANSPORT_MODE_BETAPAR		// Transport scales as normalized parallel speed
+			TRANSPORT_MODE_BETAPAR		// Transport scales as the normalized parallel speed, |v_par|/c
 		};
 	protected:
 		enum TransportMode transportMode;
