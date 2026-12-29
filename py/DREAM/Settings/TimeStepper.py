@@ -12,27 +12,32 @@ from .. helpers import scal
 TYPE_CONSTANT = 1
 TYPE_ADAPTIVE = 2
 TYPE_IONIZATION = 3
-
+TYPE_PRESCRIBED = 5  # PYTHON_TERMINATE holds ==4 in the C++ kernel
 
 class TimeStepper:
 
-    def __init__(self, ttype=1, checkevery=0, tmax=None, dt=None, nt=None, nSaveSteps=0, reltol=1e-2, verbose=False, constantstep=False, terminatefunc=None):
+    def __init__(self, ttype=1, checkevery=0, tmax=None, dt=None, nt=None, nSaveSteps=0, reltol=1e-2, verbose=False, constantstep=False, terminatefunc=None, times=None):
         """
         Constructor.
         """
-        self.set(ttype=ttype, checkevery=checkevery, tmax=tmax, dt=dt, nt=nt, nSaveSteps=nSaveSteps, reltol=reltol, verbose=verbose, constantstep=constantstep, terminatefunc=None)
+        self.set(ttype=ttype, checkevery=checkevery, tmax=tmax, dt=dt, nt=nt, nSaveSteps=nSaveSteps, reltol=reltol, verbose=verbose, constantstep=constantstep, terminatefunc=terminatefunc, times=times)
 
 
-    def set(self, ttype=1, checkevery=0, tmax=None, dt=None, nt=None, nSaveSteps=0, reltol=1e-2, verbose=False, constantstep=False, minsavedt=0, terminatefunc=None):
+    def set(self, ttype=1, checkevery=0, tmax=None, dt=None, nt=None, nSaveSteps=0, reltol=1e-2, verbose=False, constantstep=False, minsavedt=0, terminatefunc=None, times=None):
         """
         Set properties of the time stepper.
         """
         self.type = int(ttype)
 
+        if times is not None and (dt is not None or nt is not None):
+            raise DREAMException("TimeStepper prescribed: 'dt' and 'nt' cannot be specified with 'times'.")
+
         self.setCheckInterval(checkevery)
-        self.setTmax(tmax)
         self.setDt(dt)
         self.setNt(nt)
+        self.setTimes(times)
+        if times is None or tmax is not None:
+            self.setTmax(tmax)
         self.setMinSaveTimestep(minsavedt)
         self.setNumberOfSaveSteps(nSaveSteps)
         self.setVerbose(verbose)
@@ -111,7 +116,36 @@ class TimeStepper:
         self.nSaveSteps = nSaveSteps
 
 
-    def setRelTol(self, reltol): self.setRelativeTolerance(reltol=reltol)
+    @staticmethod
+    def _verifyTimes(t):
+        if t.ndim != 1 or t.size < 2:
+            raise DREAMException("TimeStepper prescribed: 'times' must be a 1D array with at least two points.")
+        if t[0] != 0:
+            raise DREAMException("TimeStepper prescribed: The first time point in 'times' must be 0.")
+        if not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+            raise DREAMException("TimeStepper prescribed: 'times' must be finite and strictly increasing.")
+
+
+    def setTimes(self, times):
+        """
+        Select the prescribed time stepper and replace any previous dt or nt.
+        The time grid must start at zero and end at the desired final time.
+        """
+        if times is None:
+            self.times = None
+            return
+
+        t = np.array(times, dtype=float)
+        self._verifyTimes(t)
+        self.type = TYPE_PRESCRIBED
+        self.dt = None
+        self.nt = None
+        self.times = t
+        self.tmax = float(t[-1])
+
+
+    def setRelTol(self, reltol):
+        self.setRelativeTolerance(reltol=reltol)
 
 
     def setRelativeTolerance(self, reltol):
@@ -144,10 +178,10 @@ class TimeStepper:
 
 
     def setType(self, ttype, *args, **kwargs):
-        if ttype not in [TYPE_CONSTANT, TYPE_ADAPTIVE, TYPE_IONIZATION]:
+        if ttype not in [TYPE_CONSTANT, TYPE_ADAPTIVE, TYPE_IONIZATION, TYPE_PRESCRIBED]:
             raise DREAMException("TimeStepper: Unrecognized time stepper type specified: {}".format(ttype))
 
-        if ttype in [TYPE_ADAPTIVE, TYPE_IONIZATION]:
+        if ttype in [TYPE_ADAPTIVE, TYPE_IONIZATION, TYPE_PRESCRIBED]:
             self.nt = None
 
         self.type = int(ttype)
@@ -185,6 +219,9 @@ class TimeStepper:
 
         self.type = int(scal(data['type']))
         self.tmax = float(scal(data['tmax']))
+        if self.type == TYPE_PRESCRIBED:
+            self.dt = self.nt = self.times = None
+            self.nSaveSteps = 0
 
         if 'automaticstep' in data: self.automaticstep = float(scal(data['automaticstep']))
         if 'checkevery' in data: self.checkevery = int(scal(data['checkevery']))
@@ -193,7 +230,10 @@ class TimeStepper:
         if 'dtmax' in data: self.dtmax = float(scal(data['dtmax']))
         if 'minsavedt' in data: self.minsavedt = float(scal(data['minsavedt']))
         if 'nt' in data: self.nt = int(scal(data['nt']))
-        if 'nsavesteps' in data: self.nSaveSteps = int(scal(data['nsavesteps']))
+        if 'times' in data: self.times = np.array(data['times'], dtype=float)
+        if 'nsavesteps' in data:
+            n = scal(data['nsavesteps'])
+            self.nSaveSteps = n if self.type == TYPE_PRESCRIBED else int(n)
         if 'verbose' in data: self.verbose = bool(scal(data['verbose']))
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
@@ -236,6 +276,11 @@ class TimeStepper:
             data['minsavedt'] = self.minsavedt
             data['alpha'] = self.alpha
 
+            if self.terminatefunc is not None:
+                data['terminatefunc'] = self.terminatefunc
+        elif self.type == TYPE_PRESCRIBED:
+            data['times'] = self.times
+            data['nsavesteps'] = int(scal(self.nSaveSteps))
             if self.terminatefunc is not None:
                 data['terminatefunc'] = self.terminatefunc
 
@@ -284,5 +329,27 @@ class TimeStepper:
                 raise DREAMException("TimeStepper ionization: 'minsavedt' must be non-negative.")
             elif not 0 <= self.alpha <= 1:
                 raise DREAMException("TimeStepper ionization: 'alpha' must be between 0 and 1.")
+        elif self.type == TYPE_PRESCRIBED:
+            if self.times is None:
+                raise DREAMException("TimeStepper prescribed: 'times' must be set.")
+            t = self.times
+            self._verifyTimes(t)
+
+            # Ensure tmax consistency (and set it if missing).
+            if self.tmax is None:
+                self.tmax = float(t[-1])
+            elif self.tmax != float(t[-1]):
+                raise DREAMException("TimeStepper prescribed: 'tmax' must match times[-1].")
+
+            # Disallow dt/nt.
+            if self.dt is not None and self.dt != 0:
+                raise DREAMException("TimeStepper prescribed: 'dt' cannot be used with prescribed 'times'.")
+            if self.nt is not None and self.nt != 0:
+                raise DREAMException("TimeStepper prescribed: 'nt' cannot be used with prescribed 'times'.")
+
+            n = scal(self.nSaveSteps)
+            if not isinstance(n, int) or not 0 <= n < t.size:
+                raise DREAMException("TimeStepper prescribed: 'nSaveSteps' must be an integer between 0 and Nt.")
+
         else:
             raise DREAMException("Unrecognized time stepper type selected: {}.".format(self.type))

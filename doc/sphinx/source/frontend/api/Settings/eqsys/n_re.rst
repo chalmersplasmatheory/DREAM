@@ -903,10 +903,11 @@ runaway density.
 .. note::
 
    When ``f_re`` is solved kinetically, radial transport of runaway electrons
-   must be set for ``f_re``, and the corresponding transport of ``n_re`` (the
-   momentum integral of the ``f_re`` transport) is added automatically. DREAM
-   stops with an error if transport is set for ``n_re`` in this case. The
-   transport settings below apply when ``n_re`` is solved without ``f_re``.
+   (including the frozen current mode) must be set for ``f_re``, and the
+   corresponding transport of ``n_re`` (the momentum integral of the ``f_re``
+   transport) is added automatically. DREAM stops with an error if transport
+   is set for ``n_re`` in this case. The transport settings below apply when
+   ``n_re`` is solved without ``f_re``.
 
 Arbitrary spatially varying advection/diffusion
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
