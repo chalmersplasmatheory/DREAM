@@ -473,7 +473,17 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
 bool TimeStepperAdaptive::IsFinished() {
     bool v = (this->tAccepted >= this->tMax);
 #ifdef DREAM_IS_PYTHON_LIBRARY
-    return (v || this->PythonIsTerminate());
+    // The terminate function is evaluated once for each accepted
+    // solution, and not for the solutions of the half steps and the
+    // single step of a check. (The first call after an interval has been
+    // accepted is made from IsSaveStep(), after the solution has been
+    // post-processed, so that a solution which stops the simulation is
+    // saved.)
+    if (this->tTerminateChecked != this->tAccepted) {
+        this->terminated = this->PythonIsTerminate();
+        this->tTerminateChecked = this->tAccepted;
+    }
+    return (v || this->terminated);
 #else
     return v;
 #endif

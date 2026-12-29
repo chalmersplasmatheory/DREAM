@@ -66,6 +66,10 @@ namespace DREAM {
         // minimum length was rejected), so that the exception is not
         // handled as a solver failure
         bool abortRun = false;
+        // Whether the Python terminate function stopped the simulation,
+        // and the accepted time at which it was last evaluated
+        bool terminated = false;
+        real_t tTerminateChecked = -1;
         // True before the first time step has been taken
         bool firstStep = true;
 
