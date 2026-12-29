@@ -11,9 +11,9 @@ namespace {
         static constexpr PetscInt n = 54;
         Mat A;
         Vec x, b, exact;
-        const std::vector<Surface> surfaces{{1, 6, 4}, {26, 6, 4}};
+        const std::vector<Surface> surfaces;
 
-        Problem() {
+        Problem(PetscInt np = 6, PetscInt nxi = 4) : surfaces{{1, np, nxi}, {26, np, nxi}} {
             MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, n, nullptr, &A);
             MatSetOption(A, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE);
             MatCreateVecs(A, &x, &b);
@@ -129,12 +129,18 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
     if (!q.Reject(q.surfaces, Status::ITERATION_LIMIT))
         return false;
 
-    // A wide p-stencil, then separate kinetic and fluid breakdowns.
-    q.Set(1, 6, 0.1);
-    q.Assemble();
-    if (!q.Reject(q.surfaces, Status::BREAKDOWN))
+    // The local momentum half-bandwidth is six. Keep the wide-stencil
+    // test independent of the divergent inter-surface couplings in q.
+    Problem wide(8, 3);
+    wide.Set(1, 7, 0.1); // offset +6 is retained
+    if (!wide.Accept())
         return false;
-    q.Set(1, 6, 0);
+    wide.Set(1, 8, 0.1); // offset +7 is outside the band
+    wide.Assemble();
+    if (!wide.Reject(wide.surfaces, Status::BREAKDOWN))
+        return false;
+
+    // Separate kinetic and fluid breakdowns.
     q.Set(1, 1, 0);
     q.Assemble();
     if (!q.Reject(q.surfaces, Status::BREAKDOWN))
