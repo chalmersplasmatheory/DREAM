@@ -366,6 +366,46 @@ def genSettingsRecombination(tMax, dt, solver=Solver.LINEAR_IMPLICIT, reltol=1e-
     return ds
 
 
+def genSettingsSPI(tMax, dt, solver=Solver.NONLINEAR):
+    """
+    Generate settings for a moving pellet shard which ablates in a plasma
+    with prescribed temperature, with the ablated material deposited along
+    the path of the shard during each time step. (The pellet model requires
+    the non-linear solver.)
+    """
+    import DREAM.Settings.Equations.SPI as SPI
+
+    ds = DREAM.DREAMSettings()
+    ds.radialgrid.setB0(5)
+    ds.radialgrid.setNr(5)
+    ds.radialgrid.setMinorRadius(0.5)
+    ds.radialgrid.setWallRadius(0.6)
+
+    ds.eqsys.E_field.setPrescribedData(0.01)
+    ds.eqsys.T_cold.setPrescribedData(1e3)
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=5e19)
+    ds.eqsys.n_i.addIon(name='D_inj', Z=1, isotope=2, iontype=Ions.IONS_DYNAMIC_NEUTRAL, n=1, SPIMolarFraction=1.0)
+
+    ds.eqsys.spi.setInitialData(rp=2e-3, xp=[0.45, 0, 0], vp=[-500, 0, 0])
+    ds.eqsys.spi.setVpVolNormFactor(3)
+    ds.eqsys.spi.setVelocity(SPI.VELOCITY_MODE_PRESCRIBED)
+    ds.eqsys.spi.setAblation(SPI.ABLATION_MODE_FLUID_NGS)
+    ds.eqsys.spi.setDeposition(SPI.DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE)
+    ds.eqsys.spi.setCloudRadiusMode(SPI.CLOUD_RADIUS_MODE_PRESCRIBED_CONSTANT)
+    ds.eqsys.spi.setRclPrescribedConstant(0.01)
+
+    ds.hottailgrid.setEnabled(False)
+    ds.runawaygrid.setEnabled(False)
+    ds.solver.setType(Solver.NONLINEAR)
+    ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+
+    ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+    ds.timestep.setTmax(tMax)
+    ds.timestep.setDt(dt)
+    ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+    return ds
+
+
 BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]
 
 # Cases for the replay test: name and a function generating settings for a
@@ -373,6 +413,7 @@ BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLIN
 # which the first check is rejected, and the solvers to test.
 REPLAY_CASES = [
     ('ion recombination', lambda tMax, dt, solver: genSettingsRecombination(tMax, dt, solver=solver, reltol=1e-6), 1e-5, BOTH_SOLVERS),
+    ('pellet shard', genSettingsSPI, 1e-4, [('non-linear', Solver.NONLINEAR)]),
 ]
 
 
