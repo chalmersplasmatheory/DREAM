@@ -62,7 +62,11 @@ bool HottailRateTermHighZ::GridRebuilt(){
     this->HottailRateTerm::GridRebuilt();
 
     Deallocate();
+    // Zero is the starting point of the first root search in
+    // evaluateCriticalMomentum() (five thermal momenta are used instead)
     pCrit_prev = new real_t[nr];
+    for (len_t ir = 0; ir < nr; ir++)
+        pCrit_prev[ir] = 0;
     pCrit_hist = new StepHistory(N_PCRIT_HISTORY, nr);
 
     return true;
