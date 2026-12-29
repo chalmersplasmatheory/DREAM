@@ -286,6 +286,20 @@ void SPIHandler::AllocateQuantities(){
 		shift_store[ip] = 0;
 	}
 
+    // The quantities kept for each time step (see 'StoreStepStart()') are
+    // copied also when the model which sets them is not used (e.g. the
+    // drift quantities without drift), and so must be initialized
+    for (len_t ip = 0; ip < nShard; ip++) {
+        rCoordPPrevious[ip] = 0;
+        thetaCoordPPrevious[ip] = 0;
+        phiCoordPPrevious[ip] = 0;
+        YpdotPrevious[ip] = 0;
+        cosThetaDrift[ip] = 0;
+        shift_r[ip] = 0;
+        shift_store_major_radius[ip] = 0;
+        plasmoidAbsorbtionFactor[ip] = 0;
+    }
+
     // Plasma quantities at the solution a time step starts from
     startProfiles = new real_t[N_START_PROFILES*nr];
     for (len_t i = 0; i < N_START_PROFILES*nr; i++)
