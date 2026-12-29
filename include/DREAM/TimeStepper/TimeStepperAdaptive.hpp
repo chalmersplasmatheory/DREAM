@@ -56,7 +56,8 @@ namespace DREAM {
         len_t checkEvery = 0;
         // Number of time steps taken since last tolerance check
         len_t stepsSinceCheck;
-        // Number of exceptions caught since the last accepted step
+        // Number of exceptions caught since the last interval which was
+        // completed (accepted and post-processed)
         len_t nExceptions = 0;
         // True if the most recent solve threw an exception (and the
         // solution has been rolled back to the last accepted step)
@@ -114,6 +115,13 @@ namespace DREAM {
         len_t stepsSinceFailure=0;
         // Length and error of the most recently accepted checked step
         real_t dtLastAccepted=0, errLastAccepted=0;
+        // State of the step control at the start of the current interval
+        // (the time step before any shortening to reach the final time,
+        // and the quantities above). An exception may come after the step
+        // has been checked (e.g. from the post-processing), and the
+        // interval is then retried from this state.
+        real_t dtStart=0, dtUpperStart=0, dtLastAcceptedStart=0, errLastAcceptedStart=0;
+        len_t stepsSinceFailureStart=0;
 
         // Record of the intervals taken, written to the output if
         // 'saveStepInfo' is true. For each interval (in the order taken):

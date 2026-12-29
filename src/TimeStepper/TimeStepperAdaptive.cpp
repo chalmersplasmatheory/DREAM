@@ -186,6 +186,10 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
     } else {
         switch (this->currentStage) {
             case STAGE_NORMAL:
+                // The interval has been completed (the exception counter
+                // is only reset here, so that the retry budget covers the
+                // whole interval, including its post-processing)
+                this->nExceptions = 0;
                 this->currentStep++;
                 stg = BeginInterval(false);
                 break;
@@ -206,6 +210,7 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
 
             case STAGE_FULL:
                 if (this->stepSucceeded) {
+                    this->nExceptions = 0;
                     this->currentStep++;
                     stg = BeginInterval(false);
                 } else {  // Error too large => redo step with new dt
@@ -240,6 +245,12 @@ TimeStepperAdaptive::ts_stage TimeStepperAdaptive::AdvanceStage() {
  *             of the value of 'checkEvery'.
  */
 TimeStepperAdaptive::ts_stage TimeStepperAdaptive::BeginInterval(bool forceCheck) {
+    this->dtStart = this->dt;
+    this->dtUpperStart = this->dtUpper;
+    this->stepsSinceFailureStart = this->stepsSinceFailure;
+    this->dtLastAcceptedStart = this->dtLastAccepted;
+    this->errLastAcceptedStart = this->errLastAccepted;
+
     this->dtInterval = this->dt;
     this->tIntervalStart = this->tAccepted;
     this->tIntervalEnd = this->tAccepted + this->dtInterval;
@@ -448,6 +459,15 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
     this->tAccepted = this->tIntervalStart;
     this->lastSaveTime = min(this->lastSaveTime, this->tAccepted);
 
+    // The step control may already have been updated for the next
+    // interval (if the exception came after the step was checked), and is
+    // reset to its state at the start of the interval
+    this->dt = this->dtStart;
+    this->dtUpper = this->dtUpperStart;
+    this->stepsSinceFailure = this->stepsSinceFailureStart;
+    this->dtLastAccepted = this->dtLastAcceptedStart;
+    this->errLastAccepted = this->errLastAcceptedStart;
+
     this->solveFailed = true;
     this->stepSucceeded = false;
     this->lastRejected = true;
@@ -456,7 +476,8 @@ void TimeStepperAdaptive::HandleException(FVM::FVMException &ex) {
     // step should be (we just know that the current time step
     // is too large and crashes the solver), we simply multiply  
     // it by some ad-hoc factor <1. (The comparison with dtMin is made with
-    // the time step 'dt', since the final interval may be shorter.)
+    // the time step 'dt' of the interval before it was shortened to reach
+    // the final time, since the final interval may be shorter.)
     if (this->dt <= this->dtMin) {
         DREAM::IO::PrintError(
             "TimeStepper: Exception caught with the minimum time step (%e). Rethrowing...",
@@ -621,9 +642,6 @@ void TimeStepperAdaptive::ValidateStep() {
             RecordInterval(OUTCOME_UNCHECKED);
     }
 
-    // The exception counter is only reset once a step has been
-    // accepted, so that the retry budget covers the whole interval
-    // (and not only the stage which failed)
     if (this->stepSucceeded) {
         // Tell the models which keep information for each step which
         // step the kept solution comes from: the second half step,
@@ -637,7 +655,6 @@ void TimeStepperAdaptive::ValidateStep() {
             h->UseStepState(tKeptStart, this->tIntervalEnd);
 
         this->tAccepted = this->tIntervalEnd;
-        this->nExceptions = 0;
     }
 }
 
