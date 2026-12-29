@@ -175,7 +175,8 @@ solution in two different ways (*step doubling*):
 2. Starting again from time :math:`t`, take a single step of length
    :math:`\Delta t`.
 3. The difference between the two solutions at :math:`t+\Delta t` is an
-   estimate of the error of the single step.
+   estimate of the error of the two half steps (which is about half the error
+   of the single step).
 
 This is called a *check*. If the estimated error is within the tolerance for
 every checked unknown, the interval is *accepted* and the simulation continues
@@ -232,9 +233,9 @@ satisfy
 
    \|\delta x\| \le \epsilon_{\rm abs} + \epsilon_{\rm rel}\|x\|,
 
-where :math:`\|\cdot\|` combines all grid points (2-norm), and
-:math:`\epsilon_{\rm abs}` and :math:`\epsilon_{\rm rel}` are the absolute and
-relative tolerances.
+where :math:`\|\cdot\|` combines all grid points (2-norm), :math:`x` is the
+solution after the single step, and :math:`\epsilon_{\rm abs}` and
+:math:`\epsilon_{\rm rel}` are the absolute and relative tolerances.
 
 - The *relative tolerance* :math:`\epsilon_{\rm rel}` sets the accuracy compared
   with the size of the unknown. A smaller value gives shorter time steps, a more
@@ -296,9 +297,10 @@ selected with ``ds.timestep.setAccept()``:
 - ``TimeStepper.ACCEPT_FULL_STEP``: the solution after the single step,
   :math:`x_{\rm full}`.
 
-The time step is controlled by the estimated error of the single step in all
-three cases, so the error of the extrapolated and half-step solutions is usually
-smaller than the tolerance. With ``ACCEPT_HALF_STEPS`` and
+The time step is controlled by the same error estimate in all three cases, so
+the error of each interval is about the tolerance for the half-step solution,
+about twice that for the single step, and usually much smaller for the
+extrapolated solution. With ``ACCEPT_HALF_STEPS`` and
 ``ACCEPT_EXTRAPOLATED``, the equation terms and derived quantities (e.g. runaway
 rates) are recomputed for the solution kept, so the quantities saved under
 ``other`` correspond to it.
