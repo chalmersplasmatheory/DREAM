@@ -366,6 +366,38 @@ def genSettingsRecombination(tMax, dt, solver=Solver.LINEAR_IMPLICIT, reltol=1e-
     return ds
 
 
+def genSettingsHottail(tMax, dt, solver=Solver.LINEAR_IMPLICIT):
+    """
+    Generate settings for the analytic hot-tail generation in a thermal
+    quench, with prescribed temperature and electric field which change
+    already during the first time step.
+    """
+    ds = DREAM.DREAMSettings()
+    ds.radialgrid.setB0(5)
+    ds.radialgrid.setNr(1)
+    ds.radialgrid.setMinorRadius(0.5)
+    ds.radialgrid.setWallRadius(0.5)
+
+    t = np.linspace(0, 1e-3, 1001)
+    ds.eqsys.T_cold.setPrescribedData(10 + 1e3*np.exp(-t/1e-4), times=t)
+    ds.eqsys.E_field.setPrescribedData(1 + 5*(1-np.exp(-t/1e-4)), times=t)
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=5e19)
+    ds.eqsys.f_hot.setInitialProfiles(n0=5e19, T0=1010)
+    ds.eqsys.n_re.setHottail(Runaways.HOTTAIL_MODE_ANALYTIC_ALT_PC)
+
+    ds.hottailgrid.setEnabled(False)
+    ds.runawaygrid.setEnabled(False)
+    ds.solver.setType(solver)
+    ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+    ds.other.include('fluid/gammaHottail', 'fluid/pCritHottail')
+
+    ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+    ds.timestep.setTmax(tMax)
+    ds.timestep.setDt(dt)
+    ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+    return ds
+
+
 BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]
 
 # Cases for the replay test: name and a function generating settings for a
@@ -373,6 +405,10 @@ BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLIN
 # which the first check is rejected, and the solvers to test.
 REPLAY_CASES = [
     ('ion recombination', lambda tMax, dt, solver: genSettingsRecombination(tMax, dt, solver=solver, reltol=1e-6), 1e-5, BOTH_SOLVERS),
+    # (With the linearly implicit solver, the collision time in the hot-tail
+    # distribution lags one step behind, so that the first check cannot meet
+    # the relative tolerance of n_re, which starts from zero)
+    ('analytic hot-tail', genSettingsHottail, 1e-5, [('non-linear', Solver.NONLINEAR)]),
 ]
 
 
