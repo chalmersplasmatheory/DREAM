@@ -104,11 +104,13 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
         ADASRateInterpolator *PRB_interper = adas->GetPRB(Zs[iz]);
         ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
         ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
-        real_t dWi = 0;
         real_t Li = 0;
         real_t Bi = 0;
         for(len_t Z0 = 0; Z0<=Zs[iz]; Z0++){
             len_t indZ = ionHandler->GetIndex(iz,Z0);
+            const real_t ionizationEnergy = Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0);
+            const real_t recombinationEnergy = Z0 > 0 ?
+                Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0-1) : 0;
             for (len_t i = 0; i < NCells; i++){
 
             	if(Zs[iz]==1 && opacity_modes[iz]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){//Ly-opaque deuterium radiation from AMJUEL
@@ -116,7 +118,7 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
 		            // includes both line radiation and ionization potential energy difference
 		            // This term should be strictly larger than only the contribution from the ionization potential energy difference alone, 
 		            // i.e. the ionization rate*ionization energy, which the AMJUEL fit sometimes can give, so we manually enforce this lower limit
-	                Li = std::max(Constants::ec*amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0), amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]));
+	                Li = std::max(ionizationEnergy * amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i]), amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]));
 		            
 		            // The AMJUEL coefficients for recombination radiation do not contain bremsstrahlung,
 		            // but are on the other hand adjusted for repeated excitation/deexcitation and three-body recombination
@@ -127,8 +129,7 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
 		            Bi = 0;
 		            // Binding energy rate term
 		            if(Z0>0){       // Recombination gain
-		            	dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0-1);
-		                Bi -= dWi * amjuel->getRecLyOpaque(Z0, n_cold[i], T_cold[i]);
+		                Bi -= recombinationEnergy * amjuel->getRecLyOpaque(Z0, n_cold[i], T_cold[i]);
 		                
 		                // As the AMJUEL coefficients do not include bremsstrahlung,
 		                // if this is expected to be a part of Li we need to add it explicitly.
@@ -144,14 +145,10 @@ void RadiatedPowerTerm::SetWeights(const real_t *ionScaleFactor, real_t *w) {
 		            Bi = 0;
 		            // Binding energy rate term
 		            if(Z0>0 && includePRB) {     // Recombination gain
-                        // Not needed as dWi was evaluated at the correct Z0 in the
-                        // previous iteration (when the if's are put in this order...)
-		                //dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0-1);
-		                Bi -= dWi * ACD_interper->Eval(Z0, n_cold[i], T_cold[i]);
+		                Bi -= recombinationEnergy * ACD_interper->Eval(Z0, n_cold[i], T_cold[i]);
                     }
 		            if(Z0<Zs[iz]){ // Ionization loss
-		                dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0);
-		                Bi += dWi * SCD_interper->Eval(Z0, n_cold[i], T_cold[i]);
+		                Bi += ionizationEnergy * SCD_interper->Eval(Z0, n_cold[i], T_cold[i]);
 		            }
 
                 }
@@ -209,23 +206,24 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
             ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
             ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
             
-            real_t dWi = 0;
             real_t Li = 0;
             real_t Bi = 0;
             
             for(len_t Z0 = 0; Z0<=Zs[iz]; Z0++){
                 len_t indZ = ionHandler->GetIndex(iz,Z0);
+                const real_t ionizationEnergy = Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0);
+                const real_t recombinationEnergy = Z0 > 0 ?
+                    Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0-1) : 0;
                 if(Zs[iz]==1 && opacity_modes[iz]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){
 		            for (len_t i = 0; i < NCells; i++){
 		            
-		                Li = std::max(Constants::ec*amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0), amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]));
+		                Li = std::max(ionizationEnergy * amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i]), amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]));
 	                    Li += amjuel->getRecRadLyOpaque(Z0, n_cold[i], T_cold[i]);
 				        
 				        Bi = 0;
 				        // Binding energy rate term
 				        if(Z0>0){       // Recombination gain
-				        	dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0-1);
-				            Bi -= dWi * amjuel->getRecLyOpaque(Z0, n_cold[i], T_cold[i]);
+				            Bi -= recombinationEnergy * amjuel->getRecLyOpaque(Z0, n_cold[i], T_cold[i]);
         	                if(includePRB)
 	                            Li+=bremsPrefactor*sqrt(T_cold[i])*Z0*Z0*(1 + bremsRel1*T_cold[i]/Constants::mc2inEV);
 			            }
@@ -243,10 +241,9 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
 		                    Li += PRB_interper->Eval(Z0, n_cold[i], T_cold[i]);
 		                Bi = 0;
 		                if(Z0>0 && includePRB)
-		                    Bi -= dWi * ACD_interper->Eval(Z0, n_cold[i], T_cold[i]);
+		                    Bi -= recombinationEnergy * ACD_interper->Eval(Z0, n_cold[i], T_cold[i]);
 		                if(Z0<Zs[iz]){
-		                    dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0);
-		                    Bi += dWi * SCD_interper->Eval(Z0, n_cold[i], T_cold[i]);
+		                    Bi += ionizationEnergy * SCD_interper->Eval(Z0, n_cold[i], T_cold[i]);
 		                }
 
                         real_t cont = Li+Bi;
@@ -281,17 +278,19 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
             ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
             ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
             
-            real_t dWi = 0;
             real_t dLi = 0;
             real_t dBi = 0;
             
             for(len_t Z0 = 0; Z0<=Zs[iz]; Z0++){
                 len_t indZ = ionHandler->GetIndex(iz,Z0);
+                const real_t ionizationEnergy = Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0);
+                const real_t recombinationEnergy = Z0 > 0 ?
+                    Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0-1) : 0;
                 if(Zs[iz]==1 && opacity_modes[iz]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){
 		            for (len_t i = 0; i < NCells; i++){
 		            
-		            	if (Constants::ec*amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0) > amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]))
-		            	    dLi = Constants::ec*amjuel->getIonizLyOpaque_deriv_n(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0);
+		                if (ionizationEnergy * amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i]) > amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]))
+		                    dLi = ionizationEnergy * amjuel->getIonizLyOpaque_deriv_n(Z0, n_cold[i], T_cold[i]);
 		            	else
     		                dLi = amjuel->getIonizLossLyOpaque_deriv_n(Z0, n_cold[i], T_cold[i]);
 		                
@@ -300,8 +299,7 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
 				        dBi = 0;
 				        // Binding energy rate term
 				        if(Z0>0){       // Recombination gain
-				        	dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0-1);
-				            dBi -= dWi * amjuel->getRecLyOpaque_deriv_n(Z0, n_cold[i], T_cold[i]);
+				            dBi -= recombinationEnergy * amjuel->getRecLyOpaque_deriv_n(Z0, n_cold[i], T_cold[i]);
 			            }
                         
                         real_t cont = n_i[indZ*NCells + i]*(dLi+dBi);
@@ -317,10 +315,9 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
 		                    dLi += PRB_interper->Eval_deriv_n(Z0, n_cold[i], T_cold[i]);
 		                real_t dBi = 0;
 		                if(Z0>0 && includePRB)
-		                    dBi -= dWi * ACD_interper->Eval_deriv_n(Z0, n_cold[i], T_cold[i]);
+		                    dBi -= recombinationEnergy * ACD_interper->Eval_deriv_n(Z0, n_cold[i], T_cold[i]);
 		                if(Z0<Zs[iz]){
-		                    dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0);
-		                    dBi += dWi * SCD_interper->Eval_deriv_n(Z0, n_cold[i], T_cold[i]);
+		                    dBi += ionizationEnergy * SCD_interper->Eval_deriv_n(Z0, n_cold[i], T_cold[i]);
 		                }
 
                         real_t cont = n_i[indZ*NCells + i]*(dLi+dBi);
@@ -342,18 +339,20 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
             ADASRateInterpolator *ACD_interper = adas->GetACD(Zs[iz]);
             ADASRateInterpolator *SCD_interper = adas->GetSCD(Zs[iz]);
             
-            real_t dWi = 0;
             real_t dLi = 0;
             real_t dBi = 0;
             
             for(len_t Z0 = 0; Z0<=Zs[iz]; Z0++){
                 len_t indZ = ionHandler->GetIndex(iz,Z0);
+                const real_t ionizationEnergy = Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0);
+                const real_t recombinationEnergy = Z0 > 0 ?
+                    Constants::ec * nist->GetIonizationEnergy(Zs[iz], Z0-1) : 0;
                 if(Zs[iz]==1 && opacity_modes[iz]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){
 		            for (len_t i = 0; i < NCells; i++){
 		            	
 		            	            
-    	                if (Constants::ec*amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0) > amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]))
-		            	    dLi = Constants::ec*amjuel->getIonizLyOpaque_deriv_T(Z0, n_cold[i], T_cold[i])*nist->GetIonizationEnergy(Zs[iz],Z0);
+		                if (ionizationEnergy * amjuel->getIonizLyOpaque(Z0, n_cold[i], T_cold[i]) > amjuel->getIonizLossLyOpaque(Z0, n_cold[i], T_cold[i]))
+		                    dLi = ionizationEnergy * amjuel->getIonizLyOpaque_deriv_T(Z0, n_cold[i], T_cold[i]);
     	                else
     		                dLi = amjuel->getIonizLossLyOpaque_deriv_T(Z0, n_cold[i], T_cold[i]);
     		            
@@ -362,8 +361,7 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
 				        dBi = 0;
 				        // Binding energy rate term
 				        if(Z0>0){       // Recombination gain
-				            dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0-1);
-				            dBi -= dWi * amjuel->getRecLyOpaque_deriv_T(Z0, n_cold[i], T_cold[i]);
+				            dBi -= recombinationEnergy * amjuel->getRecLyOpaque_deriv_T(Z0, n_cold[i], T_cold[i]);
 				            if(includePRB)
 				                dLi+=0.5*bremsPrefactor/sqrt(T_cold[i])*Z0*Z0*(1 + 3.0*bremsRel1*T_cold[i]/Constants::mc2inEV);				            
 			            }
@@ -381,10 +379,9 @@ void RadiatedPowerTerm::SetDiffWeights(len_t derivId, len_t, const real_t *ionSc
 		                    dLi += PRB_interper->Eval_deriv_T(Z0, n_cold[i], T_cold[i]);
 		                real_t dBi = 0;
 		                if(Z0>0 && includePRB)
-		                    dBi -= dWi * ACD_interper->Eval_deriv_T(Z0, n_cold[i], T_cold[i]);
+		                    dBi -= recombinationEnergy * ACD_interper->Eval_deriv_T(Z0, n_cold[i], T_cold[i]);
 		                if(Z0<Zs[iz]){
-		                    dWi = Constants::ec * nist->GetIonizationEnergy(Zs[iz],Z0);
-		                    dBi += dWi * SCD_interper->Eval_deriv_T(Z0, n_cold[i], T_cold[i]);
+		                    dBi += ionizationEnergy * SCD_interper->Eval_deriv_T(Z0, n_cold[i], T_cold[i]);
 		                }
                         
                         real_t cont = n_i[indZ*NCells + i]*(dLi+dBi);
