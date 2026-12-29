@@ -124,7 +124,7 @@ efield = E_initial*np.ones((len(times), len(radius)))
 ds.eqsys.E_field.setPrescribedData(efield=efield, times=times, radius=radius)
 
 # Set runaway generation rates
-ds.eqsys.n_re.setCompton(RE.COMPTON_RATE_ITER_DMS_FLUID)
+ds.eqsys.n_re.setCompton(RE.COMPTON_RATE_ITER_DMS)
 ds.eqsys.n_re.setAvalanche(RE.AVALANCHE_MODE_FLUID_HESSLOW)
 ds.eqsys.n_re.setEceff(RE.COLLQTY_ECEFF_MODE_CYLINDRICAL)
 
@@ -182,7 +182,7 @@ ds.eqsys.E_field.setPrescribedData(efield=efield, radius=radialgrid)
 
 # Save settings to HDF5 file
 ds.save('init_settings_nNe'+str(n_Z)+'nD_inj'+str(n_D_inj)+filename_ending+'.h5')
-runiface(ds, 'output_init_nNe'+str(n_Z)+'nD_inj'+str(n_D_inj)+filename_ending+'.h5', quiet=False)
+runiface(ds, 'output_init_current_nNe'+str(n_Z)+'nD_inj'+str(n_D_inj)+filename_ending+'.h5', quiet=False)
 
 
 #################
@@ -237,6 +237,8 @@ ds4.timestep.setTmax(tMaxTest)
 #ds4.timestep.setTmax(Tmax_PostTQ)
 ds4.timestep.setCheckInterval(1)
 ds4.timestep.setRelativeTolerance(1e-1)
+# n_re grows from zero, so it also needs an absolute tolerance
+ds4.timestep.tolerance.set('n_re', abstol=1e10, reltol=1e-1)
 ds4.timestep.setVerbose(False)
 ds4.timestep.setDt(1e-8)
 
