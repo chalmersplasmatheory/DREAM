@@ -42,7 +42,7 @@ namespace DREAM {
         static real_t PcFunc_df(real_t p, void *par);
         static void PcFunc_fdf(real_t p, void *par, real_t *f, real_t *df);
 
-        real_t evaluateCriticalMomentum(len_t ir, real_t &f, real_t &dfdp);
+        real_t evaluateCriticalMomentum(len_t ir, real_t &f, real_t &dfdp, bool atStart=false);
         real_t evaluatePartialCriticalMomentum(len_t ir, len_t derivId);
         void Deallocate();
     public:
