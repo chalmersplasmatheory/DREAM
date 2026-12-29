@@ -93,7 +93,10 @@ namespace {
                 // from already balanced equations into much smaller ones.
                 // Only change the next preconditioner RHS. Both acceptance
                 // tests below still use the full, unmodified residual v.
-                const bool cleanup = info.iterations >= maxIterations - cleanupPasses;
+                // After a norm-only rejection, allow one unfiltered group
+                // of passes, then resume cleanup for the final group.
+                const bool cleanup = info.iterations >= maxIterations - cleanupPasses &&
+                    (info.iterations < maxIterations || info.iterations >= maxIterations + cleanupPasses);
                 r[i] = cleanup && std::abs(v) <= 8 * std::numeric_limits<double>::epsilon() * d ? 0 : v;
                 if (d > 0)
                     eta = std::max(eta, std::abs(v) / d);
@@ -373,7 +376,8 @@ namespace {
 
         Vector r(a.rhs, a.rhs + a.n), dx(a.n), y(fluid.size());
         x.assign(a.n, 0);
-        for (int k = 1; k <= maxIterations; k++) {
+        int budget = maxIterations;
+        for (int k = 1; k <= budget; k++) {
             result.iterations = k;
             // Symmetric block Gauss-Seidel on [K B; C D]. Retain both
             // directions of feedback without forming C K^{-1} B.
@@ -417,6 +421,10 @@ namespace {
                 result.status = Status::CONVERGED;
                 return result;
             }
+            // Only retry if the componentwise test already passed. A row
+            // cleaned relative to its local scale can still dominate ||r||.
+            if (k == maxIterations && result.backwardError <= backwardTolerance)
+                budget += 2 * cleanupPasses;
         }
         result.status = Status::ITERATION_LIMIT;
         return result;
