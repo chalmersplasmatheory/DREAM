@@ -248,8 +248,10 @@ void SPIHandler::AllocateQuantities(){
     rCld = new real_t[nShard];
     depositionRate = new real_t[nr];
     depositionProfilesAllShards = new real_t[nr*nShard];
+    depositionProfilesWidthDerivative = new real_t[nr*nShard];
     heatAbsorbtionRate = new real_t[nr];
     heatAbsorbtionProfilesAllShards = new real_t[nr*nShard];
+    heatAbsorbtionProfilesWidthDerivative = new real_t[nr*nShard];
     rCoordPPrevious = new real_t[nShard];
     thetaCoordPPrevious = new real_t[nShard];
     phiCoordPPrevious = new real_t[nShard];
@@ -284,6 +286,9 @@ void SPIHandler::AllocateQuantities(){
 	for (len_t ip = 0; ip < nShard; ip++) {
 		nbrShiftGridCell[ip] = 0;
 		shift_store[ip] = 0;
+		// All heat flowing into the cloud is absorbed, unless the
+		// analytical drift model gives the fraction absorbed by the plasmoid
+		plasmoidAbsorbtionFactor[ip] = 1;
 	}
 }
 
@@ -295,8 +300,10 @@ void SPIHandler::DeallocateQuantities(){
     delete [] rCld;
     delete [] depositionRate;
     delete [] depositionProfilesAllShards;
+    delete [] depositionProfilesWidthDerivative;
     delete [] heatAbsorbtionRate;
     delete [] heatAbsorbtionProfilesAllShards;
+    delete [] heatAbsorbtionProfilesWidthDerivative;
     delete [] rCoordPPrevious;
     delete [] thetaCoordPPrevious;
     delete [] phiCoordPPrevious;
@@ -630,7 +637,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         CalculateTimeAveragedDeltaSourceLocal(depositionProfilesAllShards);
         
     }else if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_GAUSSIAN){
-        CalculateGaussianSourceLocal(depositionProfilesAllShards);
+        CalculateGaussianSourceLocal(depositionProfilesAllShards, depositionProfilesWidthDerivative);
 
     }else if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_NEGLECT){
         for(len_t ir=0;ir<nr;ir++)
@@ -702,25 +709,13 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
 			   }
             }
         }
-        // Shift the deposition profile
+        // Shift the deposition profile (and its derivative with respect to
+        // the cloud radius, which is used in the jacobian)
         for(len_t ip=0;ip<nShard;ip++){
-            if(nbrShiftGridCell[ip]<0){
-                for(len_t ir=0;ir<nr;ir++){
-                    if(ir>=nr+nbrShiftGridCell[ip])
-                        depositionProfilesAllShards[ir*nShard+ip]=0;
-                    else
-                        // recall that nbrShiftGridCell is now negative here, 
-                        // so the point that we move inwards, with index ir-nbrShiftGridCell, is really outside the point with index ir
-                        depositionProfilesAllShards[ir*nShard+ip]=rGrid->GetVpVol((int_t)ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*depositionProfilesAllShards[((int_t)ir-nbrShiftGridCell[ip])*nShard+ip];
-                }
-            }else if(nbrShiftGridCell[ip]>0){
-                for(int_t ir=nr-1;ir>=0;ir--){// Use ant int as a loop index so that the loop can be terminated by ir becoming <0
-                    if(ir<nbrShiftGridCell[ip])
-                        depositionProfilesAllShards[ir*nShard+ip]=0;
-                    else
-                        depositionProfilesAllShards[ir*nShard+ip]=rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*depositionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                }
-            }
+            ShiftProfile(ip, depositionProfilesAllShards);
+            if(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_GAUSSIAN &&
+               spi_cloud_radius_mode==OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_SELFCONSISTENT)
+                ShiftProfile(ip, depositionProfilesWidthDerivative);
         }
     }else if(spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_NEGLECT){
         for(len_t ip=0;ip<nShard;ip++){
@@ -734,7 +729,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
     }else if(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN){
-        CalculateGaussianSourceLocal(heatAbsorbtionProfilesAllShards);
+        CalculateGaussianSourceLocal(heatAbsorbtionProfilesAllShards, heatAbsorbtionProfilesWidthDerivative);
         CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
     }else if(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_NEGLECT){
@@ -786,14 +781,25 @@ real_t SPIHandler::CalculateBFieldDampingJOREK(len_t ir){
 }
 
 /**
- * Calculate deposition corresponding to the ablation, with a density conserving discretisation
+ * Yp^(9/5), proportional to the volume of a shard (rp^3), which is zero for
+ * an exhausted shard (Yp <= 0): Yp may become negative in the time step in
+ * which the shard is exhausted.
+ */
+real_t SPIHandler::ShardVolumeFactor(real_t Y){
+    return (Y>0) ? pow(Y,9.0/5.0) : 0;
+}
+
+/**
+ * Calculate deposition corresponding to the ablation, with a density conserving discretisation.
+ * The material deposited in a time step is the change of the shard volumes, so an exhausted
+ * shard deposits what was left of it.
  */
 real_t *SPIHandler::CalculateDepositionRate(real_t *SPIMolarFraction){
     for(len_t ir=0;ir<nr;ir++){
         depositionRate[ir]=0;
         for(len_t ip=0;ip<nShard;ip++){
             if(YpPrevious[ip]>0 && irp[ip]<nr){
-                depositionRate[ir]+=-SPIMolarFraction[ip]*4.0*M_PI*(Yp[ip]/abs(Yp[ip])*pow(abs(Yp[ip]),9.0/5.0)-pow(YpPrevious[ip],9.0/5.0))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip];
+                depositionRate[ir]+=-SPIMolarFraction[ip]*4.0*M_PI*(ShardVolumeFactor(Yp[ip])-ShardVolumeFactor(YpPrevious[ip]))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip];
             }
         }
     }
@@ -816,10 +822,10 @@ void SPIHandler::CalculateAdiabaticHeatAbsorbtionRateMaxwellian(){
                 // NOTE: only strictly valid for delta function kernel (assumes deposition only on one side of r=0)
                 if(nbrShiftGridCell[ip]<0){
                     if(ir<nr+nbrShiftGridCell[ip])
-                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol((int_t)ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[((int_t)ir-nbrShiftGridCell[ip])*nShard+ip];
+                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol((int_t)ir-nbrShiftGridCell[ip])*rGrid->GetDr((int_t)ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[((int_t)ir-nbrShiftGridCell[ip])*nShard+ip];
                 }else if(nbrShiftGridCell[ip]>=0){
                     if((int_t)ir>=nbrShiftGridCell[ip])
-                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                        heatAbsorbtionRate[ir]+=heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*heatAbsorbtionPrefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                 }     
             }
         }
@@ -840,47 +846,51 @@ void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDelta
 
         if(irp[ip] < nr){
             // Find out if the shard has passed its turning point (where the radial coordinate goes from decreasing to increasing)
-            // If so, we split the averaging in two steps, before and after the turning point (where the analythical expression used for the averaging breaks down)
+            // If so, we split the averaging in two segments, before and after the turning point (where the analythical expression used for the averaging breaks down)
             // We determine wether the turning point has been passed by checking if there is a sign change of the 
             // projection of the direction vector for the shard motion on the gradient of the radial coordinate before and after the time step
-            nSplit=1;
-            iSplit=0;
-            turningPointPassed=false;
             rGrid->GetGradRCartesian(gradRCartesian,rCoordPNext[ip],thetaCoordPNext[ip],phiCoordPNext[ip]);
             rGrid->GetGradRCartesian(gradRCartesianPrevious,rCoordPPrevious[ip],thetaCoordPPrevious[ip],phiCoordPPrevious[ip]);
-            turningPointPassed=((gradRCartesian[0]*(xp[3*ip]-xpPrevious[3*ip])+
+            bool turningPointPassed=((gradRCartesian[0]*(xp[3*ip]-xpPrevious[3*ip])+
                 gradRCartesian[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                 gradRCartesian[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])) *
                 (gradRCartesianPrevious[0]*(xp[3*ip]-xpPrevious[3*ip])+
                 gradRCartesianPrevious[1]*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                 gradRCartesianPrevious[2]*(xp[3*ip+2]-xpPrevious[3*ip+2])))<0;
 
-            while(iSplit<nSplit){
-                if(turningPointPassed){
-                    if(iSplit==1){
-                        nSplit=2;
-                        rCoordPClosestApproach=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
-                        rSourceMax=max(rCoordPPrevious[ip],rCoordPClosestApproach); 
-                        rSourceMin=min(rCoordPPrevious[ip],rCoordPClosestApproach);
-                    }else{
-                        rSourceMax=max(rCoordPClosestApproach,rCoordPNext[ip]); 
-                        rSourceMin=min(rCoordPClosestApproach,rCoordPNext[ip]);
+            // Radial intervals passed by the shard during the time step
+            real_t rSourceMin[2], rSourceMax[2];
+            len_t nSplit=1;
+            if(turningPointPassed){
+                real_t rCoordPClosestApproach=rGrid->FindClosestApproach(xp[3*ip],xp[3*ip+1],xp[3*ip+2],xpPrevious[3*ip],xpPrevious[3*ip+1],xpPrevious[3*ip+2]);
+                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPClosestApproach);
+                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPClosestApproach);
+                rSourceMin[1]=min(rCoordPClosestApproach,rCoordPNext[ip]);
+                rSourceMax[1]=max(rCoordPClosestApproach,rCoordPNext[ip]);
+                nSplit=2;
+            }else{
+                rSourceMin[0]=min(rCoordPPrevious[ip],rCoordPNext[ip]);
+                rSourceMax[0]=max(rCoordPPrevious[ip],rCoordPNext[ip]);
+            }
+
+            // Each segment contributes in proportion to its length, so that
+            // the profile is normalised over the whole path
+            real_t pathLength=0;
+            for(len_t iSplit=0;iSplit<nSplit;iSplit++)
+                pathLength+=rSourceMax[iSplit]-rSourceMin[iSplit];
+
+            if(pathLength>0){
+                for(len_t iSplit=0;iSplit<nSplit;iSplit++){
+                    for(len_t ir=0;ir<nr;ir++){
+                        if(!(rGrid->GetR_f(ir)>rSourceMax[iSplit] || rGrid->GetR_f(ir+1)<rSourceMin[iSplit])){
+                            timeAveragedDeltaSource[ir*nShard+ip]+=1.0/(rGrid->GetVpVol(ir)*VpVolNormFactor*pathLength)*
+                                                                 (min(rGrid->GetR_f(ir+1),rSourceMax[iSplit])-max(rGrid->GetR_f(ir),rSourceMin[iSplit]))/rGrid->GetDr(ir);
+                        }
                     }
-                }else{
-                    rSourceMax=max(rCoordPPrevious[ip],rCoordPNext[ip]); 
-                    rSourceMin=min(rCoordPPrevious[ip],rCoordPNext[ip]);
                 }
-		        if(rSourceMax!=rSourceMin){
-                	for(len_t ir=0;ir<nr;ir++){
-      
-                    	if(!(rGrid->GetR_f(ir)>rSourceMax || rGrid->GetR_f(ir+1)<rSourceMin)){
-		                    timeAveragedDeltaSource[ir*nShard+ip]+=1.0/(rGrid->GetVpVol(ir)*VpVolNormFactor*(rSourceMax-rSourceMin))*
-		                                                         (min(rGrid->GetR_f(ir+1),rSourceMax)-max(rGrid->GetR_f(ir),rSourceMin))/rGrid->GetDr(ir); 
-                                              
-		                }
-		            }
-                }
-                iSplit++;
+            }else{
+                // No radial motion: the whole time step in the cell of the shard
+                timeAveragedDeltaSource[irp[ip]*nShard+ip]=1.0/(rGrid->GetVpVol(irp[ip])*VpVolNormFactor*rGrid->GetDr(irp[ip]));
             }
         }
     }
@@ -889,17 +899,44 @@ void SPIHandler::CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDelta
 /**
  * Calculates a gaussian deposition profile with 1/e length scale equal to the shards' cloud radii
  * NOTE: not time averaged, so be careful with using time steps long enough to allow the shards 
- * to travel lengths comparable to the cloud radius! Also, this profile is gaussian in the radial coordinate,
+ * to travel lengths comparable to the cloud radius! The fraction of the gaussian in each radial cell
+ * is divided by the volume of the cell. Also, this profile is gaussian in the radial coordinate,
  * not a 2D-gaussian in the poloidal plane!
  */
-void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
+void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative){
+    // The derivative with respect to the cloud radius is only needed in the
+    // jacobian with a self-consistent cloud radius
+    if(spi_cloud_radius_mode!=OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_SELFCONSISTENT)
+        widthDerivative=nullptr;
+    // Derivative of erf((x-rc)/w)/2 with respect to the width w
+    auto dErfdw = [](real_t x, real_t rc, real_t w) -> real_t {
+        const real_t u=(x-rc)/w;
+        return -u*exp(-u*u)/(sqrt(M_PI)*w);
+    };
     for(len_t ip=0;ip<nShard;ip++){
+        const real_t rc=rCoordPNext[ip];
         for(len_t ir=0;ir<nr;ir++){
-            gaussianSource[ir*nShard+ip]=((erf((rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip])-erf((rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip]))/2+
-                                          (erf((-rGrid->GetR_f(ir+1)-rCoordPNext[ip])/rCld[ip])-erf((-rGrid->GetR_f(ir)-rCoordPNext[ip])/rCld[ip]))/2)/  //contribution on the "other" side of the magnetic axis
-                                         (2*M_PI*M_PI*VpVolNormFactor*(rGrid->GetR_f(ir+1)*rGrid->GetR_f(ir+1)-rGrid->GetR_f(ir)*rGrid->GetR_f(ir)));
+            const real_t a=rGrid->GetR_f(ir), b=rGrid->GetR_f(ir+1);
+            const real_t V=rGrid->GetVpVol(ir)*VpVolNormFactor*rGrid->GetDr(ir);
+            gaussianSource[ir*nShard+ip]=((erf((b-rc)/rCld[ip])-erf((a-rc)/rCld[ip]))/2+
+                                          (erf((-a-rc)/rCld[ip])-erf((-b-rc)/rCld[ip]))/2)/V;  //second term: contribution on the "other" side of the magnetic axis
+            if(widthDerivative!=nullptr)
+                widthDerivative[ir*nShard+ip]=(dErfdw(b,rc,rCld[ip])-dErfdw(a,rc,rCld[ip])+
+                                               dErfdw(-a,rc,rCld[ip])-dErfdw(-b,rc,rCld[ip]))/V;
         }
     }
+}
+
+/**
+ * Derivative of the cloud radius of shard ip with respect to Yp (zero
+ * unless the cloud radius is self-consistent). For r_cld = 10 |Yp|^(3/5)
+ * this is (3/5) r_cld/Yp for either sign of Yp (Yp < 0 in the time step
+ * in which the shard is exhausted).
+ */
+real_t SPIHandler::CloudRadiusDerivative(len_t ip){
+    if(spi_cloud_radius_mode!=OptionConstants::EQTERM_SPI_CLOUD_RADIUS_MODE_SELFCONSISTENT || Yp[ip]==0)
+        return 0;
+    return 3.0/5.0*rCld[ip]/Yp[ip];
 }
 
 /**
@@ -909,7 +946,8 @@ void SPIHandler::CalculateGaussianSourceLocal(real_t *gaussianSource){
 void SPIHandler::CalculateIrp(){
     for(len_t ip=0;ip<nShard;ip++){
         for(len_t ir=0; ir<nr;ir++){
-            if(rCoordPNext[ip]<rGrid->GetR_f(ir+1) && rCoordPNext[ip]>rGrid->GetR_f(ir)){
+            // A shard on a cell face belongs to the outer cell (on the axis, to the innermost)
+            if(rCoordPNext[ip]<rGrid->GetR_f(ir+1) && rCoordPNext[ip]>=rGrid->GetR_f(ir)){
                 irp[ip]=ir;
                 break;
             }
@@ -926,10 +964,36 @@ void SPIHandler::CalculateIrp(){
 */
 int_t SPIHandler::CalculateDriftIrp(len_t ip, real_t radius) {
     for(len_t ir=0; ir<nr;ir++)
-        if ((std::abs(radius) < rGrid->GetR_f(ir+1)) && (std::abs(radius) > rGrid->GetR_f(ir)))
+        if ((std::abs(radius) < rGrid->GetR_f(ir+1)) && (std::abs(radius) >= rGrid->GetR_f(ir)))
             return (int_t)ir - (int_t)this->irp[ip];
 
     return nr;
+}
+
+/**
+ * Shift the deposition profile of shard ip in profiles (stored as
+ * profiles[ir*nShard+ip], per unit volume) by nbrShiftGridCell grid cells,
+ * conserving the total, except for what is shifted out of the plasma or,
+ * inwards, past the magnetic axis.
+ */
+void SPIHandler::ShiftProfile(len_t ip, real_t *profiles){
+    if(nbrShiftGridCell[ip]<0){
+        for(len_t ir=0;ir<nr;ir++){
+            if(ir>=nr+nbrShiftGridCell[ip])
+                profiles[ir*nShard+ip]=0;
+            else
+                // recall that nbrShiftGridCell is now negative here, 
+                // so the point that we move inwards, with index ir-nbrShiftGridCell, is really outside the point with index ir
+                profiles[ir*nShard+ip]=rGrid->GetVpVol((int_t)ir-nbrShiftGridCell[ip])*rGrid->GetDr((int_t)ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*profiles[((int_t)ir-nbrShiftGridCell[ip])*nShard+ip];
+        }
+    }else if(nbrShiftGridCell[ip]>0){
+        for(int_t ir=nr-1;ir>=0;ir--){// Use ant int as a loop index so that the loop can be terminated by ir becoming <0
+            if(ir<nbrShiftGridCell[ip])
+                profiles[ir*nShard+ip]=0;
+            else
+                profiles[ir*nShard+ip]=rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*profiles[(ir-nbrShiftGridCell[ip])*nShard+ip];
+        }
+    }
 }
 
 /**
@@ -1047,18 +1111,19 @@ bool SPIHandler::setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scal
  * scaleFactor: Used to move terms between LHS and RHS
  */
 bool SPIHandler::setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor){
+    // The ablation rate is proportional to qtot^(1/3) with qtot = qcold + qhot/4
     bool jacIsSet=false;
     if(derivId==id_Tcold){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){        		
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*3.0/2.0*(qtot[irp[ip]]-qhot[irp[ip]])/Tcold[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*3.0/2.0*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/Tcold[irp[ip]]);
                 jacIsSet=true;
             }
         }
     }else if(derivId==id_ncold){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*(qtot[irp[ip]]-qhot[irp[ip]])/ncold[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]*(qtot[irp[ip]]-qhot[irp[ip]]/4.0)/ncold[irp[ip]]);
                 jacIsSet=true;
             }
         }
@@ -1072,7 +1137,7 @@ bool SPIHandler::setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real
     }else if(derivId==id_qhot){
         for(len_t ip=0;ip<nShard;ip++){
             if(irp[ip]<nr){
-                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]);
+                jac->SetElement(ip,irp[ip], scaleFactor*1.0/3.0*Ypdot[ip]/qtot[irp[ip]]/4.0);
                 jacIsSet=true;
             }
         }
@@ -1110,7 +1175,15 @@ bool SPIHandler::setJacobianDepositionRateDensCons(FVM::Matrix *jac,len_t derivI
         for(len_t ir=0;ir<nr;ir++){
             for(len_t ip=0;ip<nShard;ip++){
                 if(YpPrevious[ip]>0){
-                    jac->SetElement(ir+rOffset,ip,-scaleFactor[ir]*SPIMolarFraction[ip]*12.0/5.0*M_PI*pow(abs(Yp[ip]),4.0/5.0)/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip]);
+                    // (an exhausted shard, Yp <= 0, has no volume left)
+                    real_t d=(Yp[ip]>0) ? -scaleFactor[ir]*SPIMolarFraction[ip]*12.0/5.0*M_PI*pow(Yp[ip],4.0/5.0)/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*depositionProfilesAllShards[ir*nShard+ip] : 0;
+                    // With a self-consistent cloud radius, the gaussian profile
+                    // depends on Yp through its width
+                    const real_t drCld=(spi_deposition_mode==OptionConstants::EQTERM_SPI_DEPOSITION_MODE_LOCAL_GAUSSIAN) ? CloudRadiusDerivative(ip) : 0;
+                    if(drCld!=0)
+                        d+=-scaleFactor[ir]*SPIMolarFraction[ip]*4.0*M_PI*(ShardVolumeFactor(Yp[ip])-ShardVolumeFactor(YpPrevious[ip]))/3.0/pelletMolarVolume[ip]*Constants::N_Avogadro/dt*
+                            depositionProfilesWidthDerivative[ir*nShard+ip]*drCld;
+                    jac->SetElement(ir+rOffset,ip,d);
                     jacIsSet=true;
                 }
             }
@@ -1134,14 +1207,24 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
             for(len_t ir=0;ir<nr;ir++){
                 for(len_t ip=0;ip<nShard;ip++){
                     if(YpPrevious[ip]>0 && irp[ip]<nr){
-                        real_t prefactor = -scaleFactor*6.0/5.0/Yp[ip]*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);
-                        real_t jacEl = prefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
+                        real_t prefactor = -scaleFactor*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);
+                        // Derivative of the heat flux into the cloud (proportional
+                        // to rCld^2), and, with the gaussian kernel, of the profile
+                        // through its width
+                        const real_t drCld=(spi_heat_absorbtion_mode==OptionConstants::EQTERM_SPI_HEAT_ABSORBTION_MODE_LOCAL_FLUID_NGS_GAUSSIAN) ? CloudRadiusDerivative(ip) : 0;
+                        auto dProfile = [&](len_t j) -> real_t {
+                            real_t d=6.0/5.0/Yp[ip]*heatAbsorbtionProfilesAllShards[j*nShard+ip];
+                            if(drCld!=0)
+                                d+=heatAbsorbtionProfilesWidthDerivative[j*nShard+ip]*drCld;
+                            return d;
+                        };
+                        real_t jacEl = prefactor*dProfile(ir);
                         
                         // Account for shifted re-deposition
                         if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                        else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
-                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*dProfile(ir-nbrShiftGridCell[ip]);
+                        else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
+                            jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*dProfile(ir-nbrShiftGridCell[ip]);
                     
                         jac->SetElement(ir,ip,jacEl);
                         jacIsSet=true;
@@ -1152,15 +1235,15 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
     }else if(derivId==id_Tcold){
         for(len_t ir=0;ir<nr;ir++){
             for(len_t ip=0;ip<nShard;ip++){
-                if(irp[ip]<nr){
+                if(YpPrevious[ip]>0 && irp[ip]<nr){
                     real_t prefactor = -scaleFactor*3.0/2.0*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*ncold[irp[ip]]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec/exp(1.8);
                     real_t jacEl = prefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
                         
                     // Account for shifted re-deposition
                     if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
+                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                 
                     jac->SetElement(ir,irp[ip],jacEl);
                     jacIsSet=true;
@@ -1170,15 +1253,15 @@ bool SPIHandler::setJacobianAdiabaticHeatAbsorbtionRateMaxwellian(FVM::Matrix *j
     }else if(derivId==id_ncold){
         for(len_t ir=0;ir<nr;ir++){
             for(len_t ip=0;ip<nShard;ip++){
-                if(irp[ip]<nr){
+                if(YpPrevious[ip]>0 && irp[ip]<nr){
                     real_t prefactor = -scaleFactor*plasmoidAbsorbtionFactor[ip]*M_PI*rCld[ip]*rCld[ip]*sqrt(8.0*Constants::ec*Tcold[irp[ip]]/(M_PI*Constants::me))*Constants::ec*Tcold[irp[ip]]/exp(1.8);
                     real_t jacEl = prefactor*heatAbsorbtionProfilesAllShards[ir*nShard+ip];
                         
                     // Account for shifted re-deposition
                     if(nbrShiftGridCell[ip]<0 && ir<nr+nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
-                    else if(nbrShiftGridCell[ip]>0 && ir>=(len_t)nbrShiftGridCell[ip])
-                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])/rGrid->GetVpVol(ir)*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
+                    else if(nbrShiftGridCell[ip]>=0 && (int_t)ir>=nbrShiftGridCell[ip])
+                        jacEl+=-heatReDepositionFactorDrift[ip]*rGrid->GetVpVol(ir-nbrShiftGridCell[ip])*rGrid->GetDr(ir-nbrShiftGridCell[ip])/(rGrid->GetVpVol(ir)*rGrid->GetDr(ir))*prefactor*heatAbsorbtionProfilesAllShards[(ir-nbrShiftGridCell[ip])*nShard+ip];
                 
                     jac->SetElement(ir,irp[ip],jacEl);
                     jacIsSet=true;

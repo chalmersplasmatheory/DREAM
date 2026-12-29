@@ -43,10 +43,6 @@ namespace DREAM{
 
         real_t *gradRCartesian=nullptr;
         real_t *gradRCartesianPrevious=nullptr;
-        real_t rCoordPClosestApproach;
-        len_t nSplit=1;
-        len_t iSplit=0;
-        bool turningPointPassed;
 
         len_t id_ncold;
         len_t id_ni;
@@ -79,6 +75,10 @@ namespace DREAM{
         real_t *depositionRate=nullptr;
         real_t *depositionProfilesAllShards=nullptr;
         real_t *heatAbsorbtionProfilesAllShards=nullptr;
+        // Derivatives of the gaussian deposition and heat absorption profiles
+        // with respect to the cloud radius (with a self-consistent cloud radius)
+        real_t *depositionProfilesWidthDerivative=nullptr;
+        real_t *heatAbsorbtionProfilesWidthDerivative=nullptr;
         real_t *heatAbsorbtionRate=nullptr;
         real_t *rCoordPPrevious=nullptr;
         real_t *thetaCoordPPrevious=nullptr;
@@ -139,10 +139,11 @@ namespace DREAM{
         real_t CalculateBFieldDampingJOREK(len_t ir);
         void CalculateAdiabaticHeatAbsorbtionRateMaxwellian();
 
-        real_t rSourceMax; 
-        real_t rSourceMin;
         void CalculateTimeAveragedDeltaSourceLocal(real_t *timeAveragedDeltaSource);
-        void CalculateGaussianSourceLocal(real_t *gaussianSource);
+        void CalculateGaussianSourceLocal(real_t *gaussianSource, real_t *widthDerivative);
+        real_t CloudRadiusDerivative(len_t ip);
+        real_t ShardVolumeFactor(real_t Y);
+        void ShiftProfile(len_t ip, real_t *profiles);
         real_t CalculateRDotDepositionLocal(len_t ir);
 
         void CalculateIrp();

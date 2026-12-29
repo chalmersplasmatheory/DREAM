@@ -79,7 +79,10 @@ The available deposition modes are
 |                                          | finite equilibration time in the sense that the ablated material |
 |                                          | does not immediately affect the background plasma at its own     | 
 |                                          | location, which weakens the feedback effect between the ablation |
-|                                          | and the resulting cooling                                        |   
+|                                          | and the resulting cooling. The fraction                          |
+|                                          | ``heatReDepositionFactorDrift`` (1 by default) of the heat       |
+|                                          | absorbed by the clouds (see :ref:`ds-eqsys-spi-heatabsorbtion`)  |
+|                                          | is returned to the plasma together with the material             |
 +------------------------------------------+------------------------------------------------------------------+ 
 | ``DEPOSITION_MODE_LOCAL_GAUSSIAN``       | Gaussian deposition kernel in the radial coordinate, with        | 
 |                                          | 1/e-length scale equal to the radius of the neutral cloud.       |
