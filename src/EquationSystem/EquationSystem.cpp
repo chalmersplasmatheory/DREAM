@@ -278,6 +278,8 @@ void EquationSystem::Solve() {
 
         this->fluidGrid->Rebuild(tNext);
 
+        // Set when a step has been completed without exceptions
+        bool stepAccepted = false, stepSaved = false;
         try {
             istep++;
             solver->Solve(tNext, dt);
@@ -288,26 +290,40 @@ void EquationSystem::Solve() {
             // time step)
             this->postProcessor->Process(tNext);
 
-            if (timestepper->IsSaveStep()) {
-                this->TimestepFinished();
-
-                // true = Really save the step (if it's false, we just
-                // indicate that we have taken another timestep). This
-                // should only be true for time steps which we want to
-                // push to the output file.
-                unknowns.SaveStep(tNext, true);
-                this->times.push_back(tNext);
-
-                otherQuantityHandler->StoreAll(tNext);
-            } else
+            stepSaved = timestepper->IsSaveStep();
+            if (stepSaved)
+                this->SaveTimestep(tNext);
+            else
+                // false = Only indicate that we have taken another
+                // time step, without pushing it to the output file
                 unknowns.SaveStep(tNext, false);
 
             timestepper->PrintProgress();
+
+            stepAccepted = timestepper->IsStepAccepted();
         } catch (DREAM::QuitException& ex) {
             // Rethrow quit exception
             throw ex;
         } catch (FVM::FVMException& ex) {
             timestepper->HandleException(ex);
+        }
+
+        // Stop if a termination condition from the settings, or the
+        // Python termination function, says so. This is checked after
+        // saving, since the Python function reads the saved solutions,
+        // and outside the 'try' block, so that an error in the checks
+        // is not handled as a failed time step.
+        if (stepAccepted && (
+                timestepper->IsTerminateConditionMet(tNext) ||
+                timestepper->PythonIsTerminate()
+            )) {
+            // Always save the final step to the output
+            if (!stepSaved) {
+                unknowns.RollbackSaveStep();
+                this->SaveTimestep(tNext);
+            }
+
+            break;
         }
     }
 
@@ -334,6 +350,21 @@ void EquationSystem::Solve() {
 void EquationSystem::TimestepFinished() {
     for (auto f : this->callbacks_timestepFinished)
         (*f)(this->simulation);
+}
+
+/**
+ * Save the current solution as a time step in the output.
+ *
+ * t: Time of the time step to save.
+ */
+void EquationSystem::SaveTimestep(const real_t t) {
+    this->TimestepFinished();
+
+    // true = Really save the step, i.e. push it to the output file
+    unknowns.SaveStep(t, true);
+    this->times.push_back(t);
+
+    otherQuantityHandler->StoreAll(t);
 }
 
 /**

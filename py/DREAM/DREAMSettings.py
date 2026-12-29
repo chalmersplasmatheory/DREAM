@@ -24,7 +24,7 @@ from .Settings.Atomics import Atomics
 class DREAMSettings:
     
 
-    def __init__(self, filename=None, path="", chain=True, keepignore=False):
+    def __init__(self, filename=None, path="", chain=True, keepignore=False, keepterminate=False):
         """
         Construct a new DREAMSettings object. If 'filename' is given,
         the object is read from the (HDF5) file with that name.
@@ -38,6 +38,11 @@ class DREAMSettings:
                                 as input (i.e. calls :py:method:`fromOutput`).
         :param bool keepignore: If ``True``, keeps the list of unknown quantities to ignore
                                 when initializing from a previous simulation (and ``chain=True``).
+        :param bool keepterminate: If ``True``, keeps the termination conditions and the
+                                Python termination function of the time stepper when
+                                initializing from a previous simulation (and ``chain=True``).
+                                By default they are removed, since the previous simulation
+                                usually stopped because a condition was met.
         """
 
         # Defaults
@@ -78,6 +83,8 @@ class DREAMSettings:
 
                         if not keepignore:
                             self.clearIgnore()
+                        if not keepterminate:
+                            self._dropTermination()
             elif type(filename) == DREAMSettings:
                 self.fromdict(filename.todict(verify=False))
 
@@ -87,6 +94,8 @@ class DREAMSettings:
 
                     if not keepignore:
                         self.clearIgnore()
+                    if not keepterminate:
+                        self._dropTermination()
 
     
     def __contains__(self, item):
@@ -157,6 +166,28 @@ class DREAMSettings:
         if len(missing) > 0:
             for s in missing:
                 print("WARNING: Setting '{}' not specified in '{}'.".format(s, filename))
+
+
+    def clearTermination(self):
+        """
+        Remove the termination conditions and the Python termination
+        function of the time stepper.
+
+        :return: ``True`` if anything was removed.
+        """
+        removed = (len(self.timestep.terminate) > 0 or self.timestep.terminatefunc is not None)
+        self.timestep.clearTerminationConditions()
+        self.timestep.setTerminationFunction(None)
+        return removed
+
+
+    def _dropTermination(self):
+        """
+        Remove the termination conditions when continuing from a
+        previous simulation, and say so if there were any.
+        """
+        if self.clearTermination():
+            print("NOTE: The termination conditions of the previous simulation were removed. Pass 'keepterminate=True' to keep them.")
 
 
     def clearIgnore(self):

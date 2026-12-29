@@ -15,6 +15,7 @@ def get_grid(ptr): return libdreampy.get_grid(ptr)
 def get_time_vector(ptr): return libdreampy.get_time_vector(ptr)
 def get_unknowns(ptr): return libdreampy.get_unknowns(ptr)
 def get_unknown_data(ptr, name): return libdreampy.get_unknown_data(ptr=ptr, name=name)
+def get_unknown_current_data(ptr, name): return libdreampy.get_unknown_current_data(ptr=ptr, name=name)
 def get_unknown_info(ptr, name): return libdreampy.get_unknown_info(ptr=ptr, name=name)
 
 

@@ -13,6 +13,7 @@ DREAM::FVM::UnknownQuantity *get_unknown(DREAM::Simulation*, const char*);
 extern "C" {
     static PyObject *dreampy_get_unknowns(PyObject*, PyObject*);
     static PyObject *dreampy_get_unknown_data(PyObject*, PyObject*, PyObject*);
+    static PyObject *dreampy_get_unknown_current_data(PyObject*, PyObject*, PyObject*);
     static PyObject *dreampy_get_unknown_info(PyObject*, PyObject*, PyObject*);
 }
 

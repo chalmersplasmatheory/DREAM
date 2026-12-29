@@ -40,6 +40,12 @@ void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
     s->DefineSetting(MODULENAME "/type", "Time step generator type", (int_t)OptionConstants::TIMESTEPPER_TYPE_CONSTANT);
     s->DefineSetting(MODULENAME "/verbose", "If true, generates excessive output", (bool)false);
     s->DefineSetting(MODULENAME "/times", "Prescribed simulation time points (1D array). The simulation advances from times[k-1] to times[k].", (len_t)0, (const real_t*)nullptr);
+    s->DefineSetting(MODULENAME "/terminate/names", "Names of unknowns for which a termination condition is given (separated by ';').", (const string)"");
+    s->DefineSetting(MODULENAME "/terminate/op", "For each termination condition, whether to stop when the value is above (1) or below (2) the threshold.", 0, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/terminate/measure", "For each termination condition, how to turn the unknown into one value: maximum (1), minimum (2), a single element (3) or the volume average (4).", 0, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/terminate/index", "For each termination condition, the element of the unknown to check (only used when 'measure' = 3).", 0, (int_t*)nullptr);
+    s->DefineSetting(MODULENAME "/terminate/tmin", "For each termination condition, the time before which it is not checked.", 0, (real_t*)nullptr);
+    s->DefineSetting(MODULENAME "/terminate/threshold", "For each termination condition, the threshold value.", 0, (real_t*)nullptr);
 #ifdef DREAM_IS_PYTHON_LIBRARY
     s->DefineSetting(MODULENAME "/terminatefunc", "Python function used to determine when to terminate time stepping", (void*)nullptr);
 #endif
@@ -90,8 +96,105 @@ void SimulationGenerator::ConstructTimeStepper(EquationSystem *eqsys, Settings *
 #endif
 
     eqsys->SetTimeStepper(ts);
+
+    // (after handing over the time stepper, so that it is not
+    // leaked if the conditions are invalid)
+    LoadTerminateConditions(ts, u, s);
 }
 
+
+/**
+ * Load the conditions for terminating the time stepping early.
+ *
+ * ts: Time stepper to set the termination conditions of.
+ * u:  Unknown quantity handler.
+ * s:  Settings object to load the conditions from.
+ */
+void SimulationGenerator::LoadTerminateConditions(
+    TimeStepper *ts, FVM::UnknownQuantityHandler *u, Settings *s
+) {
+    vector<string> names = s->GetStringList(MODULENAME "/terminate/names");
+    len_t nop, nmeasure, nindex, nthreshold, ntmin;
+    const int_t *op = s->GetIntegerArray(MODULENAME "/terminate/op", 1, &nop);
+    const int_t *measure = s->GetIntegerArray(MODULENAME "/terminate/measure", 1, &nmeasure);
+    const int_t *index = s->GetIntegerArray(MODULENAME "/terminate/index", 1, &nindex);
+    const real_t *threshold = s->GetRealArray(MODULENAME "/terminate/threshold", 1, &nthreshold);
+    const real_t *tmin = s->GetRealArray(MODULENAME "/terminate/tmin", 1, &ntmin);
+
+    const len_t n = names.size();
+    if (n == 0)
+        return;
+
+    if (nop != n || nmeasure != n || nindex != n || nthreshold != n || ntmin != n)
+        throw SettingsException(
+            "TimeStepper: The termination condition settings 'op', 'measure', "
+            "'index', 'threshold' and 'tmin' must have one element per name in 'names' "
+            "(" LEN_T_PRINTF_FMT ").", n
+        );
+
+    // Validate all conditions before allocating anything
+    for (len_t i = 0; i < n; i++) {
+        if (!u->HasUnknown(names[i]))
+            throw SettingsException(
+                "TimeStepper: Termination condition given for '%s', which is "
+                "not an unknown of the equation system.", names[i].c_str()
+            );
+
+        if (op[i] != OptionConstants::TIMESTEPPER_TERMINATE_ABOVE &&
+            op[i] != OptionConstants::TIMESTEPPER_TERMINATE_BELOW)
+            throw SettingsException(
+                "TimeStepper: Invalid 'op' in termination condition for '%s': " INT_T_PRINTF_FMT ".",
+                names[i].c_str(), op[i]
+            );
+
+        if (measure[i] != OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_MAX &&
+            measure[i] != OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_MIN &&
+            measure[i] != OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_INDEX &&
+            measure[i] != OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_MEAN)
+            throw SettingsException(
+                "TimeStepper: Invalid 'measure' in termination condition for '%s': " INT_T_PRINTF_FMT ".",
+                names[i].c_str(), measure[i]
+            );
+
+        FVM::UnknownQuantity *uqty = u->GetUnknown(u->GetUnknownID(names[i]));
+        const len_t N = uqty->NumberOfElements();
+        if (measure[i] == OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_INDEX &&
+            (index[i] < 0 || (len_t)index[i] >= N))
+            throw SettingsException(
+                "TimeStepper: Invalid 'index' in termination condition for '%s': "
+                INT_T_PRINTF_FMT ". The unknown has " LEN_T_PRINTF_FMT " elements.",
+                names[i].c_str(), index[i], N
+            );
+
+        // The volume average requires a scalar quantity or one
+        // value per radial cell
+        if (measure[i] == OptionConstants::TIMESTEPPER_TERMINATE_MEASURE_MEAN &&
+            N != 1 && N != uqty->GetGrid()->GetNr())
+            throw SettingsException(
+                "TimeStepper: The volume average in the termination condition for '%s' "
+                "requires a scalar quantity or one value per radial cell.",
+                names[i].c_str()
+            );
+    }
+
+    len_t *_ids = new len_t[n];
+    enum OptionConstants::timestepper_terminate_op *_op = new enum OptionConstants::timestepper_terminate_op[n];
+    enum OptionConstants::timestepper_terminate_measure *_measure = new enum OptionConstants::timestepper_terminate_measure[n];
+    len_t *_index = new len_t[n];
+    real_t *_threshold = new real_t[n];
+    real_t *_tmin = new real_t[n];
+
+    for (len_t i = 0; i < n; i++) {
+        _ids[i] = u->GetUnknownID(names[i]);
+        _op[i] = (enum OptionConstants::timestepper_terminate_op)op[i];
+        _measure[i] = (enum OptionConstants::timestepper_terminate_measure)measure[i];
+        _index[i] = (index[i] < 0 ? 0 : (len_t)index[i]);
+        _threshold[i] = threshold[i];
+        _tmin[i] = tmin[i];
+    }
+
+    ts->SetTerminateConditions(n, _ids, _op, _measure, _index, _threshold, _tmin);
+}
 
 /**
  * Construct a TimeStepperConstant object according to the

@@ -69,7 +69,7 @@ class TimeStepperPrescribed : public TimeStepper {
 
     /**
      * Returns 'true' if the time stepper has reached the final
-     * prescribed time (or Python terminate hook requests exit).
+     * prescribed time.
      */
     virtual bool IsFinished() override;
 

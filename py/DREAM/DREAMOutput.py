@@ -151,7 +151,9 @@ class DREAMOutput:
                 # compared to full-blown DREAM output)
                 s = DREAMIO.unlazy(s)
 
-            self.settings = DREAMSettings(s)
+            # (keep the termination conditions, so that they show
+            # which conditions the simulation was run with)
+            self.settings = DREAMSettings(s, keepterminate=True)
 
         # Solver statistics
         if 'solver' in od:

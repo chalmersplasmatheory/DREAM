@@ -58,12 +58,7 @@ void TimeStepperConstant::InitSaveSteps() {
  * Returns 'true' if the time stepper has reached the maximum time.
  */
 bool TimeStepperConstant::IsFinished() {
-    bool v = (this->tIndex>=this->Nt);
-#ifdef DREAM_IS_PYTHON_LIBRARY
-    return (v || this->PythonIsTerminate());
-#else
-    return v;
-#endif
+    return (this->tIndex>=this->Nt);
 }
 
 /**

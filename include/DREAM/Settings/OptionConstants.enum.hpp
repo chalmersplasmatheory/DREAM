@@ -152,6 +152,18 @@ enum timestepper_type {
     TIMESTEPPER_TYPE_PRESCRIBED=5
 };
 
+enum timestepper_terminate_op {
+    TIMESTEPPER_TERMINATE_ABOVE=1,      // Terminate when the value is above the threshold
+    TIMESTEPPER_TERMINATE_BELOW=2       // Terminate when the value is below the threshold
+};
+
+enum timestepper_terminate_measure {
+    TIMESTEPPER_TERMINATE_MEASURE_MAX=1,     // Compare the largest element to the threshold
+    TIMESTEPPER_TERMINATE_MEASURE_MIN=2,     // Compare the smallest element to the threshold
+    TIMESTEPPER_TERMINATE_MEASURE_INDEX=3,   // Compare a single element to the threshold
+    TIMESTEPPER_TERMINATE_MEASURE_MEAN=4     // Compare the volume average to the threshold
+};
+
 /////////////////////////////////////
 ///
 /// CONDUCTIVITY OPTIONS
