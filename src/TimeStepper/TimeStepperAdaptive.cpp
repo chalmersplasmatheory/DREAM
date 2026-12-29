@@ -510,10 +510,12 @@ bool TimeStepperAdaptive::IsFinished() {
 #ifdef DREAM_IS_PYTHON_LIBRARY
     // The terminate function is evaluated once for each accepted
     // solution, and not for the solutions of the half steps and the
-    // single step of a check. (The first call after an interval has been
-    // accepted is made from IsSaveStep(), after the solution has been
-    // post-processed, so that a solution which stops the simulation is
-    // saved.)
+    // single step of a check. (For a solution which is not saved
+    // regularly, the first call is made from IsSaveStep(), after the
+    // solution has been post-processed but before it is saved, so that a
+    // solution which stops the simulation is saved. The terminate function
+    // can read such a solution with 'getCurrentData()' in the Python
+    // interface.)
     if (this->tTerminateChecked != this->tAccepted) {
         this->terminated = this->PythonIsTerminate();
         this->tTerminateChecked = this->tAccepted;

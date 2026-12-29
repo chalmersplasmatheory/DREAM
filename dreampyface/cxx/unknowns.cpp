@@ -108,6 +108,42 @@ static PyObject *dreampy_get_unknown_data(
 }
 
 /**
+ * Return the current data (the most recent solution, also if it has not
+ * been saved) for the named unknown quantity.
+ */
+static PyObject *dreampy_get_unknown_current_data(
+    PyObject* /*self*/, PyObject *args, PyObject *kwargs
+) {
+    static const char *kwlist[] = {"ptr", "name", NULL};
+    PyObject *simulation;
+    const char *name;
+
+    if (!PyArg_ParseTupleAndKeywords(
+        args, kwargs, "Os", const_cast<char**>(kwlist),
+        &simulation, &name
+    )) {
+        return NULL;
+    }
+
+    DREAM::Simulation *sim = reinterpret_cast<DREAM::Simulation*>(
+        PyCapsule_GetPointer(simulation, "sim")
+    );
+
+    DREAM::FVM::UnknownQuantity *u = get_unknown(sim, name);
+
+    if (u == NULL)
+        return NULL;
+
+    SFile_Python *sfp = new SFile_Python();
+    u->SaveSFileCurrent(sfp, "", true);
+
+    PyObject *dict = sfp->GetPythonDict();
+    delete sfp;
+
+    return dict;
+}
+
+/**
  * Return info about a single named unknown quantity.
  *
  * PYTHON PARAMETERS

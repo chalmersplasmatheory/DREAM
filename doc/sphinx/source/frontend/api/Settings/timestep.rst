@@ -369,10 +369,11 @@ Other options
   is saved. The output is kept in memory until the end of the simulation, so
   for long simulations it can be useful to save fewer: with
   ``setMinSaveTimestep()``, a solution is only saved if at least the given time
-  has passed since the previous saved one. The final solution is always saved,
-  also when a terminate function (``setTerminationFunction()``) stops the
-  simulation. The terminate function is evaluated once for each accepted
-  interval, and not for the half steps or the single step of a check. This does not change the solution.
+  has passed since the previous saved one. This does not change the solution.
+  The final solution is always saved, also when a terminate function
+  (``setTerminationFunction()``) stops the simulation. The terminate function
+  is evaluated once for each accepted interval, and not for the half steps or
+  the single step of a check.
 - **Unchecked intervals:** with ``setCheckInterval(N)``, each checked interval
   is followed by :math:`N` unchecked intervals with the time step chosen at the
   last check, each costing one solve. These are first-order steps without an
