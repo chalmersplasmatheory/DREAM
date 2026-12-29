@@ -12,6 +12,7 @@ namespace DREAM {
 		struct dream_4d_data *data = nullptr;
 
 		real_t *evalData = nullptr;
+		// Time point of the data interpolated to 'evalData'
 		len_t prevTimestep = 0;
 	
 	public:
