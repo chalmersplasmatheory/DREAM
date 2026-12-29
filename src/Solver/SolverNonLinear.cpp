@@ -417,6 +417,11 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
         this->SaveDebugInfoAfter(this->nTimeStep, this->iteration);
     }
 
+    // The nonlinear residual check uses Pb, independent of the extra
+    // normalization used by the linear solver. Restore it for that check.
+    if (diag_prec && diag_prec->GetLinearScale() != 1)
+        VecScale(petsc_F, 1 / diag_prec->GetLinearScale());
+
 	// Copy dx
 	VecGetArray(this->petsc_dx, &fvec);
 	for (len_t i = 0; i < this->matrix_size; i++)

@@ -21,7 +21,7 @@ namespace {
     using Index = PetscInt;
     using Vector = std::vector<double>;
 
-    constexpr int width = 4;
+    constexpr int width = 6;
     constexpr int band = 2 * width + 1;
     constexpr int maxIterations = 24;
     constexpr int cleanupPasses = 4;

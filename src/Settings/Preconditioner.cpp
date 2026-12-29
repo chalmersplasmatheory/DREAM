@@ -73,7 +73,12 @@ DiagonalPreconditioner *SimulationGenerator::LoadPreconditionerSettings(
         dp->SetEquationScale(id, eqn_scales[i]);
         dp->SetUnknownScale(id, uqn_scales[i]);
     }
-    dp->Build();
+    // Shift both linear normalization vectors together. In exact arithmetic
+    // (s P) A (Q^-1/s) = P A Q^-1. This keeps more of the tail in range
+    // when forming the RHS and applying the full residual tests. Undo the
+    // scale as part of the map to physical units, with one rounding.
+    // Leave GetEquationScale() and the nonlinear tolerances unchanged.
+    dp->Build(s->GetBool("solver/kinetic") ? 0x1p512 : 1.0);
     return dp;
 }
 
