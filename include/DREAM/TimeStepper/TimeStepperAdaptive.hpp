@@ -23,6 +23,9 @@ namespace DREAM {
         // EXTRAPOLATION_THRESHOLD times its value after the two half
         // steps.
         std::vector<len_t> nonNegativeUnknowns;
+        // Current densities (j_re, j_hot) and the corresponding densities
+        // (n_re, n_hot), for the negligible elements in the extrapolation
+        std::vector<len_t> currentOfDensity, densityOfCurrent;
         const real_t EXTRAPOLATION_THRESHOLD=0.1;
         // Elements of the non-negative unknowns which are smaller than
         // EXTRAPOLATION_FLOOR times the largest element of their block (an

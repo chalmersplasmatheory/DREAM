@@ -18,6 +18,7 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 import pathlib
+import scipy.constants
 import sys
 
 import dreamtests
@@ -268,23 +269,38 @@ def runErrorControl(quiet=True):
     # Extrapolated solution in fast decay (E below the critical field, steps
     # with Gamma*dt = -10 where the full extrapolation would be negative):
     # n_re stays positive, at 0.1 times the solution of the two half steps
+    # The current density j_re = e*c*n_re is extrapolated in the same way as
+    # n_re, both when n_re limits the factor (n_re above its absolute
+    # tolerance, with the error control inactive through the relative
+    # tolerance), and when n_re keeps the half-step solution (below its
+    # absolute tolerance).
     E_DECAY = 0.01
     do = DREAM.runiface(genSettingsAvalanche(1e-3, RELTOL, E=E_DECAY), quiet=quiet)
     G_decay = do.other.fluid.GammaAva[0,0]
     tMaxDecay = 100/abs(G_decay)
-    ds = genSettingsAvalanche(tMaxDecay, RELTOL, dtmax=10/abs(G_decay), accept=TimeStepper.ACCEPT_EXTRAPOLATED, E=E_DECAY)
-    ds.timestep.tolerance.set('n_re', abstol=1e12, reltol=RELTOL)    # Error control inactive
-    do = DREAM.runiface(ds, quiet=quiet)
-    t, n = do.grid.t[:], do.eqsys.n_re[:,0]
-    a = -do.other.fluid.GammaAva[:,0]*np.diff(t)
-    half = 1/(1+a/2)**2
-    ratio = n[1:]/n[:-1]
-    if G_decay >= 0 or np.amax(a) < 9:
-        dreamtests.print_error("accept extrapolated, decay: test case does not decay fast enough. Gamma = {:.3e}, max(-Gamma*dt) = {:.3f}".format(G_decay, np.amax(a)))
-        success = False
-    elif np.any(n <= 0) or np.any(ratio < 0.1*half*(1-1e-6)):
-        dreamtests.print_error("accept extrapolated, decay: n_re dropped below 0.1 times the half-step solution. min(n_re) = {:.3e}, min(ratio/half) = {:.3e}".format(np.amin(n), np.amin(ratio/half)))
-        success = False
+    for dname, tol in [('theta limited', dict(abstol=1e-3, reltol=1e30)), ('below abstol', dict(abstol=1e12, reltol=RELTOL))]:
+        ds = genSettingsAvalanche(tMaxDecay, RELTOL, dtmax=10/abs(G_decay), accept=TimeStepper.ACCEPT_EXTRAPOLATED, E=E_DECAY)
+        ds.timestep.tolerance.set('n_re', **tol)    # Error control inactive
+        ds.timestep.setSaveInfo(True)
+        do = DREAM.runiface(ds, quiet=quiet)
+        t, n, j = do.grid.t[:], do.eqsys.n_re[:,0], do.eqsys.j_re[:,0]
+        theta = do.timestepper.theta[do.timestepper.outcome == 1]
+        a = -do.other.fluid.GammaAva[:,0]*np.diff(t)
+        half = 1/(1+a/2)**2
+        ratio = n[1:]/n[:-1]
+        eps_j = np.amax(np.abs(j - scipy.constants.e*scipy.constants.c*n) / (scipy.constants.e*scipy.constants.c*np.abs(n)))
+        if G_decay >= 0 or np.amax(a) < 9:
+            dreamtests.print_error("accept extrapolated, decay: test case does not decay fast enough. Gamma = {:.3e}, max(-Gamma*dt) = {:.3f}".format(G_decay, np.amax(a)))
+            success = False
+        elif dname == 'theta limited' and np.amin(theta) >= 1:
+            dreamtests.print_error("accept extrapolated, decay ({}): the extrapolation factor was never limited.".format(dname))
+            success = False
+        elif np.any(n <= 0) or np.any(ratio < 0.1*half*(1-1e-6)):
+            dreamtests.print_error("accept extrapolated, decay ({}): n_re dropped below 0.1 times the half-step solution. min(n_re) = {:.3e}, min(ratio/half) = {:.3e}".format(dname, np.amin(n), np.amin(ratio/half)))
+            success = False
+        elif eps_j > 1e-8:
+            dreamtests.print_error("accept extrapolated, decay ({}): j_re differs from e*c*n_re. max relative difference = {:.3e}".format(dname, eps_j))
+            success = False
 
     if success:
         dreamtests.print_ok("Adaptive time stepper controls the error of exponential growth.")

@@ -51,6 +51,7 @@
 #include <cmath>
 #include <iostream>
 #include <vector>
+#include "DREAM/Constants.hpp"
 #include "DREAM/IO.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/TimeStepper/TimeStepperAdaptive.hpp"
@@ -119,6 +120,19 @@ TimeStepperAdaptive::TimeStepperAdaptive(
         if (uqh->HasUnknown(name))
             this->nonNegativeUnknowns.push_back(uqh->GetUnknownID(name));
     SetNonNegativeBlocks(eqsys);
+
+    // Current densities which are (at most) e*c times a density: their
+    // elements are negligible in the extrapolation whenever those of the
+    // density are (see ExtrapolationFactor())
+    const char *densityCurrent[][2] = {
+        {OptionConstants::UQTY_N_RE, OptionConstants::UQTY_J_RE},
+        {OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_J_HOT}
+    };
+    for (auto &dc : densityCurrent)
+        if (uqh->HasUnknown(dc[0]) && uqh->HasUnknown(dc[1])) {
+            this->currentOfDensity.push_back(uqh->GetUnknownID(dc[1]));
+            this->densityOfCurrent.push_back(uqh->GetUnknownID(dc[0]));
+        }
 
     if (cc == nullptr) {
         const real_t RELTOL = 1e-6;
@@ -720,7 +734,11 @@ void TimeStepperAdaptive::AcceptSolution(const real_t *sol) {
  * charge states, a runaway density which has not formed yet, or the far
  * tail of a distribution function) would otherwise often limit the
  * factor to theta = 0 (the solution after the two half steps). Linear
- * relations then hold only to within the changes of these elements. The
+ * relations then hold only to within the changes of these elements.
+ * The negligible elements of the other unknowns (with each unknown as one
+ * block) also keep their value in y_half, without limiting the factor, so
+ * that linear relations with the non-negative unknowns (e.g.
+ * j_re = e*c*n_re) hold for these elements as well. The
  * absolute tolerance is not used for distribution functions: it bounds
  * the norm of the error over all cells, which says little about whether
  * a single cell is negligible, and many cells below it can together hold
@@ -761,44 +779,61 @@ real_t TimeStepperAdaptive::ExtrapolationFactor() {
     for (len_t id : this->nontrivials) {
         const len_t N = this->unknowns->GetUnknown(id)->NumberOfElements();
 
+        // Blocks of the non-negative unknowns, which limit theta. The
+        // negligible elements of all other unknowns also keep their value
+        // after the two half steps (with the whole unknown as one block),
+        // so that linear relations with the non-negative unknowns hold for
+        // them as well (e.g. j_re = e*c*n_re, whose absolute tolerance is
+        // at least e*c times that of n_re), but they do not limit theta.
         const vector<len_t> *blocks = nullptr;
         for (len_t k = 0; k < this->nonNegativeUnknowns.size(); k++)
             if (id == this->nonNegativeUnknowns[k])
                 blocks = &this->nonNegativeBlocks[k];
+        const bool limitsTheta = (blocks != nullptr);
+        const vector<len_t> wholeUnknown(1, N);
+        if (blocks == nullptr)
+            blocks = &wholeUnknown;
 
-        if (blocks != nullptr) {
-            // Absolute tolerance of fluid unknowns (zero for distribution
-            // functions)
-            FVM::Grid *g = this->unknowns->GetUnknown(id)->GetGrid();
-            const real_t atol = (g->GetNCells() == g->GetNr()) ?
-                this->convChecker->GetAbsoluteTolerance(id) : 0;
+        // Absolute tolerance of fluid unknowns (zero for distribution
+        // functions). For a current density, at least e*c times that of
+        // the corresponding density, also when the current density is not
+        // checked.
+        FVM::Grid *g = this->unknowns->GetUnknown(id)->GetGrid();
+        real_t atol = (g->GetNCells() == g->GetNr()) ?
+            this->convChecker->GetAbsoluteTolerance(id) : 0;
+        for (len_t k = 0; k < this->currentOfDensity.size(); k++)
+            if (id == this->currentOfDensity[k])
+                atol = max(atol, Constants::ec*Constants::c*
+                    this->convChecker->GetAbsoluteTolerance(this->densityOfCurrent[k]));
 
-            len_t i0 = offset;
-            for (len_t nb : *blocks) {
-                real_t ymax = 0;
-                for (len_t i = i0; i < i0+nb; i++)
-                    ymax = max(ymax, std::abs(this->sol_half[i]));
+        len_t i0 = offset;
+        for (len_t nb : *blocks) {
+            real_t ymax = 0;
+            for (len_t i = i0; i < i0+nb; i++)
+                ymax = max(ymax, std::abs(this->sol_half[i]));
 
-                for (len_t i = i0; i < i0+nb; i++) {
-                    const real_t yh = this->sol_half[i];
-                    if (std::abs(yh) <= max(EXTRAPOLATION_FLOOR*ymax, atol)) {
-                        this->keepHalf[i] = true;
-                        continue;
-                    }
-
-                    // Allowed decrease below y_half (none for elements
-                    // which are already zero or negative)
-                    const real_t d = yh - this->sol_full[i];
-                    const real_t allowed =
-                        (1-EXTRAPOLATION_THRESHOLD)*max(yh, (real_t)0);
-                    if (-d > allowed && allowed / (-d) < theta) {
-                        theta = allowed / (-d);
-                        this->thetaLimitElement = (int64_t)i;
-                    }
+            for (len_t i = i0; i < i0+nb; i++) {
+                const real_t yh = this->sol_half[i];
+                if (std::abs(yh) <= max(EXTRAPOLATION_FLOOR*ymax, atol)) {
+                    this->keepHalf[i] = true;
+                    continue;
                 }
 
-                i0 += nb;
+                if (!limitsTheta)
+                    continue;
+
+                // Allowed decrease below y_half (none for elements
+                // which are already zero or negative)
+                const real_t d = yh - this->sol_full[i];
+                const real_t allowed =
+                    (1-EXTRAPOLATION_THRESHOLD)*max(yh, (real_t)0);
+                if (-d > allowed && allowed / (-d) < theta) {
+                    theta = allowed / (-d);
+                    this->thetaLimitElement = (int64_t)i;
+                }
             }
+
+            i0 += nb;
         }
 
         offset += N;

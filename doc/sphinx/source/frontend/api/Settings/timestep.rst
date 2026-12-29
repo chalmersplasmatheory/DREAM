@@ -327,9 +327,12 @@ is reduced where needed to keep the solution physical:
     significant part of the density.
 
   Linear relations then hold to within the corrections of these elements, which
-  are bounded by the relative floor and the absolute tolerances. Other unknowns,
-  such as the electric field and the current densities, are always extrapolated
-  with the full factor :math:`\theta`.
+  are bounded by the relative floor and the absolute tolerances. The same rules
+  apply to the other unknowns, such as the electric field and the current
+  densities, but these do not limit :math:`\theta`. The absolute tolerance used
+  for ``j_re`` and ``j_hot`` is at least :math:`ec` times that of ``n_re`` and
+  ``n_hot``, so that e.g. :math:`j_{\rm re} = ec\,n_{\rm re}` holds also where
+  ``n_re`` is negligible.
 - **Non-linear relations** between the unknowns (e.g.
   :math:`W_{\rm cold} = 3n_{\rm cold}T_{\rm cold}/2`) hold only to within the
   error of the step.
