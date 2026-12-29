@@ -24,6 +24,7 @@ ElectricFieldTerm::ElectricFieldTerm(FVM::Grid *g, FVM::UnknownQuantityHandler *
     : FVM::AdvectionTerm(g) {
 
     SetName("ElectricFieldTerm");
+    reserveLocalColumn = true;
 
     this->gridtypePXI         = (mgtype == OptionConstants::MOMENTUMGRID_TYPE_PXI);
     this->gridtypePPARPPERP   = (mgtype == OptionConstants::MOMENTUMGRID_TYPE_PPARPPERP);
