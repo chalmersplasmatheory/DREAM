@@ -340,7 +340,10 @@ is reduced where needed to keep the solution physical:
 - **Models** which keep information for each interval can prevent the
   extrapolation (:math:`\theta=0`): the adaptive MHD-like transport and
   hyperresistivity do so when they switch on or off at a different time in the
-  single step than in the two half steps.
+  single step than in the two half steps. The transport coefficients saved
+  under ``other`` for such an interval are those of the single step (e.g. zero
+  when the transport only switches on in the second half step), while the
+  solution kept is that of the two half steps.
 
 The extrapolation is only more accurate when the solution changes smoothly in
 time. With sources that switch on or off abruptly, for example at a threshold,
