@@ -150,6 +150,13 @@ namespace {
                 MatRestoreRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &n, &row, &col, &done);
         }
 
+        // A guarded division, even v / (d > 0 ? d : 1), can compile to
+        // a speculative 0/0 that sets FE_INVALID and rejects the trial.
+        // Add one only at zero, preserving even subnormal denominators.
+        static double ResidualDivisor(double d) {
+            return d + (d == 0 ? 1.0 : 0.0);
+        }
+
         bool Residual(const Vector &x, Vector &r, Result &info) const {
             double eta = 0, rmax = 0, bmax = 0;
             for (Index i = 0; i < n; i++) {
@@ -170,12 +177,15 @@ namespace {
                 const bool cleanup = info.iterations >= maxIterations - cleanupPasses &&
                     (info.iterations < maxIterations || info.iterations >= maxIterations + cleanupPasses);
                 r[i] = cleanup && std::abs(v) <= 8 * std::numeric_limits<double>::epsilon() * d ? 0 : v;
-                if (d > 0)
-                    eta = std::max(eta, std::abs(v) / d);
+                // A zero denominator implies v == 0, so this row contributes zero.
+                eta = std::max(eta, std::abs(v) / ResidualDivisor(d));
                 bmax = std::max(bmax, std::abs(rhs[i]));
                 rmax = std::max(rmax, std::abs(v));
             }
-            const double relative = bmax == 0 ? (rmax == 0 ? 0 : 1) : rmax / bmax;
+            // For a zero RHS retain the 0 (exact) or 1 (failed) convention.
+            if (bmax == 0 && rmax != 0)
+                rmax = 1.0;
+            const double relative = rmax / ResidualDivisor(bmax);
             if (!std::isfinite(relative))
                 return false;
             info.backwardError = eta;
