@@ -205,6 +205,13 @@ plasma, and the solution kept is more accurate than that of a single step.
    the adaptive MHD-like transport, the adaptive hyperresistivity, prescribed
    distribution functions, or the frozen current mode.
 
+.. note::
+
+   With the linearly implicit solver and the analytic hot-tail generation, the
+   time step can be reduced repeatedly while ``n_re`` is formed from zero,
+   down to the minimum time step, where the simulation stops. This does not
+   happen with the non-linear solver.
+
 Basic usage
 ***********
 
