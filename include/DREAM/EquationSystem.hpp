@@ -255,6 +255,7 @@ namespace DREAM {
         }
 
         void TimestepFinished();
+        void SaveTimestep(const real_t);
         void RegisterCallback_TimestepFinished(timestep_finished_func_t);
         void RegisterCallback_IterationFinished(Solver::iteration_finished_func_t);
     };

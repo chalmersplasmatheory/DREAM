@@ -3,6 +3,7 @@
 # #################################
 
 import numpy as np
+import types
 
 from .. DREAMException import DREAMException
 from . ToleranceSettings import ToleranceSettings
@@ -13,6 +14,11 @@ TYPE_CONSTANT = 1
 TYPE_ADAPTIVE = 2
 TYPE_IONIZATION = 3
 TYPE_PRESCRIBED = 5  # PYTHON_TERMINATE holds ==4 in the C++ kernel
+
+# Termination conditions (as stored in the settings file)
+_TERMINATE_ABOVE = 1
+_TERMINATE_BELOW = 2
+_TERMINATE_MEASURE = {'max': 1, 'min': 2, 'index': 3, 'mean': 4}
 
 class TimeStepper:
 
@@ -45,6 +51,7 @@ class TimeStepper:
         self.tolerance = ToleranceSettings()
         self.tolerance.set(reltol=reltol)
         self.terminatefunc = terminatefunc
+        self.terminate = []
 
         self.dtmax = None
         self.automaticstep = None
@@ -158,12 +165,104 @@ class TimeStepper:
     def setTerminationFunction(self, func):
         """
         Sets the Python function to call in order to determine when terminate
-        the time stepping. **NOTE**: This functionality is only available when
-        DREAM is compiled and run as a Python library.
+        the time stepping. The function is called after each accepted time
+        step, also steps which are not saved. In the function,
+        ``sim.unknowns.getCurrentData(name)`` returns the solution of the
+        step just taken, and ``sim.unknowns.getData(name)`` the solutions
+        saved so far. **NOTE**: This functionality
+        is only available when DREAM is compiled and run as a Python library.
+        For simple thresholds, :py:meth:`addTerminationCondition` works with
+        any build. If the function stops the simulation, the final step is
+        always saved to the output.
 
-        :param func: Python function determining when to terminate time stepping. Takes a libdreampyface 'Simulation' object as input and returns a bool.
+        :param func: Python function determining when to terminate time stepping. Takes a libdreampyface 'Simulation' object as input and returns a bool. Must be a plain function (defined with ``def`` or ``lambda``), or ``None`` to remove it.
         """
+        if func is not None and not isinstance(func, types.FunctionType):
+            raise DREAMException("TimeStepper: The termination function must be a plain Python function (defined with 'def' or 'lambda'), not a {}.".format(type(func).__name__))
+
         self.terminatefunc = func
+
+
+    def addTerminationCondition(self, unknown, above=None, below=None, measure=None, index=None, tmin=0):
+        """
+        Stop the simulation after the first accepted time step for which
+        the named unknown is above or below a threshold. Exactly one of
+        ``above`` and ``below`` must be given. If several conditions are
+        added, the simulation stops when any of them is met. The step at
+        which the simulation stops is always saved to the output.
+
+        ``measure`` sets which value of the unknown is compared to the
+        threshold:
+
+        - ``'max'``: the largest element.
+        - ``'min'``: the smallest element.
+        - ``'mean'``: the volume average (for scalar quantities and
+          quantities with one value per radial cell).
+
+        By default, ``'max'`` is used with ``above`` and ``'min'`` with
+        ``below``, so that the simulation stops when any element crosses
+        the threshold. With ``measure='max'`` and ``below``, it instead
+        stops when all elements are below the threshold. With ``index``,
+        the element with that index is compared instead. The index counts
+        the elements of the unknown in the order they are stored: for a
+        quantity with one value per radial cell, it is the radial index,
+        while for e.g. ``n_i`` it runs over the radial cells of the first
+        charge state, then of the second, and so on.
+
+        Only unknowns of the equation system can be used, not other
+        quantities.
+
+        The condition is not checked before the time ``tmin``. This is
+        useful when the unknown starts on the wrong side of the threshold,
+        e.g. a temperature that first rises and then falls.
+
+        :param str unknown:  Name of the unknown to check (e.g. ``'T_cold'`` or ``'n_re'``).
+        :param float above:  Stop when the value is above this threshold.
+        :param float below:  Stop when the value is below this threshold.
+        :param str measure:  Value of the unknown to compare: ``'max'``, ``'min'`` or ``'mean'``.
+        :param int index:    Index of the element to compare (the radial index for a quantity with one value per radial cell).
+        :param float tmin:   Time before which the condition is not checked.
+        """
+        if (above is None) == (below is None):
+            raise DREAMException("TimeStepper: Exactly one of 'above' and 'below' must be given in a termination condition.")
+        if measure is not None and index is not None:
+            raise DREAMException("TimeStepper: 'measure' and 'index' cannot both be given in a termination condition.")
+        if isinstance(tmin, bool) or not isinstance(tmin, (int, float, np.integer, np.floating)) or not tmin >= 0:
+            raise DREAMException("TimeStepper: 'tmin' must be a non-negative number in a termination condition.")
+        if index is not None and (isinstance(index, bool) or not isinstance(index, (int, np.integer)) or index < 0):
+            raise DREAMException("TimeStepper: 'index' must be a non-negative integer in a termination condition.")
+
+        if above is not None:
+            op, threshold = _TERMINATE_ABOVE, above
+        else:
+            op, threshold = _TERMINATE_BELOW, below
+
+        if np.isnan(threshold):
+            raise DREAMException("TimeStepper: The threshold in a termination condition must not be NaN.")
+
+        if index is not None:
+            measure = 'index'
+        elif measure is None:
+            measure = 'max' if op == _TERMINATE_ABOVE else 'min'
+        elif measure not in ['max', 'min', 'mean']:
+            raise DREAMException("TimeStepper: Invalid 'measure' in termination condition: '{}'. Must be 'max', 'min' or 'mean'.".format(measure))
+
+        self.terminate.append({
+            'name': unknown,
+            'op': op,
+            'measure': measure,
+            'index': int(index) if index is not None else 0,
+            'threshold': float(threshold),
+            'tmin': float(tmin)
+        })
+
+
+    def clearTerminationConditions(self):
+        """
+        Remove all termination conditions added with
+        :py:meth:`addTerminationCondition`.
+        """
+        self.terminate = []
 
 
     def setTmax(self, tmax):
@@ -237,8 +336,28 @@ class TimeStepper:
         if 'verbose' in data: self.verbose = bool(scal(data['verbose']))
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
-        if 'terminatefunc' in data: self.terminatefunc = data['terminatefunc']
+        # A settings file only holds a placeholder for the function
+        if 'terminatefunc' in data and isinstance(data['terminatefunc'], types.FunctionType):
+            self.terminatefunc = data['terminatefunc']
         if 'alpha' in data: self.alpha = float(scal(data['alpha']))
+        if 'terminate' in data:
+            t = data['terminate']
+            names = [n for n in t['names'].split(';') if n] if 'names' in t else []
+            measures = {v: k for k, v in _TERMINATE_MEASURE.items()}
+            self.terminate = []
+            for i in range(len(names)):
+                m = int(t['measure'][i])
+                if m not in measures:
+                    raise DREAMException("TimeStepper: Invalid 'measure' in termination condition for '{}': {}.".format(names[i], m))
+
+                self.terminate.append({
+                    'name': names[i],
+                    'op': int(t['op'][i]),
+                    'measure': measures[m],
+                    'index': int(t['index'][i]),
+                    'threshold': float(t['threshold'][i]),
+                    'tmin': float(t['tmin'][i]) if 'tmin' in t else 0.0
+                })
 
         self.verifySettings()
 
@@ -261,9 +380,6 @@ class TimeStepper:
         if self.type == TYPE_CONSTANT:
             if self.nt is not None: data['nt'] = self.nt
             data['nsavesteps'] = int(scal(self.nSaveSteps))
-
-            if self.terminatefunc is not None:
-                data['terminatefunc'] = self.terminatefunc
         elif self.type == TYPE_ADAPTIVE:
             data['checkevery'] = self.checkevery
             data['constantstep'] = self.constantstep
@@ -275,14 +391,22 @@ class TimeStepper:
             data['safetyfactor'] = self.safetyfactor
             data['minsavedt'] = self.minsavedt
             data['alpha'] = self.alpha
-
-            if self.terminatefunc is not None:
-                data['terminatefunc'] = self.terminatefunc
         elif self.type == TYPE_PRESCRIBED:
             data['times'] = self.times
             data['nsavesteps'] = int(scal(self.nSaveSteps))
-            if self.terminatefunc is not None:
-                data['terminatefunc'] = self.terminatefunc
+
+        if self.terminatefunc is not None:
+            data['terminatefunc'] = self.terminatefunc
+
+        if len(self.terminate) > 0:
+            data['terminate'] = {
+                'names': ''.join(['{};'.format(c['name']) for c in self.terminate]),
+                'op': np.array([c['op'] for c in self.terminate], dtype=np.int64),
+                'measure': np.array([_TERMINATE_MEASURE[c['measure']] for c in self.terminate], dtype=np.int64),
+                'index': np.array([c['index'] for c in self.terminate], dtype=np.int64),
+                'threshold': np.array([c['threshold'] for c in self.terminate], dtype=float),
+                'tmin': np.array([c['tmin'] for c in self.terminate], dtype=float)
+            }
 
         return data
 

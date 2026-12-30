@@ -99,6 +99,13 @@ namespace DREAM {
         virtual void HandleException(FVM::FVMException&) override;
         virtual bool IsFinished() override;
         virtual bool IsSaveStep() override;
+        // The half steps of a check are never accepted, and the full
+        // step of a check only if the check passed. (This should not
+        // use 'IsSaveStep()', since accepted steps may be left unsaved.)
+        virtual bool IsStepAccepted() override {
+            return (this->currentStage == STAGE_NORMAL || this->currentStage == STAGE_FULL) &&
+                this->stepSucceeded;
+        }
         virtual real_t MaxTime() const override;
         virtual real_t NextTime() override;
         virtual void ValidateStep() override;

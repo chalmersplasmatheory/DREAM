@@ -36,6 +36,7 @@ static PyMethodDef dreampyMethods[] = {
     {"get_time_vector", dreampy_get_time_vector, METH_VARARGS, "Returns a list of time steps completed so far."},
     {"get_unknowns", dreampy_get_unknowns, METH_VARARGS, "Returns a dictionary with information about all unknowns of the equation system."},
     {"get_unknown_data", (PyCFunction)(void(*)(void))dreampy_get_unknown_data, METH_VARARGS | METH_KEYWORDS, "Returns a dictionary with data for the unknown quantity corresponding to all completed time steps."},
+    {"get_unknown_current_data", (PyCFunction)(void(*)(void))dreampy_get_unknown_current_data, METH_VARARGS | METH_KEYWORDS, "Returns a dictionary with the current data for the unknown quantity, also if it has not been saved."},
     {"get_unknown_info", (PyCFunction)(void(*)(void))dreampy_get_unknown_info, METH_VARARGS | METH_KEYWORDS, "Returns a dictionary with information about the named unknown quantity."},
     {"register_callback_timestep_finished", (PyCFunction)(void(*)(void))dreampy_register_callback_timestep_finished, METH_VARARGS | METH_KEYWORDS, "Register a function to call when a timestep has been completed."},
     {"register_callback_iteration_finished", (PyCFunction)(void(*)(void))dreampy_register_callback_iteration_finished, METH_VARARGS | METH_KEYWORDS, "Register a function to call when a solver iteration has finished."},
