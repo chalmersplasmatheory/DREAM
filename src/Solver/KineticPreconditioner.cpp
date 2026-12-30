@@ -736,10 +736,35 @@ namespace {
         if (!d.Factor(a, fluid, map))
             return result;
 
-        result = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, feedback.method);
-        if (result.status != Status::UNSUPPORTED || feedback.method == Method::PLAIN)
-            return result;
-        return Trial(a, surfaces, x, fluid, map, blocks, d, feedback, Method::PLAIN);
+        if (feedback.method != Method::AUTO) {
+            result = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, feedback.method);
+            if (result.status != Status::UNSUPPORTED || feedback.method == Method::PLAIN)
+                return result;
+            return Trial(a, surfaces, x, fluid, map, blocks, d, feedback, Method::PLAIN);
+        }
+
+        // Reuse factors only within this call. Each retry starts at x=0
+        // with its own cleanup schedule. Count rejected work as well.
+        int passes = 0, attempts = 0;
+        Method order[] = {Method::PLAIN, Method::FORWARD, Method::MOMENTS};
+        if (feedback.preferred == Method::FORWARD)
+            std::swap(order[0], order[1]);
+        if (feedback.preferred == Method::MOMENTS)
+            std::rotate(order, order+2, order+3);
+        for (Method method : order) {
+            auto next = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, method);
+            if (next.status == Status::UNSUPPORTED)
+                continue;
+            passes += next.iterations;
+            attempts += next.attempts;
+            result = next;
+            result.iterations = passes;
+            result.attempts = attempts;
+            if (result.status != Status::ITERATION_LIMIT ||
+                std::fetestexcept(FE_INVALID | FE_OVERFLOW | FE_DIVBYZERO))
+                break;
+        }
+        return result;
     }
 
     // Debug builds can trap arithmetic exceptions. Reject a bad trial instead

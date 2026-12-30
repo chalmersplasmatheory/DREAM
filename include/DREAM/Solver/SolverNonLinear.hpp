@@ -44,6 +44,7 @@ namespace DREAM {
 
         bool kineticSolver = false, kineticFailed = false;
         int kineticSkip = 0, kineticFeedback = 0;
+        int kineticPreferred = 0, kineticReuse = 0;
         std::vector<int32_t> kineticStatus, kineticIterations, kineticMethod, kineticAttempts;
         std::vector<real_t> kineticBackwardError, kineticRelativeResidual;
         bool TryKineticSolve(bool physical);

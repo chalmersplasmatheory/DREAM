@@ -12,9 +12,10 @@ namespace DREAM::KineticPreconditioner {
 
     // These values are written to solver/kinetic_status.
     enum class Status { CONVERGED = 0, UNSUPPORTED = 1, BREAKDOWN = 2, ITERATION_LIMIT = 3, SKIPPED = 4 };
-    enum class Method { PLAIN = 0, FORWARD = 1, MOMENTS = 2 };
+    enum class Method { PLAIN = 0, FORWARD = 1, MOMENTS = 2, AUTO = 3 };
     struct Feedback {
         Method method = Method::PLAIN;
+        Method preferred = Method::PLAIN;
         // Global fluid coordinates in the assembled Newton system.
         std::vector<PetscInt> columns, rows;
     };

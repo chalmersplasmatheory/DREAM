@@ -254,8 +254,8 @@ default. Keep a working linear solver configured for fallback.
 
 This is separate from the equation and unknown scaling controlled by
 ``ds.solver.preconditioner``. The iterative solver uses the same Newton
-matrix as the selected solver. Each attempt starts at zero and rebuilds all
-factors from the current Jacobian. Both residual tolerances stay fixed.
+matrix as the selected solver. Each trial starts at zero. Trials on one Jacobian share the
+same kinetic and fluid factors. A new Jacobian rebuilds both. Both residual tolerances stay fixed.
 
 With diagonal preconditioning, the trial applies a common power of two to
 the linear right-hand side and solution. This reduces underflow in weakly
@@ -299,6 +299,14 @@ solver remains available if that solver fails. After two failed attempts the
 next 12 systems go directly to the selected solver. A successful retry clears
 the failure history. A time-step change greater than 10% resets it immediately.
 
+For a known strong field response, try the forward method directly.
+For a changing coupled plasma, automatic selection can try the other
+methods on the same Newton system before invoking the configured solver.
+
+.. code-block:: python
+
+   ds.solver.setKineticSolver(True, feedback=Solver.KINETIC_AUTO)
+
 The optional ``feedback`` argument of ``setKineticSolver()`` selects
 the kinetic feedback approximation. The default ``KINETIC_PLAIN`` (0)
 retains the original symmetric block iteration. ``KINETIC_FORWARD`` (1)
@@ -306,6 +314,12 @@ uses the local kinetic responses to ``E_field``, ``T_cold`` and ``n_cold``
 to correct the small, global fluid solve.
 ``KINETIC_MOMENTS`` (2) uses transposed responses of the ``j_hot``,
 ``T_cold``, ``n_hot`` and ``n_re`` equations with two local refinements.
+``KINETIC_AUTO`` (3) initially uses the original method. After an iteration
+limit it retries from zero with the forward method and then the moment
+method if needed. A successful enhancement is tried first for up to 12
+subsequent systems. A time-step change greater than 10% clears the preference.
+The ordinary method is still available if the preferred method fails to
+converge. An arithmetic or factorization failure ends the structured trial.
 
 Responses are rebuilt for each system. Each surface uses at most three
 forward columns or four moment rows. Empty or wider selections leave the original

@@ -242,6 +242,7 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
     if (kineticSolver && (this->nTimeStep == 0 || std::abs(dt-this->dt) > 0.1*this->dt)) {
         kineticFailed = false;
         kineticSkip = 0;
+        kineticPreferred = kineticReuse = 0;
     }
     this->nTimeStep++;
 
@@ -734,6 +735,7 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
     using namespace KineticPreconditioner;
     Feedback feedback;
     feedback.method = static_cast<Method>(kineticFeedback);
+    feedback.preferred = static_cast<Method>(kineticPreferred);
     vector<Surface> surfaces;
     const len_t n = jacobian->GetNRows();
     len_t offset = 0;
@@ -779,6 +781,17 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
         result = TrySolve(jacobian->mat(), petsc_F, petsc_dx, surfaces,
             physical ? diag_prec->GetEquationWeights() : nullptr,
             physical ? diag_prec->GetUnknownWeights() : nullptr, feedback);
+        // Reprobe the inexpensive iteration periodically and whenever
+        // the existing time-step guard resets the failure history.
+        if (feedback.method == Method::AUTO) {
+            if (result.status != Status::CONVERGED || result.method <= 0)
+                kineticPreferred = kineticReuse = 0;
+            else if (result.method != kineticPreferred) {
+                kineticPreferred = result.method;
+                kineticReuse = 12;
+            } else if (--kineticReuse == 0)
+                kineticPreferred = 0;
+        }
         // Strong radial transport can defeat the surface-local inverse.
         // After two failed trials, use the selected solver for the next
         // 12 corrections. Retry earlier if the step changes by over 10%.

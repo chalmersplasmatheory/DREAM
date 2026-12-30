@@ -67,7 +67,7 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     enum OptionConstants::solver_type type = (enum OptionConstants::solver_type)s->GetInteger(MODULENAME "/type");
 
     const int_t feedback = s->GetInteger(MODULENAME "/kineticfeedback");
-    if (feedback < 0 || feedback > 2 || (feedback && !s->GetBool(MODULENAME "/kinetic")))
+    if (feedback < 0 || feedback > 3 || (feedback && !s->GetBool(MODULENAME "/kinetic")))
         throw SettingsException("Invalid kinetic feedback setting or kinetic solver disabled.");
     if (type != OptionConstants::SOLVER_TYPE_NONLINEAR && s->GetBool(MODULENAME "/kinetic"))
         throw SettingsException("Kinetic defect correction requires the nonlinear solver.");

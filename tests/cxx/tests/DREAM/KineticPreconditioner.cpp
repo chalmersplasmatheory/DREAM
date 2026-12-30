@@ -178,6 +178,12 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
     f.method = Method::MOMENTS;
     if (!coupled.Accept(f, 2))
         return false;
+    f.method = Method::AUTO;
+    if (!coupled.Accept(f, 1, 2))
+        return false;
+    f.preferred = Method::MOMENTS;
+    if (!coupled.Accept(f, 2))
+        return false;
 
     Problem q;
     if (!q.Reject({}, Status::UNSUPPORTED) || !q.Reject({{1, 6, 4}, {24, 6, 4}}, Status::UNSUPPORTED) ||
