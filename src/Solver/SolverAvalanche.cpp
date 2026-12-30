@@ -229,12 +229,16 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
     auto *op = unknown_equations->at(idF)->GetOperatorUnsafe(idF);
     auto *p = op->GetInterpolationCoeff1(), *xi = op->GetInterpolationCoeff2();
     const auto pMethod = p->GetInterpolationMethod(), xiMethod = xi->GetInterpolationMethod();
+    // Marginality requires LOSS. Solve() has already removed the auxiliary
+    // slot from the birth functional. Only a supplied shape has a positive
+    // resolved contribution. Keep its limiter and update E immediately.
+    const bool warmMarginal = marginal && Dot(normalization, x) > 0;
     const bool slow = !external && !marginal && scale == 1;
     real_t shift = scale*(slow ? 16 : 4);
     scalarChange = shapeChange = 1;
 
     for (iterations = 0; iterations <= maxiter; iterations++) {
-        const bool predictor = iterations == 0;
+        const bool predictor = iterations == 0 && !warmMarginal;
         if (predictor) {
             // A flux limiter cannot infer a slope from an empty distribution.
             p->SetInterpolationMethod(FVM::AdvectionInterpolationCoefficient::AD_INTERP_UPWIND);
@@ -272,7 +276,7 @@ void SolverAvalanche::Iterate(Vector& x, real_t scale) {
 
         const real_t error = std::max({residual, mirror, scalarChange, shapeChange,
             std::abs(Dot(normalization, x)/target-1)});
-        if (!predictor && error < tolerance) {
+        if (iterations > 0 && error < tolerance) {
             if (x[n] < 0 || negativeFraction > 1e-3)
                 throw SolverException("Unphysical avalanche branch (negative fraction %.4g, reservoir %.4g).",
                     negativeFraction, x[n]/inventory);
