@@ -45,10 +45,12 @@ namespace {
             MatMult(A, exact, b);
         }
 
-        bool Accept() {
+        bool Accept(const Feedback &feedback = {}, int method = 0, int attempts = 1) {
             Assemble();
             VecSet(x, -7);
-            const auto info = TrySolve(A, b, x, surfaces);
+            const auto info = TrySolve(A, b, x, surfaces, nullptr, nullptr, feedback);
+            if (info.method != method || info.attempts != attempts)
+                return false;
             VecAXPY(x, -1, exact);
             PetscReal err;
             VecNorm(x, NORM_INFINITY, &err);
@@ -155,6 +157,22 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
         return false;
     VecSet(p.exact, 0);
     if (!p.Accept())
+        return false;
+
+    // A strong negative feedback and a second forced one-way column.
+    // The same selected unknown touches two disjoint kinetic surfaces.
+    Problem coupled;
+    coupled.Set(1, 0, 2);
+    coupled.Set(26, 0, 1);
+    coupled.Set(26, 25, 1);
+    coupled.Set(0, 1, -1);
+    coupled.Set(0, 26, -0.5);
+    coupled.Set(1, 2, 0.125);
+    coupled.Set(2, 1, -0.25);
+    Feedback f;
+    f.columns = {0};
+    f.method = Method::FORWARD;
+    if (!coupled.Accept(f, 1))
         return false;
 
     Problem q;

@@ -299,6 +299,19 @@ solver remains available if that solver fails. After two failed attempts the
 next 12 systems go directly to the selected solver. A successful retry clears
 the failure history. A time-step change greater than 10% resets it immediately.
 
+The optional ``feedback`` argument of ``setKineticSolver()`` selects
+the kinetic feedback approximation. The default ``KINETIC_PLAIN`` (0)
+retains the original symmetric block iteration. ``KINETIC_FORWARD`` (1)
+uses the local kinetic responses to ``E_field``, ``T_cold`` and ``n_cold``
+to correct the small, global fluid solve.
+
+Responses are rebuilt for each system. Each surface uses at most three
+forward columns. Empty or wider selections leave the original
+method available. All fluid equations and the full residual checks remain
+in use. ``kinetic_method`` records the last method actually iterated (-1
+if none). ``kinetic_attempts`` counts started trials and
+``kinetic_iterations`` includes passes in failed attempts.
+
 When statistics are enabled, ``do.solver.kinetic_status`` records one entry
 per main Newton system considered, including skipped trials. These records
 are separate from the per-step ``backupinverter`` flag.

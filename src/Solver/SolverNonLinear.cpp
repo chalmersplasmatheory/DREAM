@@ -732,6 +732,8 @@ void SolverNonLinear::SetDebugMode(
  */
 bool SolverNonLinear::TryKineticSolve(bool physical) {
     using namespace KineticPreconditioner;
+    Feedback feedback;
+    feedback.method = static_cast<Method>(kineticFeedback);
     vector<Surface> surfaces;
     const len_t n = jacobian->GetNRows();
     len_t offset = 0;
@@ -741,6 +743,12 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
         const len_t count = u->NumberOfElements();
         if (count > n-offset)
             break;
+        if (feedback.method != Method::PLAIN) {
+            if (name == OptionConstants::UQTY_E_FIELD || name == OptionConstants::UQTY_T_COLD ||
+                name == OptionConstants::UQTY_N_COLD)
+                for (len_t j = 0; j < count; j++)
+                    feedback.columns.push_back(static_cast<PetscInt>(offset+j));
+        }
         if (name == OptionConstants::UQTY_F_HOT || name == OptionConstants::UQTY_F_RE) {
             const auto *g = u->GetGrid();
             len_t first = offset;
@@ -766,7 +774,7 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
     } else if (offset == n && !surfaces.empty()) {
         result = TrySolve(jacobian->mat(), petsc_F, petsc_dx, surfaces,
             physical ? diag_prec->GetEquationWeights() : nullptr,
-            physical ? diag_prec->GetUnknownWeights() : nullptr);
+            physical ? diag_prec->GetUnknownWeights() : nullptr, feedback);
         // Strong radial transport can defeat the surface-local inverse.
         // After two failed trials, use the selected solver for the next
         // 12 corrections. Retry earlier if the step changes by over 10%.
@@ -780,12 +788,15 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
     if (saveStatistics) {
         kineticStatus.push_back(static_cast<int32_t>(result.status));
         kineticIterations.push_back(result.iterations);
+        kineticMethod.push_back(result.method);
+        kineticAttempts.push_back(result.attempts);
         kineticBackwardError.push_back(result.backwardError);
         kineticRelativeResidual.push_back(result.relativeResidual);
     }
     if (Verbose())
-        IO::PrintInfo("Kinetic solve status %d, passes %d, backward error %.3e, relative residual %.3e",
-            static_cast<int>(result.status), result.iterations, result.backwardError, result.relativeResidual);
+        IO::PrintInfo("Kinetic solve status %d, method %d, attempts %d, passes %d, backward error %.3e, relative residual %.3e",
+            static_cast<int>(result.status), result.method, result.attempts,
+            result.iterations, result.backwardError, result.relativeResidual);
     return result.status == Status::CONVERGED;
 }
 
@@ -831,6 +842,8 @@ void SolverNonLinear::WriteDataSFile(SFile *sf, const std::string& name) {
 
         if (!kineticStatus.empty()) {
             const len_t count = kineticStatus.size();
+            sf->WriteList(name+"/kinetic_method", kineticMethod.data(), count);
+            sf->WriteList(name+"/kinetic_attempts", kineticAttempts.data(), count);
             sf->WriteList(name+"/kinetic_status", kineticStatus.data(), count);
             sf->WriteList(name+"/kinetic_iterations", kineticIterations.data(), count);
             sf->WriteList(name+"/kinetic_backward_error", kineticBackwardError.data(), count);

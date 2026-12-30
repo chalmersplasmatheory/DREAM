@@ -12,9 +12,16 @@ namespace DREAM::KineticPreconditioner {
 
     // These values are written to solver/kinetic_status.
     enum class Status { CONVERGED = 0, UNSUPPORTED = 1, BREAKDOWN = 2, ITERATION_LIMIT = 3, SKIPPED = 4 };
+    enum class Method { PLAIN = 0, FORWARD = 1 };
+    struct Feedback {
+        Method method = Method::PLAIN;
+        // Global fluid coordinates in the assembled Newton system.
+        std::vector<PetscInt> columns;
+    };
+
     struct Result {
         Status status = Status::UNSUPPORTED;
-        int iterations = 0;
+        int iterations = 0, method = -1, attempts = 0;
         double backwardError = -1, relativeResidual = -1;
     };
 
@@ -22,6 +29,7 @@ namespace DREAM::KineticPreconditioner {
     // A is already preconditioned. With both weights, b and x are in
     // physical units. Otherwise they use the original linear coordinates.
     Result TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &,
-        Vec left = nullptr, Vec right = nullptr);
+        Vec left = nullptr, Vec right = nullptr,
+        const Feedback & = {});
 } // namespace DREAM::KineticPreconditioner
 #endif

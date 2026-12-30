@@ -43,8 +43,8 @@ namespace DREAM {
         std::vector<bool> usedBackupInverter;
 
         bool kineticSolver = false, kineticFailed = false;
-        int kineticSkip = 0;
-        std::vector<int32_t> kineticStatus, kineticIterations;
+        int kineticSkip = 0, kineticFeedback = 0;
+        std::vector<int32_t> kineticStatus, kineticIterations, kineticMethod, kineticAttempts;
         std::vector<real_t> kineticBackwardError, kineticRelativeResidual;
         bool TryKineticSolve(bool physical);
 
@@ -89,7 +89,10 @@ namespace DREAM {
 		virtual void SetInitialGuess(const real_t*) override;
 		virtual void Solve(const real_t, const real_t) override;
         void ResetSolution();
-        void SetKineticSolver(bool enable) { kineticSolver = enable; }
+        void SetKineticSolver(bool enable, int feedback = 0) {
+            kineticSolver = enable;
+            kineticFeedback = feedback;
+        }
 		
 		void AcceptSolution();
         void SaveNumericalJacobian(const std::string& name="petsc_jacobian");

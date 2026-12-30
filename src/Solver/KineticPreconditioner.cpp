@@ -328,6 +328,100 @@ namespace {
         }
     };
 
+    // One slot per selected quantity that actually touches a surface.
+    // Reuse storage between disjoint surfaces, including different grids.
+    // keys[s][q] is a fluid index, while w[q] uses global kinetic indices.
+    struct Response {
+        std::vector<std::vector<Index>> keys;
+        std::vector<Vector> w;
+        std::vector<Index> owner;
+
+        bool Build(const System &a, const std::vector<Index> &fluid, const std::vector<Index> &map,
+            const std::vector<Surface> &surfaces, const std::vector<SurfaceLU> &blocks,
+            const std::vector<Index> &indices, Vector &product
+        ) {
+            const Index n = fluid.size();
+            if (indices.empty())
+                return false;
+            std::vector<bool> selected(n);
+            for (Index j : indices) {
+                if (j < 0 || j >= a.n || map[j] < 0)
+                    return false;
+                selected[map[j]] = true;
+            }
+            keys.resize(surfaces.size());
+            owner.assign(a.n, -1);
+            for (size_t s = 0; s < surfaces.size(); s++) {
+                const auto &g = surfaces[s];
+                std::fill_n(owner.begin()+g.first, g.np*g.nxi, s);
+            }
+
+            // Traverse only B or C, ignoring reserved zeros. Stop if a
+            // nonlocal coupling would exceed the per-surface storage cap.
+            auto collect = [&](Index i, Index j, double value) {
+                auto &ids = keys[owner[i]];
+                const size_t q = std::find(ids.begin(), ids.end(), j) - ids.begin();
+                if (q == ids.size()) {
+                    if (q == 3u)
+                        return false;
+                    ids.push_back(j);
+                    if (q == w.size())
+                        w.emplace_back(a.n);
+                }
+                w[q][i] = value;
+                return true;
+            };
+{
+                for (Index i = 0; i < a.n; i++) {
+                    if (map[i] >= 0)
+                        continue;
+                    for (Index p = a.row[i]; p < a.row[i+1]; p++) {
+                        const Index j = map[a.col[p]];
+                        if (j >= 0 && selected[j] && a.value[p] != 0 && !collect(i, j, a.value[p]))
+                            return false;
+                    }
+                }
+            }
+            if (w.empty())
+                return false;
+
+            for (size_t s = 0; s < surfaces.size(); s++)
+                for (size_t q = 0; q < keys[s].size(); q++) {
+                    blocks[s].Sweep<true>(w[q]);
+                    blocks[s].Sweep<false>(w[q]);
+                }
+
+            // Unscaled feedback matrix. FluidLU restricts both axes to
+            // the forced subsystem before subtracting it from D.
+            product.assign(n*n, 0);
+            // C W includes all fluid output equations.
+            for (Index j = 0; j < n; j++)
+                for (Index p = a.row[fluid[j]]; p < a.row[fluid[j]+1]; p++) {
+                    const Index i = a.col[p];
+                    if (map[i] >= 0 || a.value[p] == 0)
+                        continue;
+                    const auto &ids = keys[owner[i]];
+                    for (size_t q = 0; q < ids.size(); q++)
+                        product[j*n+ids[q]] += a.value[p] * w[q][i];
+                }
+            return true;
+        }
+
+        void Apply(const std::vector<Surface> &surfaces, Vector &v, const Vector &y) const {
+            for (size_t s = 0; s < surfaces.size(); s++) {
+                const auto &g = surfaces[s];
+                const Index end = g.first + g.np*g.nxi;
+                for (size_t q = 0; q < keys[s].size(); q++) {
+                    const Index j = keys[s][q];
+{
+                        for (Index i = g.first; i < end; i++)
+                            v[i] -= w[q][i] * y[j];
+                    }
+                }
+            }
+        }
+    };
+
     // The nonkinetic block is small for the intended grids. Equilibrate
     // each equation and prefer the diagonal in near-ties to avoid polluting
     // trace charge states with large current and energy rows.
@@ -337,7 +431,9 @@ namespace {
         Vector lu, scale;
 
       public:
-        bool Factor(const System &a, const std::vector<Index> &rows, const std::vector<Index> &map) {
+        bool Factor(const System &a, const std::vector<Index> &rows, const std::vector<Index> &map,
+            const Vector &product = {}
+        ) {
             n = rows.size();
             lu.resize(n * n);
             pivot.resize(n);
@@ -381,6 +477,11 @@ namespace {
                     if (!active[j])
                         lu[i * n + j] = 0;
 
+            if (!product.empty())
+                for (Index i : queue)
+                    for (Index j : queue)
+                        lu[i*n+j] -= product[i*n+j] / scale[i];
+
             for (Index i = 0; i < n; i++) {
                 Index best = i;
                 for (Index j = i + 1; j < n; j++)
@@ -422,7 +523,99 @@ namespace {
         }
     };
 
-    Result Iterate(const System &a, const std::vector<Surface> &surfaces, Vector &x) {
+    Result Trial(const System &a, const std::vector<Surface> &surfaces, Vector &x,
+        const std::vector<Index> &fluid, const std::vector<Index> &map,
+        const std::vector<SurfaceLU> &blocks, const FluidLU &d,
+        const Feedback &feedback, Method method
+    ) {
+        Result result;
+        Response response;
+        FluidLU schur;
+        const bool forward = method == Method::FORWARD;
+        if (method != Method::PLAIN) {
+            Vector product;
+            const auto &indices = feedback.columns;
+            if (!response.Build(a, fluid, map, surfaces, blocks, indices, product))
+                return result;
+            if (!schur.Factor(a, fluid, map, product)) {
+                result.status = Status::BREAKDOWN;
+                return result;
+            }
+        }
+
+        result.method = static_cast<int>(method);
+        result.attempts = 1;
+        result.status = Status::BREAKDOWN;
+        Vector predictor;
+        Vector r(a.rhs, a.rhs + a.n), dx(a.n), y(fluid.size());
+        x.assign(a.n, 0);
+        int budget = maxIterations;
+        for (int k = 1; k <= budget; k++) {
+            result.iterations = k;
+            // The predictor uses every column of B. The last fluid
+            // update always sees all of C, including kinetic ionization.
+            for (size_t j = 0; j < fluid.size(); j++)
+                y[j] = r[fluid[j]];
+            d.Solve(y);
+            if (forward)
+                predictor = y;
+
+            for (Index i = 0; i < a.n; i++) {
+                if (map[i] >= 0)
+                    continue;
+                double v = r[i];
+                for (Index p = a.row[i]; p < a.row[i + 1]; p++) {
+                    const Index j = map[a.col[p]];
+                    if (j >= 0)
+                        v -= a.value[p] * y[j];
+                }
+                dx[i] = v;
+            }
+            for (const auto &block : blocks) {
+                block.Sweep<true>(dx);
+                block.Sweep<false>(dx);
+            }
+
+            for (size_t j = 0; j < fluid.size(); j++) {
+                const Index i = fluid[j];
+                double v = forward ? 0 : r[i];
+                for (Index p = a.row[i]; p < a.row[i + 1]; p++)
+                    if (map[a.col[p]] < 0)
+                        v -= a.value[p] * dx[a.col[p]];
+                y[j] = v;
+            }
+            if (forward) {
+                // z = M^{-1}(r_k - B predictor), s = -(D - C W)^{-1} C z
+                // Return (z - W s, predictor + s).
+                schur.Solve(y);
+                response.Apply(surfaces, dx, y);
+                for (size_t j = 0; j < fluid.size(); j++)
+                    y[j] += predictor[j];
+            } else
+                d.Solve(y);
+            for (size_t j = 0; j < fluid.size(); j++)
+                dx[fluid[j]] = y[j];
+            for (Index i = 0; i < a.n; i++)
+                x[i] += dx[i];
+
+            if (!a.Residual(x, r, result))
+                return result;
+            if (result.backwardError <= backwardTolerance && result.relativeResidual <= relativeTolerance) {
+                result.status = Status::CONVERGED;
+                return result;
+            }
+            // Only retry if the componentwise test already passed. A row
+            // cleaned relative to its local scale can still dominate ||r||.
+            if (k == maxIterations && result.backwardError <= backwardTolerance)
+                budget += 2 * cleanupPasses;
+        }
+        result.status = Status::ITERATION_LIMIT;
+        return result;
+    }
+
+    Result Iterate(const System &a, const std::vector<Surface> &surfaces, Vector &x,
+        const Feedback &feedback
+    ) {
         Result result;
         // Preserve the actual matrix order. Multiple kinetic grids, disjoint
         // radial slices, and scalar unknowns between them are all permitted.
@@ -456,60 +649,10 @@ namespace {
         if (!d.Factor(a, fluid, map))
             return result;
 
-        Vector r(a.rhs, a.rhs + a.n), dx(a.n), y(fluid.size());
-        x.assign(a.n, 0);
-        int budget = maxIterations;
-        for (int k = 1; k <= budget; k++) {
-            result.iterations = k;
-            // Symmetric block Gauss-Seidel on [K B; C D]. Retain both
-            // directions of feedback without forming C K^{-1} B.
-            for (size_t j = 0; j < fluid.size(); j++)
-                y[j] = r[fluid[j]];
-            d.Solve(y);
-
-            for (Index i = 0; i < a.n; i++) {
-                if (map[i] >= 0)
-                    continue;
-                double v = r[i];
-                for (Index p = a.row[i]; p < a.row[i + 1]; p++) {
-                    const Index j = map[a.col[p]];
-                    if (j >= 0)
-                        v -= a.value[p] * y[j];
-                }
-                dx[i] = v;
-            }
-            for (const auto &block : blocks) {
-                block.Sweep<true>(dx);
-                block.Sweep<false>(dx);
-            }
-
-            for (size_t j = 0; j < fluid.size(); j++) {
-                const Index i = fluid[j];
-                double v = r[i];
-                for (Index p = a.row[i]; p < a.row[i + 1]; p++)
-                    if (map[a.col[p]] < 0)
-                        v -= a.value[p] * dx[a.col[p]];
-                y[j] = v;
-            }
-            d.Solve(y);
-            for (size_t j = 0; j < fluid.size(); j++)
-                dx[fluid[j]] = y[j];
-            for (Index i = 0; i < a.n; i++)
-                x[i] += dx[i];
-
-            if (!a.Residual(x, r, result))
-                return result;
-            if (result.backwardError <= backwardTolerance && result.relativeResidual <= relativeTolerance) {
-                result.status = Status::CONVERGED;
-                return result;
-            }
-            // Only retry if the componentwise test already passed. A row
-            // cleaned relative to its local scale can still dominate ||r||.
-            if (k == maxIterations && result.backwardError <= backwardTolerance)
-                budget += 2 * cleanupPasses;
-        }
-        result.status = Status::ITERATION_LIMIT;
-        return result;
+        result = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, feedback.method);
+        if (result.status != Status::UNSUPPORTED || feedback.method == Method::PLAIN)
+            return result;
+        return Trial(a, surfaces, x, fluid, map, blocks, d, feedback, Method::PLAIN);
     }
 
     // Debug builds can trap arithmetic exceptions. Reject a bad trial instead
@@ -524,7 +667,9 @@ namespace {
     };
 } // namespace
 
-Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &surfaces, Vec left, Vec right) {
+Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::vector<Surface> &surfaces, Vec left, Vec right,
+    const Feedback &feedback
+) {
     Vector candidate;
     Result result;
     {
@@ -538,7 +683,7 @@ Result DREAM::KineticPreconditioner::TrySolve(Mat A, Vec b, Vec x, const std::ve
         try {
             if (left && !a.Normalize(left, right))
                 return result;
-            result = Iterate(a, surfaces, candidate);
+            result = Iterate(a, surfaces, candidate, feedback);
             if (left && result.status == Status::CONVERGED && !a.ToPhysical(candidate))
                 result.status = Status::BREAKDOWN;
         } catch (const std::bad_alloc &) {
