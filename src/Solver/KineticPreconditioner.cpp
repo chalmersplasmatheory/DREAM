@@ -607,7 +607,7 @@ namespace {
     Result Trial(const System &a, const std::vector<Surface> &surfaces, Vector &x,
         const std::vector<Index> &fluid, const std::vector<Index> &map,
         const std::vector<SurfaceLU> &blocks, const FluidLU &d,
-        const Feedback &feedback, Method method
+        const Feedback &feedback, Method method, bool *deferPlain = nullptr
     ) {
         Result result;
         Response response;
@@ -631,6 +631,7 @@ namespace {
         Vector predictor;
         Vector r(a.rhs, a.rhs + a.n), dx(a.n), y(fluid.size());
         x.assign(a.n, 0);
+        double secondUpdate = 0;
         int budget = maxIterations;
         for (int k = 1; k <= budget; k++) {
             result.iterations = k;
@@ -691,6 +692,21 @@ namespace {
                 result.status = Status::CONVERGED;
                 return result;
             }
+            // A slow fluid mode can survive a rapid decrease in the
+            // normwise residual. This heuristic changes trial order only.
+            if (deferPlain && (k == 2 || k == 3)) {
+                double update = 0;
+                for (Index i : feedback.columns)
+                    if (i >= 0 && i < a.n && map[i] >= 0)
+                        update = std::max(update, std::abs(dx[i]));
+                if (k == 2)
+                    secondUpdate = update;
+                else if (secondUpdate > 0 && update > 0.25 * secondUpdate && result.backwardError > 1e-3) {
+                    *deferPlain = true;
+                    break;
+                }
+            }
+
             // Only retry if the componentwise test already passed. A row
             // cleaned relative to its local scale can still dominate ||r||.
             if (k == maxIterations && result.backwardError <= backwardTolerance)
@@ -746,13 +762,18 @@ namespace {
         // Reuse factors only within this call. Each retry starts at x=0
         // with its own cleanup schedule. Count rejected work as well.
         int passes = 0, attempts = 0;
-        Method order[] = {Method::PLAIN, Method::FORWARD, Method::MOMENTS};
+        Method order[] = {Method::PLAIN, Method::FORWARD, Method::MOMENTS, Method::PLAIN};
         if (feedback.preferred == Method::FORWARD)
             std::swap(order[0], order[1]);
         if (feedback.preferred == Method::MOMENTS)
             std::rotate(order, order+2, order+3);
-        for (Method method : order) {
-            auto next = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, method);
+        // On a cold choice only, postpone a slow plain iteration. Restore
+        // its full budget if both enhancements are unavailable or time out.
+        const bool probe = order[0] == Method::PLAIN && !feedback.columns.empty();
+        bool deferred = false;
+        for (int i = 0; i < (deferred ? 4 : 3); i++) {
+            auto next = Trial(a, surfaces, x, fluid, map, blocks, d, feedback, order[i],
+                probe && i == 0 ? &deferred : nullptr);
             if (next.status == Status::UNSUPPORTED)
                 continue;
             passes += next.iterations;

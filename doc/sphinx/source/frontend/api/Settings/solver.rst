@@ -321,6 +321,13 @@ subsequent systems. A time-step change greater than 10% clears the preference.
 The ordinary method is still available if the preferred method fails to
 converge. An arithmetic or factorization failure ends the structured trial.
 
+Without a remembered preference, AUTO can postpone a slow plain trial
+after three passes. It compares the largest selected fluid updates in
+passes two and three when the componentwise error is still large. If
+neither enhancement is available or converges within its budget, AUTO
+restarts the plain method with its full budget. This test only changes
+the order of attempts. It cannot accept a correction.
+
 Responses are rebuilt for each system. Each surface uses at most three
 forward columns or four moment rows. Empty or wider selections leave the original
 method available. All fluid equations and the full residual checks remain

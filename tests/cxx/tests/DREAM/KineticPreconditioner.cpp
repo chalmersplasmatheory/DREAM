@@ -185,6 +185,21 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
     if (!coupled.Accept(f, 2))
         return false;
 
+    // A chain across surfaces can temporarily look like slow feedback.
+    // No selected column enters K, so restore the full plain trial.
+    Problem chain;
+    chain.Set(26, 1, -1);
+    chain.Set(2, 26, -1);
+    chain.Set(27, 2, -1);
+    chain.Set(3, 27, -1);
+    chain.Set(0, 26, 1);
+    chain.Set(0, 2, 1);
+    Feedback probe;
+    probe.method = Method::AUTO;
+    probe.columns = {0};
+    if (!chain.Accept(probe, 0, 2))
+        return false;
+
     Problem q;
     if (!q.Reject({}, Status::UNSUPPORTED) || !q.Reject({{1, 6, 4}, {24, 6, 4}}, Status::UNSUPPORTED) ||
         !q.Reject({{1, 6, 10}}, Status::UNSUPPORTED) || !q.Reject({{1, 0, 1}}, Status::UNSUPPORTED))
