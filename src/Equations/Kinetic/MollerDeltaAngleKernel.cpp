@@ -447,3 +447,47 @@ void MollerDeltaAngleKernel::AccumulatePitch(
         }
     }
 }
+
+/**
+ * Reverse the two contractions of AccumulateRow. We store the incident
+ * rows compactly until the optional reconstruction solve is complete.
+ * No dense matrix on the product of the two momentum grids is formed.
+ */
+void MollerDeltaAngleKernel::SetSourceTranspose(
+    len_t ir, const real_t *in, const real_t *sigma, real_t *out
+) const {
+    const auto &s = surfaces[ir];
+    const auto &weights = s.momentum;
+    const len_t nl = s.incidentPitch.size(), nj = s.receivingPitch.size();
+    const len_t np = gridP->GetNp1(ir), nq = gridK->GetNp1(ir);
+    const len_t nc = GetPrimaryPitchColumns(ir);
+    std::vector<real_t> row(nj), u(nl), packed(np*nl, 0);
+    for (len_t i = 0; i < nq; ++i) {
+        for (len_t j = 0; j < nj; ++j)
+            row[j] = in[s.receivingPitch[j]*nq+i];
+        for (len_t g = weights.rowOffsets[i]; g < weights.rowOffsets[i+1]; ++g) {
+            const auto &group = weights.groups[g];
+            for (len_t l = 0; l < nl; ++l) {
+                const auto &c = s.columns[group.angular*nl+l];
+                const auto &d = s.values[group.angular];
+                real_t sum = 0;
+                for (len_t j = 0; j < c.count; ++j)
+                    sum += row[c.first+j]*d[c.offset+j];
+                u[l] = sum;
+            }
+            for (len_t k = 0; k < group.count; ++k) {
+                const len_t p = group.firstPrimary+k;
+                const real_t a = weights.values[group.offset+k]*sigma[i*np+p];
+                for (len_t l = 0; l < nl; ++l)
+                    packed[p*nl+l] += a*u[l];
+            }
+        }
+    }
+    std::fill_n(out, np*nc, 0);
+    for (len_t k = 0; k < np; ++k) {
+        if (s.reconstruction.HasSolve())
+            s.reconstruction.SolveTranspose(packed.data()+k*nl);
+        for (len_t l = 0; l < nl; ++l)
+            out[k*nc + s.incidentPitch[l]] = packed[k*nl+l];
+    }
+}

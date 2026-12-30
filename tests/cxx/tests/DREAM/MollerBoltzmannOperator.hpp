@@ -12,6 +12,7 @@ class MollerBoltzmannOperator : public UnitTest {
 
    private:
     struct Fixture;
+    bool CheckBO_Transpose(const Fixture&);
     bool CheckBO_LinearityInFPrimary(const Fixture&);
     bool CheckBO_JacobianFiniteDifferenceNt(const Fixture&);
     bool CheckBO_GlobalProductionIdentity(const Fixture&);

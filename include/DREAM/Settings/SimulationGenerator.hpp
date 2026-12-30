@@ -147,7 +147,7 @@ namespace DREAM {
             bool, bool, DREAM::FVM::Operator **transport=nullptr,
             DREAM::TransportAdvectiveBC **abc=nullptr, DREAM::TransportDiffusiveBC **dbc=nullptr,
             DREAM::RipplePitchScattering **rps=nullptr, DREAM::SynchrotronTerm **st=nullptr,
-			DREAM::TimeVaryingBTerm **tvbt=nullptr, bool rescaleMaxwellian=false
+			DREAM::TimeVaryingBTerm **tvbt=nullptr, bool rescaleMaxwellian=false, bool attach=true
         );
         static DREAM::FVM::Operator *ConstructTransportOperator_f(
             Settings*, const std::string&, DREAM::EquationSystem*, len_t,

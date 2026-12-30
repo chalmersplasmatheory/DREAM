@@ -158,6 +158,13 @@ void OtherQuantityHandler::RegisterQuantity(const std::string& name, bool ignore
     } else if (oq->GetGrid() != nullptr)
         RegisterQuantity(oq);
 }
+
+// Explicitly requested solves are added after wildcard registration.
+void OtherQuantityHandler::RegisterDiagnostic(OtherQuantity *oq) {
+    all_quantities.push_back(oq);
+    RegisterQuantity(oq);
+}
+
 void OtherQuantityHandler::RegisterQuantity(OtherQuantity *oq) {
     if (!oq->IsActive()) {
         oq->Activate();

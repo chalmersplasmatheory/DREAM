@@ -57,6 +57,8 @@ class MollerBoltzmannOperator : public FVM::EquationTerm {
         real_t scaleFactor = 1.0
     );
 
+    void ApplyTranspose(const real_t *z, const real_t *nTot, real_t *out) const;
+
     void UseTrialPrimary() { trialPrimary = true; }
     virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler *) override;
     virtual bool GridRebuilt() override;

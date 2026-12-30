@@ -138,7 +138,7 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     FVM::Operator **transport,
     TransportAdvectiveBC **advective_bc, TransportDiffusiveBC **diffusive_bc,
     RipplePitchScattering **ripple_Dxx, SynchrotronTerm **synchrotron,
-	TimeVaryingBTerm **timevaryingb, bool rescaleMaxwellian
+	TimeVaryingBTerm **timevaryingb, bool rescaleMaxwellian, bool attach
 ) {
     if (grid->HasTrappedPassingFaces()) {
         const int_t method = s->GetInteger(mod + "/adv_interp/p2");
@@ -282,6 +282,10 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     if (addInternalBC)
         eqn->SetAdvectionBoundaryConditions(FVM::FLUXGRIDTYPE_P1, FVM::AdvectionInterpolationCoefficient::AD_BC_MIRRORED, FVM::AdvectionInterpolationCoefficient::AD_BC_DIRICHLET);
 
+    // A diagnostic may need a private operator on the same grid, with
+    // different interpolation and no change to the live equation or seed.
+    if (!attach)
+        return eqn;
     eqsys->SetOperator(id_f, id_f, eqn, desc);
 
 

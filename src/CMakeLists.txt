@@ -223,6 +223,8 @@ set(dream_solvers
     "${PROJECT_SOURCE_DIR}/src/Solver/SolverLinearlyImplicit.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/SolverNonLinear.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/SolverAvalanche.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Solver/AvalancheAdjoint.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Solver/RunawayProbability.cpp"
     "${PROJECT_SOURCE_DIR}/src/Solver/NumericalJacobian.cpp"
 )
 

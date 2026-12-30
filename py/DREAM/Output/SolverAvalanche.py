@@ -13,7 +13,7 @@ class SolverAvalanche(Solver):
         self.iterations = int(data['iterations'][0])
         for key in ('residual', 'mirrorResidual', 'negativeFraction', 'reservoirResidual',
                     'shapeChange', 'scalarChange', 'normalizationDensity', 'growthRate',
-                    'criticalField'):
+                    'criticalField', 'growthRateDerivative', 'leftResidual'):
             if key in data:
                 setattr(self, key, float(data[key][0]))
 

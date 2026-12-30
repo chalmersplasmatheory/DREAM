@@ -30,13 +30,21 @@ namespace DREAM {
         void Evaluate(const Vector&, Vector&);
         void FieldColumn(const Vector&, Vector&);
         real_t Normalize(Vector&) const;
+        void AssembleShifted(real_t);
         void Iterate(Vector&, real_t);
         void Accept(Vector&);
+
+        // These are populated only on explicit request.
+        Vector value;
+        real_t slope = 0, leftResidual = 0;
+        void SolveAdjoint(const Vector&);
     public:
         SolverAvalanche(EquationSystem*, Settings*);
         static void ValidateSettings(EquationSystem*, Settings*);
         std::vector<len_t> ActiveUnknowns() const;
 
+        const real_t *GetAvalancheValue() const { return value.data(); }
+        const real_t *GetExternalValue() const { return &value[n]; }
         bool IsStationary() const override { return true; }
         bool HasSolution() const override { return converged; }
         void SetInitialGuess(const real_t*) override {}  // Read initialized unknowns in Solve().
