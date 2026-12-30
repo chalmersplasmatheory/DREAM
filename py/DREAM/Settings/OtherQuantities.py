@@ -97,6 +97,11 @@ class OtherQuantities:
         self._include = list()
 
 
+    def clear(self):
+        """Remove all requested diagnostics when reusing an existing case."""
+        self._include = []
+
+
     def include(self, *args):
         """
         Include one or more "other" quantities in the output.

@@ -154,11 +154,38 @@ class Grid:
         if self.t.size == 0:
             self.t = np.array([0])
 
+        # Other quantities usually omit the initial state. A stationary
+        # solution has one accepted state, which also carries diagnostics.
+        if 'otherTimeIndex' in grid:
+            idx = np.asarray(grid['otherTimeIndex'][:])
+            if (idx.ndim != 1 or idx.dtype.kind not in 'iu' or
+                    np.any(idx < 0) or np.any(idx >= self.t.size) or
+                    np.any(idx[1:] <= idx[:-1])):
+                raise OutputException("Invalid grid/otherTimeIndex.")
+            self.otherTimeIndex = idx.astype(np.intp)
+        else:
+            self.otherTimeIndex = np.arange(1, self.t.size)
+        self.otherTime = np.asarray(self.t[:])[self.otherTimeIndex]
+
         if 'hottail' in grid:
             self.hottail = self._generateMomentumGrid('hottail', data=grid['hottail'])
 
         if 'runaway' in grid:
             self.runaway = self._generateMomentumGrid('runaway', data=grid['runaway'])
+
+
+    def otherToUnknown(self, t=None):
+        """Map indices on the shared diagnostic time axis to saved states."""
+        if t is None:
+            t = slice(None)
+        elif isinstance(t, (list, tuple, range)):
+            t = list(t)
+        selection = self.otherTimeIndex[t]
+        if np.isscalar(selection):
+            return int(selection)
+        if isinstance(t, slice) and selection.size and np.all(np.diff(selection) == 1):
+            return slice(int(selection[0]), int(selection[-1])+1)
+        return selection.tolist()
 
 
     def _generateMomentumGrid(self, name, data):

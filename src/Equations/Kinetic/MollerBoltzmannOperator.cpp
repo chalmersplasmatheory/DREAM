@@ -145,6 +145,12 @@ void MollerBoltzmannOperator::Rebuild(real_t /*t*/, real_t /*dt*/, FVM::UnknownQ
             t_source_rebuilt = -std::numeric_limits<real_t>::infinity();
         this->unknowns = uqh;
     }
+    // A sequence of stationary iterates has no distinct history times.
+    if (trialPrimary) {
+        SetSourceVector(unknowns->GetUnknownData(id_f_primary));
+        return;
+    }
+
     // Adaptive half-step and full-step trials may have the same endpoint t,
     // but different previous solutions. Cache against the time of the data
     // actually used, which is unchanged during Newton iterations.

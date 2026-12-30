@@ -43,6 +43,7 @@ class MollerBoltzmannOperator : public FVM::EquationTerm {
     // Fraction of a stored primary pitch cell assigned to the +1 pole.
     std::vector<real_t> positivePoleFraction; // [ir * NxiP + l]
 
+    bool trialPrimary = false;
     void ValidateInputParameters() const;
     void ValidateGridAssumptions() const;
 
@@ -56,6 +57,7 @@ class MollerBoltzmannOperator : public FVM::EquationTerm {
         real_t scaleFactor = 1.0
     );
 
+    void UseTrialPrimary() { trialPrimary = true; }
     virtual void Rebuild(const real_t, const real_t, FVM::UnknownQuantityHandler *) override;
     virtual bool GridRebuilt() override;
     virtual void SetMatrixElements(FVM::Matrix *, real_t *) override;

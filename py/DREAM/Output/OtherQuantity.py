@@ -13,7 +13,7 @@ class OtherQuantity(UnknownQuantity):
         attr = {'description': description}
         super().__init__(name=name, data=data, grid=grid, attr=attr, output=output)
 
-        self.time = grid.t[1:]
+        self.time = grid.otherTime
 
 
     def __repr__(self):
@@ -39,22 +39,8 @@ class OtherQuantity(UnknownQuantity):
 
 
     def _renormalizeTimeIndexForUnknown(self, t):
-        """
-        Tries to re-normalize the given time index so that it correctly indexes
-        a regular unknown quantity (which has a different time base).
-        """
-        if t is None:
-            t = slice(None)
+        return self.grid.otherToUnknown(t)
 
-        start, stop, step = t.start, t.stop, t.step
-        if start is None or start == 0:
-            start = 1
-        if stop is not None:
-            stop += 1
-
-        t = slice(start, stop, step)
-
-        return t
 
     def new_like(self, name=None, data=None, grid=None, output=None, attr=None, description=None):
         """

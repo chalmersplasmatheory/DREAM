@@ -129,6 +129,9 @@ class OtherQuantities:
                 #raise Exception("Unrecognized number of dimensions of other quantity '{}': {}.".format(name, data.ndim))
                 o = OtherQuantity(name=name, data=data, description=desc, grid=self.grid, output=self.output)
 
+        if o.data.shape[0] != self.grid.otherTime.size:
+            raise ValueError(f"Time axis mismatch in other/{self.name}/{name}.")
+
         setattr(self, name, o)
         self.quantities[name] = o
 

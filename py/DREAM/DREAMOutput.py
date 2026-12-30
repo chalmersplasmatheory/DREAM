@@ -13,6 +13,7 @@ from .Output.EquationSystem import EquationSystem
 from .Output.Grid import Grid
 from .Output.IonMetaData import IonMetaData
 from .Output.OtherQuantityHandler import OtherQuantityHandler
+from .Output.SolverAvalanche import SolverAvalanche
 from .Output.SolverLinear import SolverLinear
 from .Output.SolverNonLinear import SolverNonLinear
 from .Output.Timings import Timings
@@ -83,6 +84,8 @@ class DREAMOutput:
                 return SolverLinear(solverdata, output)
             elif solverdata['type'] == SettingsSolver.NONLINEAR:
                 return SolverNonLinear(solverdata, output)
+            elif solverdata['type'] == SettingsSolver.AVALANCHE:
+                return SolverAvalanche(solverdata, output)
         else:
             print('WARNING: Invalid solver data given.')
             return None

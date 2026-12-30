@@ -10,6 +10,12 @@ from . Preconditioner import Preconditioner
 
 LINEAR_IMPLICIT = 1
 NONLINEAR       = 2
+AVALANCHE       = 3
+
+FIXED_FIELD = 1
+MARGINAL    = 2
+EXTERNAL_RP = 1
+LOSS        = 2
 
 BACKUP_SOLVER_NONE    = 0
 LINEAR_SOLVER_LU      = 1
@@ -31,6 +37,8 @@ class Solver:
         """
         Constructor.
         """
+        self.avalancheMode = None
+        self.reservoir = None
         self.setType(ttype)
 
         self.debug_printmatrixinfo = False
@@ -175,16 +183,31 @@ class Solver:
 
 
     def setType(self, ttype):
+        """Select the linearly implicit, nonlinear or avalanche solver."""
+        if ttype not in (LINEAR_IMPLICIT, NONLINEAR, AVALANCHE):
+            raise DREAMException(f"Solver: Unrecognized solver type {ttype}.")
+        self.type = ttype
+
+
+    def setAvalancheMode(self, mode, *, reservoir):
         """
-        Specifies which type of solver to use (either ``LINEAR_IMPLICIT``
-        or ``NONLINEAR``).
+        Solve for growth at FIXED_FIELD, or for the MARGINAL field at
+        zero growth. LOSS discards outgoing particles. EXTERNAL_RP
+        retains them as infinite-energy primaries on a growing branch.
         """
-        if ttype == LINEAR_IMPLICIT:
-            self.type = ttype
-        elif ttype == NONLINEAR:
-            self.type = ttype
-        else:
-            raise DREAMException("Solver: Unrecognized solver type: {}.".format(ttype))
+        self.setType(AVALANCHE)
+        self.avalancheMode = mode
+        self.reservoir = reservoir
+        self._verifyAvalancheMode()
+
+
+    def _verifyAvalancheMode(self):
+        if self.avalancheMode not in (FIXED_FIELD, MARGINAL):
+            raise DREAMException("Choose FIXED_FIELD or MARGINAL.")
+        if self.reservoir not in (EXTERNAL_RP, LOSS):
+            raise DREAMException("Choose EXTERNAL_RP or LOSS explicitly.")
+        if self.avalancheMode == MARGINAL and self.reservoir != LOSS:
+            raise DREAMException("A marginal avalanche mode requires LOSS.")
 
 
     def fromdict(self, data):
@@ -194,6 +217,10 @@ class Solver:
         self.type = int(scal(data['type']))
         self.linsolv = int(scal(data['linsolv']))
         
+        if self.type == AVALANCHE and 'avalanche' in data:
+            self.avalancheMode = int(scal(data['avalanche']['mode']))
+            self.reservoir = int(scal(data['avalanche']['reservoir']))
+
         if 'maxiter' in data:
             self.maxiter = int(scal(data['maxiter']))
 
@@ -253,6 +280,9 @@ class Solver:
         data['preconditioner'] = self.preconditioner.todict()
 
         data['tolerance'] = self.tolerance.todict()
+        if self.type == AVALANCHE:
+            data['avalanche'] = {'mode': self.avalancheMode, 'reservoir': self.reservoir}
+
         if self.type == LINEAR_IMPLICIT:
             data['debug'] = {
                 'printmatrixinfo': self.debug_printmatrixinfo,
@@ -286,7 +316,16 @@ class Solver:
         """
         Verifies that the settings of this object are consistent.
         """
-        if self.type == LINEAR_IMPLICIT:
+        if self.type == AVALANCHE:
+            self._verifyAvalancheMode()
+            if self.linsolv not in (LINEAR_SOLVER_LU, LINEAR_SOLVER_MKL, LINEAR_SOLVER_MKL_SCHUR):
+                raise DREAMException("Avalanche modes require LU, MKL or MKL_SCHUR.")
+            if not isinstance(self.maxiter, int) or self.maxiter < 2:
+                raise DREAMException("At least two avalanche iterations are required.")
+            self.tolerance.verifySettings()
+            if not 0 < self.tolerance.reltol < 1:
+                raise DREAMException("Choose a relative tolerance strictly between zero and one.")
+        elif self.type == LINEAR_IMPLICIT:
             self.verifyLinearSolverSettings()
 
             if type(self.debug_printmatrixinfo) != bool:

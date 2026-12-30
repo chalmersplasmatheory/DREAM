@@ -142,17 +142,20 @@ void RosenbluthPutvinskiBoltzmann::RebuildPrimaryDensities(FVM::UnknownQuantityH
         densitiesValid = false;
     }
     const real_t t = unknowns->GetUnknownDataPreviousTime(idNRe);
-    if (densitiesValid && t == previousTime)
+    if (!trialPrimary && densitiesValid && t == previousTime)
         return;
 
     for (auto &pole : resolved) std::fill(pole.begin(), pole.end(), 0);
 
     // n_re includes all of f_re, not just its above-threshold part. Keep
     // the raw difference for diagnostics and floor only the source weight.
-    const real_t *nRe = unknowns->GetUnknownDataPrevious(idNRe);
+    const auto primaryData = [&](len_t id) {
+        return trialPrimary ? unknowns->GetUnknownData(id) : unknowns->GetUnknownDataPrevious(id);
+    };
+    const real_t *nRe = primaryData(idNRe);
     std::copy(nRe, nRe + externalRaw.size(), externalRaw.begin());
     if (runaway) {
-        const real_t *fRe = unknowns->GetUnknownDataPrevious(idFRe);
+        const real_t *fRe = primaryData(idFRe);
         for (len_t ir = 0, offset = 0; ir < runaway->GetNr(); ++ir) {
             externalRaw[ir] -= runaway->IntegralMomentumAtRadius(ir, fRe + offset);
             offset += runaway->GetMomentumGrid(ir)->GetNCells();
@@ -162,7 +165,7 @@ void RosenbluthPutvinskiBoltzmann::RebuildPrimaryDensities(FVM::UnknownQuantityH
         external[ir] = std::max(real_t(0), externalRaw[ir]);
 
     for (const auto &primary : primaryGrids) {
-        const real_t *f = unknowns->GetUnknownDataPrevious(primary.id);
+        const real_t *f = primaryData(primary.id);
         len_t offset = 0, pitchOffset = 0, momentumOffset = 0;
 
         for (len_t ir = 0; ir < primary.grid->GetNr(); ++ir) {

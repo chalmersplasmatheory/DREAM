@@ -101,6 +101,12 @@ void OutputGeneratorSFile::SaveGrids(const std::string& name, bool current) {
     else
         group = name + "/";
 
+    // A stationary diagnostic belongs to the single accepted snapshot.
+    if (eqsys->GetSolver()->IsStationary()) {
+        const int32_t index = 0;
+        sf->WriteList(group + "otherTimeIndex", &index, 1);
+    }
+
     // Time grid
     const real_t *t = this->eqsys->GetTimes().data();
     if (current)
@@ -334,7 +340,16 @@ void OutputGeneratorSFile::SaveTimings(const std::string& name) {
 void OutputGeneratorSFile::SaveUnknowns(const std::string& name, bool current) {
     this->sf->CreateStruct(name);
 
-    if (current)
+    auto *solver = eqsys->GetSolver();
+    if (solver->IsStationary()) {
+        // Never publish the seed or a failed iterate as a normalized mode.
+        if (solver->HasSolution()) {
+            auto ids = solver->GetNonTrivials();
+            ids.push_back(unknowns->GetUnknownID(OptionConstants::UQTY_E_FIELD));
+            for (len_t id : ids)
+                unknowns->GetUnknown(id)->SaveSFileCurrent(sf, name, false);
+        }
+    } else if (current)
         this->unknowns->SaveSFileCurrent(this->sf, name, false);
     else
         this->unknowns->SaveSFile(this->sf, name, false);

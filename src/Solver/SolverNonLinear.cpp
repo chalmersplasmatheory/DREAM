@@ -109,16 +109,7 @@ void SolverNonLinear::AllocateJacobianMatrix() {
     if (this->jacobian != nullptr)
         delete this->jacobian;
 	this->jacobian = new FVM::BlockMatrix();
-
-	for (len_t i = 0; i < nontrivial_unknowns.size(); i++) {
-		len_t id = nontrivial_unknowns[i];
-		UnknownQuantityEquation *eqn = this->unknown_equations->at(id);
-
-		unknownToMatrixMapping[id] =
-			this->jacobian->CreateSubEquation(eqn->NumberOfElements(), eqn->NumberOfNonZeros_jac(), id);
-	}
-
-	this->jacobian->ConstructSystem();
+    ConstructJacobian(this->jacobian);
 }
 
 /**

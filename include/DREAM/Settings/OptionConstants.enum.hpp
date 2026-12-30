@@ -126,7 +126,16 @@ enum radialgrid_numeric_format {
 /////////////////////////////////////
 enum solver_type {
     SOLVER_TYPE_LINEARLY_IMPLICIT=1,
-    SOLVER_TYPE_NONLINEAR=2
+    SOLVER_TYPE_NONLINEAR=2,
+    SOLVER_TYPE_AVALANCHE=3
+};
+enum avalanche_mode {
+    AVALANCHE_FIXED_FIELD=1,
+    AVALANCHE_MARGINAL=2
+};
+enum avalanche_reservoir {
+    AVALANCHE_EXTERNAL_RP=1,
+    AVALANCHE_LOSS=2
 };
 // Linear solver type (used by both the linear-implicit
 // and nonlinear solvers)

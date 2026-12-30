@@ -3,9 +3,10 @@
 # ###############################################################
 
 import os
+import h5py
 
 from . import DREAMIO as DREAMIO
-from . helpers import merge_dicts
+from . helpers import merge_dicts, scal
 
 from .DREAMException import DREAMException
 
@@ -16,7 +17,7 @@ from .Settings.MomentumGrid import MomentumGrid
 from .Settings.OtherQuantities import OtherQuantities
 from .Settings.Output import Output
 from .Settings.RadialGrid import RadialGrid
-from .Settings.Solver import Solver
+from .Settings.Solver import Solver, AVALANCHE
 from .Settings.TimeStepper import TimeStepper
 from .Settings.Atomics import Atomics
 
@@ -71,7 +72,7 @@ class DREAMSettings:
 
                 self.fromdict(s)
 
-                if chain:
+                if chain and self.solver.type != AVALANCHE:
                     if 'output' in s and 'filename' in s['output']:
                         self.fromOutput(s['output']['filename'])
                         self.output.setFilename('output.h5')
@@ -81,7 +82,7 @@ class DREAMSettings:
             elif type(filename) == DREAMSettings:
                 self.fromdict(filename.todict(verify=False))
 
-                if chain:
+                if chain and self.solver.type != AVALANCHE:
                     self.fromOutput(filename.output.filename)
                     self.output.setFilename('output.h5')
 
@@ -118,6 +119,12 @@ class DREAMSettings:
 
 
     def fromdict(self, data, filename='<dictionary>'):
+        # Stationary inputs have no time grid. Defaults inserted by
+        # merge_dicts() may nevertheless contain an unset TimeStepper.
+        stationary = scal(data.get('solver', {}).get('type', 0)) == AVALANCHE
+        if stationary:
+            data = {k: v for k, v in data.items() if k != 'timestep'}
+
         sets  = list(self.settings.keys())
         other = ['init']
 
@@ -153,6 +160,8 @@ class DREAMSettings:
             self.init['eqsysignore'] = self.init['eqsysignore'].split(';')
 
         # Warn about missing settings
+        if stationary:
+            sets.remove('timestep')
         missing = sets+other
         if len(missing) > 0:
             for s in missing:
@@ -191,6 +200,11 @@ class DREAMSettings:
                    thus NOT from the specified output file.
         timeindex: Index of time point to use for initializing the simulation.
         """
+        if os.path.isfile(filename) and h5py.is_hdf5(filename):
+            with h5py.File(filename, 'r') as f:
+                if 'solver/avalanche/isNormalized' in f:
+                    raise DREAMException("A normalized avalanche mode cannot be used as a physical restart.")
+
         # Input as relative or absolute path?
         if relpath:
             fname = filename
@@ -241,6 +255,8 @@ class DREAMSettings:
 
         data = {}
         for key, setting in self.settings.items():
+            if key == 'timestep' and self.solver.type == AVALANCHE:
+                continue
             data[key] = setting.todict(verify=False)
 
         data['init'] = {}
@@ -261,7 +277,9 @@ class DREAMSettings:
         Verify that the DREAM run has been correctly configured
         and that all settings are consistent.
         """
-        for _, setting in self.settings.items():
+        for key, setting in self.settings.items():
+            if key == 'timestep' and self.solver.type == AVALANCHE:
+                continue
             setting.verifySettings()
 
         if ('fromfile' in self.init) and (self.init['fromfile'] != ''):
