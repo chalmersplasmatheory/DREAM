@@ -358,8 +358,7 @@ With any time stepper, the simulation can be stopped before ``tmax`` once an
 unknown crosses a threshold. The condition is checked after each accepted time
 step, and the step at which the simulation stops is always saved to the output.
 If several conditions are given, the simulation stops when any of them is met.
-Only unknowns of the equation system can be used, not other quantities (such
-as ``I_re``).
+Only unknowns of the equation system can be used, not other quantities.
 
 .. code-block:: python
 

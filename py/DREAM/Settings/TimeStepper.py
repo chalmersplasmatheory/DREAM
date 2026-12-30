@@ -210,7 +210,7 @@ class TimeStepper:
         charge state, then of the second, and so on.
 
         Only unknowns of the equation system can be used, not other
-        quantities (such as ``I_re``).
+        quantities.
 
         The condition is not checked before the time ``tmin``. This is
         useful when the unknown starts on the wrong side of the threshold,
