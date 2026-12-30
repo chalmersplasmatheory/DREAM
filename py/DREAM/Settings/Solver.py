@@ -25,7 +25,7 @@ class Solver:
     def __init__(
         self, ttype=LINEAR_IMPLICIT, linsolv=LINEAR_SOLVER_LU,
         maxiter=100, verbose=False, checkresidual=True,
-        savestatistics=True
+        savestatistics=True, robustmode=False
     ):
         """
         Constructor.
@@ -48,7 +48,8 @@ class Solver:
         self.backupsolver = None
         self.tolerance = ToleranceSettings()
         self.preconditioner = Preconditioner()
-        self.setOption(linsolv=linsolv, maxiter=maxiter, verbose=verbose, checkresidual=checkresidual, saveconvergenceinfo=False, savestatistics=savestatistics)
+        self.setOption(linsolv=linsolv, maxiter=maxiter, verbose=verbose, checkresidual=checkresidual, saveconvergenceinfo=False,
+                       savestatistics=savestatistics, robustmode=robustmode)
 
 
     def setDebug(self, printmatrixinfo=False, printjacobianinfo=False, savejacobian=False,
@@ -133,6 +134,15 @@ class Solver:
         self.setOption(checkresidual=checkresidual)
 
 
+    def setRobustMode(self, enabled=True):
+        """
+        Try ion and cold-energy continuation during severe physical clipping
+        and temporary Jacobian regularization for stalled kinetic TCDF solves.
+        Experimental and off by default. Both use the current Newton budget.
+        """
+        self.setOption(robustmode=enabled)
+
+
     def setSaveConvergenceInfo(self, saveconvergenceinfo):
         """
         If 'True', saves information about the non-linear convergence to the
@@ -152,7 +162,7 @@ class Solver:
     def setOption(
         self, linsolv=None, maxiter=None, verbose=None,
         checkresidual=None, saveconvergenceinfo=None,
-        savestatistics=None
+        savestatistics=None, robustmode=None
     ):
         """
         Sets a solver option.
@@ -167,6 +177,8 @@ class Solver:
             self.checkresidual = checkresidual
         if saveconvergenceinfo is not None:
             self.saveconvergenceinfo = saveconvergenceinfo
+        if robustmode is not None:
+            self.robustmode = robustmode
         if savestatistics is not None:
             self.savestatistics = savestatistics
 
@@ -198,6 +210,8 @@ class Solver:
 
         if 'verbose' in data:
             self.verbose = bool(scal(data['verbose']))
+
+        self.robustmode = bool(scal(data.get('robustmode', False)))
 
         if 'checkresidual' in data:
             self.checkresidual = bool(scal(data['checkresidual']))
@@ -277,6 +291,7 @@ class Solver:
                 data['backupsolver'] = self.backupsolver
 
             data['savestatistics'] = self.savestatistics
+            data['robustmode'] = self.robustmode
 
         return data
 
@@ -302,6 +317,8 @@ class Solver:
                 raise DREAMException(f"Solver: Invalid type of parameter 'maxiter': {type(self.maxiter)}. Expected integer.")
             elif type(self.verbose) != bool:
                 raise DREAMException(f"Solver: Invalid type of parameter 'verbose': {type(self.verbose)}. Expected boolean.")
+            elif type(self.robustmode) != bool:
+                raise DREAMException("Solver: 'robustmode' must be a boolean.")
             elif type(self.checkresidual) != bool:
                 raise DREAMException(f"Solver: Invalid type of parameter 'checkresidual': {type(self.checkresidual)}. Expected boolean.")
             elif type(self.saveconvergenceinfo) != bool:

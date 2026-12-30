@@ -3,10 +3,15 @@
  * the linear solvers of PETSc.
  */
 #include <iostream>
+#include <algorithm>
+#include <cmath>
 
 #include <string>
 #include <vector>
 #include "DREAM/IO.hpp"
+#include "DREAM/UnknownQuantityEquation.hpp"
+#include "DREAM/Equations/Fluid/IonTransientTerm.hpp"
+#include "FVM/Equation/TransientTerm.hpp"
 #include "DREAM/OutputGeneratorSFile.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/QuitException.hpp"
@@ -237,6 +242,8 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
     this->SwitchToMainInverter();
 
     this->nTimeStep++;
+    recoveryIterations = 0;
+    continuationIterations = 0;
 
 	this->t  = t;
 	this->dt = dt;
@@ -269,10 +276,108 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
 	if (this->saveStatistics) {
 		this->solver_time.push_back(this->t);
 		this->nIterations.push_back(this->iteration);
+        if (robustMode) {
+            nRecoveryIterations.push_back(recoveryIterations);
+            nContinuationIterations.push_back(continuationIterations);
+        }
 		this->usedBackupInverter.push_back(this->inverter == this->backupInverter);
 	}
 
     this->timeKeeper->StopTimer(timerTot);
+}
+
+namespace {
+    using Interpolation = FVM::AdvectionInterpolationCoefficient;
+
+    // Restrict continuation to known backward-Euler terms. A fluid
+    // energy row can have transport and source terms in the same operator.
+    vector<FVM::EquationTerm*> FindContinuationTerms(
+        const vector<len_t>& ids, const vector<UnknownQuantityEquation*>& eqns,
+        FVM::UnknownQuantityHandler *u
+    ) {
+        vector<FVM::EquationTerm*> terms;
+        if (!u->HasUnknown(OptionConstants::UQTY_W_COLD))
+            return terms;
+        const auto energy = u->GetUnknownID(OptionConstants::UQTY_W_COLD);
+        bool hasIon = false, hasEnergy = false;
+        for (auto id : ids) {
+            const auto& name = u->GetUnknown(id)->GetName();
+            const bool ions = name == OptionConstants::UQTY_ION_SPECIES;
+            if (!ions && name != OptionConstants::UQTY_T_COLD)
+                continue;
+            const auto& ops = eqns.at(id)->GetOperators();
+            const auto op = ops.find(ions ? id : energy);
+            if (op == ops.end() || !op->second)
+                continue;
+            for (auto *term : op->second->GetEquationTerms()) {
+                if (ions && dynamic_cast<IonTransientTerm*>(term))
+                    hasIon = true;
+                else if (!ions && dynamic_cast<FVM::TransientTerm*>(term))
+                    hasEnergy = true;
+                else
+                    continue;
+                terms.push_back(term);
+            }
+        }
+        if (!hasIon || !hasEnergy)
+            terms.clear();
+        return terms;
+    }
+
+    // The full rebuild always uses the physical dt. Only these two
+    // term types read a shorter interval while assembling F and J.
+    struct ScopedContinuation {
+        const vector<FVM::EquationTerm*> *terms;
+        FVM::UnknownQuantityHandler *unknowns;
+        real_t t, dt;
+
+        void Apply(real_t interval) const {
+            if (terms)
+                for (auto *p : *terms)
+                    p->Rebuild(t, interval, unknowns);
+        }
+        ~ScopedContinuation() { Apply(dt); }
+    };
+
+    // Restore the interpolation policy even on a failed inversion or exception.
+    class ScopedTCDFRecovery {
+        const vector<Interpolation*>& coefficients;
+    public:
+        explicit ScopedTCDFRecovery(const vector<Interpolation*>& c) : coefficients(c) {
+            for (auto *p : coefficients)
+                p->SetRegularizeTCDF(true);
+        }
+        ~ScopedTCDFRecovery() {
+            for (auto *p : coefficients)
+                p->SetRegularizeTCDF(false);
+        }
+    };
+
+    // Use the existing convergence norms. Store four scalars, no distribution copies.
+    struct KineticProgress {
+        len_t index;
+        len_t unrestricted = 0;
+        real_t history[4] = {};
+
+        bool Stalled(ConvergenceChecker *checker, real_t fraction) {
+            const real_t tol = checker->GetCorrectionTolerance(index);
+            if (fraction != 1 || !(tol > 0)) {
+                unrestricted = 0;
+                return false;
+            }
+            const real_t error = checker->GetErrorNorms()[index]/tol;
+            if (!std::isfinite(error)) {
+                unrestricted = 0;
+                return false;
+            }
+            const real_t past = history[unrestricted % 4];
+            history[unrestricted % 4] = error;
+            unrestricted++;
+            // Compare five consecutive unrestricted steps in the same solve.
+            return unrestricted >= 5 && error > 1 &&
+                past > 0 && error >= 0.5*past;
+        }
+    };
 }
 
 void SolverNonLinear::_InternalSolve() {
@@ -280,27 +385,113 @@ void SolverNonLinear::_InternalSolve() {
 	len_t iter = 0;
 	const real_t *x, *dx;
 	bool extiter_conv = (this->extiter == nullptr);
+    vector<Interpolation*> coefficients;
+    vector<KineticProgress> progress;
+    constexpr len_t stages = 12;
+    vector<FVM::EquationTerm*> transients;
+    bool tried = continuationIterations != 0;
+    // Leave room for ordinary Newton to find its own branch. The first
+    // eligible update is halfway through the budget, no earlier than 12.
+    const len_t firstRecovery = std::max<len_t>(12, MaxIter()/2);
+    if (robustMode && dt > 0 && firstRecovery + 1 < MaxIter()) {
+        for (len_t i = 0; i < nontrivial_unknowns.size(); i++) {
+            const auto id = nontrivial_unknowns[i];
+            const auto& name = unknowns->GetUnknown(id)->GetName();
+            if (name != OptionConstants::UQTY_F_HOT && name != OptionConstants::UQTY_F_RE)
+                continue;
+            const auto& ops = unknown_equations->at(id)->GetOperators();
+            const auto op = ops.find(id);
+            if (op == ops.end() || !op->second)
+                continue;
+            auto *ad = op->second->GetAdvectionDiffusion();
+            if (!ad)
+                continue;
+            const auto start = coefficients.size();
+            for (auto *p : {ad->GetInterpolationCoeff1(), ad->GetInterpolationCoeff2()})
+                if (p && p->CanRegularizeTCDF())
+                    coefficients.push_back(p);
+            if (coefficients.size() > start)
+                progress.push_back({i});
+        }
+    }
 	do {
+        bool converged = false, recovering = false, polishing = false;
+        len_t clipped = 0, remaining = 0;
+        for (auto& monitor : progress)
+            monitor.unrestricted = 0;
 		do {
 			iter++;
 			this->SetIteration(iter);
 
 REDO_ITER:
-			dx = this->TakeNewtonStep();
+            if (remaining) {
+                dx = this->TakeNewtonStep(&transients, std::ldexp(dt, -int(remaining)));
+                ++continuationIterations;
+            } else if (recovering) {
+                ScopedTCDFRecovery guard(coefficients);
+                dx = this->TakeNewtonStep();
+                ++recoveryIterations;
+            } else
+                dx = this->TakeNewtonStep();
 			// Solution rejected (solver likely switched)
 			if (dx == nullptr) {
+                recovering = polishing = false;
+                remaining = clipped = 0;
+                for (auto& monitor : progress)
+                    monitor.unrestricted = 0;
 				if (iter < this->MaxIter())
 					goto REDO_ITER;
 				else
 					throw SolverException("Maximum number of iterations reached while dx=nullptr.");
 			}
 
-			x  = UpdateSolution(dx);
+            real_t fraction;
+            x = UpdateSolution(dx, &fraction);
+            AcceptSolution();
+            converged = IsConverged(x, dx);
 
-			// TODO backtracking...
-			
-			AcceptSolution();
-		} while (!IsConverged(x, dx));
+            // Each predictor is exactly one Newton update. It cannot
+            // terminate the solve or enter the TCDF stall history.
+            if (remaining) {
+                --remaining;
+                converged = false;
+                continue;
+            }
+
+            // Do not change a successful solve for a single small step.
+            // Reserve room for ordinary correction at the target dt.
+            if (robustMode && dt > 0 && !tried && !recovering && !polishing &&
+                !converged && iter + stages + 2 < MaxIter()) {
+                clipped = fraction < 0.01 ? clipped+1 : 0;
+                if (clipped == 2) {
+                    tried = true;
+                    transients = FindContinuationTerms(nontrivial_unknowns, *unknown_equations, unknowns);
+                    if (!transients.empty() && std::ldexp(dt, -int(stages)) > 0) {
+                        this->ResetSolution();
+                        for (auto& monitor : progress)
+                            monitor.unrestricted = 0;
+                        remaining = stages;
+                        if (Verbose())
+                            IO::PrintInfo("Severe Newton clipping. Restarting with ion and energy continuation.");
+                        continue;
+                    }
+                }
+            }
+
+            // Never accept convergence on a regularized step. Reserve a
+            // normal update before the cap, which is checked by IsConverged.
+            if (recovering && (converged || iter + 2 >= MaxIter())) {
+                recovering = false;
+                polishing = true;
+                converged = false;
+            } else if (!recovering && !polishing && !converged && iter + 2 < MaxIter() &&
+                iter + 5 >= firstRecovery) {
+                for (auto& monitor : progress)
+                    recovering |= monitor.Stalled(convChecker, fraction);
+                if (recovering && Verbose())
+                    IO::PrintInfo("Stalled kinetic correction. Regularizing TCDF Jacobian.");
+            }
+        } while (!converged);
 
 		if (this->checkResidual && !IsResidualConverged()) {
 			DREAM::IO::PrintWarning(
@@ -350,9 +541,13 @@ void SolverNonLinear::StoreSolution(const real_t *x) {
 /**
  * Calculate the next Newton step to take.
  */
-const real_t *SolverNonLinear::TakeNewtonStep() {
+const real_t *SolverNonLinear::TakeNewtonStep(
+    const vector<FVM::EquationTerm*> *terms, real_t pseudoDt
+) {
     this->timeKeeper->StartTimer(timerRebuild);
 	this->RebuildTerms(this->t, this->dt);
+    ScopedContinuation stage{terms, unknowns, t, dt};
+    stage.Apply(pseudoDt);
     this->timeKeeper->StopTimer(timerRebuild);
 
 	// Evaluate function vector
@@ -527,10 +722,13 @@ const real_t MaximalPhysicalStepLength(real_t *x0, const real_t *dx, len_t itera
  * Update the current solution with the Newton step 'dx'.
  *
  * dx: Newton step to take.
+ * fraction: optional output for the physical step limit.
  */
-const real_t *SolverNonLinear::UpdateSolution(const real_t *dx) {
+const real_t *SolverNonLinear::UpdateSolution(const real_t *dx, real_t *fraction) {
     len_t id_uqn;
 	real_t dampingFactor = MaximalPhysicalStepLength(x0,dx,iteration,nontrivial_unknowns,unknowns,ionHandler,id_uqn);
+    if (fraction)
+        *fraction = dampingFactor;
 	
 	if(dampingFactor < 1 && this->Verbose()) {
         DREAM::IO::PrintInfo();
@@ -736,6 +934,10 @@ void SolverNonLinear::WriteDataSFile(SFile *sf, const std::string& name) {
 
 		// Number of iterations per time step
 		sf->WriteList(name+"/iterations", this->nIterations.data(), this->nIterations.size());
+        if (robustMode) {
+            sf->WriteList(name+"/kineticrecovery", nRecoveryIterations.data(), nRecoveryIterations.size());
+            sf->WriteList(name+"/continuationiterations", nContinuationIterations.data(), nContinuationIterations.size());
+        }
 
 		// Whether or not backup inverter was used for a given time step
 		len_t nubi = this->usedBackupInverter.size();

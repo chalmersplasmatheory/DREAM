@@ -58,7 +58,8 @@ namespace DREAM::FVM {
         void Evaluate(real_t*, const real_t*);
         void EvaluableTransform(real_t*);
 
-		bool HasTransientTerm() const { return this->hasTransientTerm; }
+        const std::vector<EquationTerm*>& GetEquationTerms() const { return terms; }
+        bool HasTransientTerm() const { return this->hasTransientTerm; }
 
         EquationTerm *GetTermByID(const int_t id) { return this->identifiableTerms[id]; }
 

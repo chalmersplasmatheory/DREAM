@@ -272,6 +272,13 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                     for(len_t k=0;k<2*STENCIL_WIDTH; k++)
                         deltas_jac[ir][pind][k] = delta_tmp[k];
 
+                // Only change the linearization. Keep the TCDF face value in deltas.
+                if (regularizeTCDF && method == AD_INTERP_TCDF) {
+                    auto *d = deltas_jac[ir][pind];
+                    for (len_t k=0; k<2*STENCIL_WIDTH; k++)
+                        d[k] = 0.5*d[k] + (k == len_t(2+shiftU1) ? 0.5 : 0.0);
+                }
+
                 // set nearly zero interpolation coefficients to identically zero to reduce nnz
                 real_t eps = std::numeric_limits<real_t>::epsilon();
                 real_t threshold_eps = 1e6;
