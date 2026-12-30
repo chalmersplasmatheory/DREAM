@@ -173,7 +173,9 @@ real_t BootstrapCurrent::evaluateElectronCollisionFrequency(len_t ir) {
 }
 
 /**
- * Ion collision frequency ( as defined in Eq. 18c(e) in Sauter et al. 1999).
+ * Ion collisionality, Sauter et al. (1999), Eq. (18c). The erratum
+ * (2002, doi:10.1063/1.1517052) specifies the main ion charge here.
+ * As in the fit, assume the main species is fully ionized.
  *
  * ir:  radial cell grid point.
  */
@@ -181,10 +183,10 @@ real_t BootstrapCurrent::evaluateIonCollisionFrequency(len_t ir) {
     real_t lnLii = lnLambda->evaluateLnLambdaII(ir); // formula from Wesson
     real_t TiMain = WiMain[ir] / (1.5 * NiMain[ir]);
     real_t TiMain2 = TiMain * TiMain;
-    real_t Zeff = ions->GetZeff(ir);
-    real_t Zeff4 = Zeff * Zeff * Zeff * Zeff;
+    const real_t Zi = ions->GetZ(iZMain);
+    const real_t Zi2 = Zi * Zi;
     real_t eps = rGrid->GetR(ir) / rGrid->GetR0();
-    return 4.90e-18  * NiMain[ir] * lnLii * Zeff4 * qR0[ir] / (eps * sqrt(eps) * TiMain2 );
+    return 4.90e-18 * NiMain[ir] * lnLii * Zi2 * Zi2 * qR0[ir] / (eps * sqrt(eps) * TiMain2);
 }
 
 
@@ -387,5 +389,6 @@ real_t BootstrapCurrent::evaluatePartialCoefficientAlpha(
     real_t dAdZeff = ( evaluateCoefficientAlpha(ft[ir], Zeff+hZeff, nu)
                      - evaluateCoefficientAlpha(ft[ir], Zeff, nu) ) / hZeff;
 
-    return dAdnu * nu * (4.* dZeffdni / Zeff + dlnLIIdni / lnLII) + dAdZeff * dZeffdni;
+    // Zi is fixed. Alpha still depends explicitly on Zeff.
+    return dAdnu * nu * dlnLIIdni / lnLII + dAdZeff * dZeffdni;
 }

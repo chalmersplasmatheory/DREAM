@@ -8,6 +8,7 @@ set(dreamtests_core
 set(dreamtests_dream
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/AvalancheSourceRP.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/BoundaryFlux.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/BootstrapCurrent.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/IonRateEquation.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/KnockOn.cpp"
     "${PROJECT_SOURCE_DIR}/tests/cxx/tests/DREAM/KnockOnQuadrature.cpp"
