@@ -286,6 +286,10 @@ A candidate :math:`x` must satisfy both tests on the full system
 
 A row with zero denominator contributes zero. Passes 21 through 24
 suppress roundoff-sized defects in the correction right-hand side only.
+One earlier filtered update is also allowed when the preceding full
+residual passed the infinity-norm test and the backward error is within
+a factor of 32 of its tolerance. This avoids waiting for pass 21 when
+roundoff from large equations limits convergence on much smaller ones.
 If only the infinity-norm test fails at pass 24, the iteration can continue
 for four unfiltered updates followed by up to four more with roundoff
 suppression. Both acceptance tests always use the complete residual

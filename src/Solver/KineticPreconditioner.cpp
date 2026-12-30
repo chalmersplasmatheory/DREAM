@@ -157,7 +157,7 @@ namespace {
             return d + (d == 0 ? 1.0 : 0.0);
         }
 
-        bool Residual(const Vector &x, Vector &r, Result &info) const {
+        bool Residual(const Vector &x, Vector &r, Result &info, bool earlyCleanup) const {
             double eta = 0, rmax = 0, bmax = 0;
             for (Index i = 0; i < n; i++) {
                 double d = std::abs(rhs[i]), v = rhs[i];
@@ -176,7 +176,7 @@ namespace {
                 // of passes, then resume cleanup for the final group.
                 const bool cleanup = info.iterations >= maxIterations - cleanupPasses &&
                     (info.iterations < maxIterations || info.iterations >= maxIterations + cleanupPasses);
-                r[i] = cleanup && std::abs(v) <= 8 * std::numeric_limits<double>::epsilon() * d ? 0 : v;
+                r[i] = (cleanup || earlyCleanup) && std::abs(v) <= 8 * std::numeric_limits<double>::epsilon() * d ? 0 : v;
                 // A zero denominator implies v == 0, so this row contributes zero.
                 eta = std::max(eta, std::abs(v) / ResidualDivisor(d));
                 bmax = std::max(bmax, std::abs(rhs[i]));
@@ -633,6 +633,7 @@ namespace {
         x.assign(a.n, 0);
         double secondUpdate = 0;
         int budget = maxIterations;
+        bool triedCleanup = false;
         for (int k = 1; k <= budget; k++) {
             result.iterations = k;
             // The predictor uses every column of B. The last fluid
@@ -686,7 +687,14 @@ namespace {
             for (Index i = 0; i < a.n; i++)
                 x[i] += dx[i];
 
-            if (!a.Residual(x, r, result))
+            // The previous full residual can indicate that only a few
+            // rows are left near roundoff. Filter one correction RHS
+            // early, retaining both raw residual tests and the late retry.
+            const bool earlyCleanup = !triedCleanup && k > 1 && k < maxIterations - cleanupPasses
+                && result.relativeResidual <= relativeTolerance
+                && result.backwardError <= 32 * backwardTolerance;
+            triedCleanup = triedCleanup || earlyCleanup;
+            if (!a.Residual(x, r, result, earlyCleanup))
                 return result;
             if (result.backwardError <= backwardTolerance && result.relativeResidual <= relativeTolerance) {
                 result.status = Status::CONVERGED;
