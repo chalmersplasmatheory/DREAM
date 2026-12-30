@@ -227,7 +227,7 @@ class TimeStepper:
             raise DREAMException("TimeStepper: Exactly one of 'above' and 'below' must be given in a termination condition.")
         if measure is not None and index is not None:
             raise DREAMException("TimeStepper: 'measure' and 'index' cannot both be given in a termination condition.")
-        if isinstance(tmin, bool) or not isinstance(tmin, (int, float, np.integer, np.floating)) or tmin < 0:
+        if isinstance(tmin, bool) or not isinstance(tmin, (int, float, np.integer, np.floating)) or not tmin >= 0:
             raise DREAMException("TimeStepper: 'tmin' must be a non-negative number in a termination condition.")
         if index is not None and (isinstance(index, bool) or not isinstance(index, (int, np.integer)) or index < 0):
             raise DREAMException("TimeStepper: 'index' must be a non-negative integer in a termination condition.")
@@ -236,6 +236,9 @@ class TimeStepper:
             op, threshold = _TERMINATE_ABOVE, above
         else:
             op, threshold = _TERMINATE_BELOW, below
+
+        if np.isnan(threshold):
+            raise DREAMException("TimeStepper: The threshold in a termination condition must not be NaN.")
 
         if index is not None:
             measure = 'index'
@@ -339,7 +342,7 @@ class TimeStepper:
         if 'alpha' in data: self.alpha = float(scal(data['alpha']))
         if 'terminate' in data:
             t = data['terminate']
-            names = t['names'].split(';')[:-1] if 'names' in t else []
+            names = [n for n in t['names'].split(';') if n] if 'names' in t else []
             measures = {v: k for k, v in _TERMINATE_MEASURE.items()}
             self.terminate = []
             for i in range(len(names)):

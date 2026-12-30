@@ -99,9 +99,9 @@ namespace DREAM {
         virtual void HandleException(FVM::FVMException&) override;
         virtual bool IsFinished() override;
         virtual bool IsSaveStep() override;
-        // A step is accepted when it is a full step (not a half step or
-        // the single step of a check) which succeeded. (Not the same as
-        // 'IsSaveStep()', which may skip accepted steps.)
+        // The half steps of a check are never accepted, and the full
+        // step of a check only if the check passed. (This should not
+        // use 'IsSaveStep()', since accepted steps may be left unsaved.)
         virtual bool IsStepAccepted() override {
             return (this->currentStage == STAGE_NORMAL || this->currentStage == STAGE_FULL) &&
                 this->stepSucceeded;

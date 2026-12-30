@@ -95,7 +95,6 @@ void dreampy_callback_iteration(DREAM::Simulation *sim) {
 bool dreampy_callback_return_bool(void *func, DREAM::Simulation *sim) {
     PyObject *pysim = capsule_to_simulation(sim);
 	PyObject *args = PyTuple_Pack(1, pysim);
-    bool v = true;
 
     PyObject *f = (PyObject*)func;
 
@@ -108,12 +107,21 @@ bool dreampy_callback_return_bool(void *func, DREAM::Simulation *sim) {
         );
     }
 
-    v = PyObject_IsTrue(ret);
+    // (-1 if the value cannot be converted to a bool, e.g. an
+    // array with several elements)
+    int v = PyObject_IsTrue(ret);
     Py_DECREF(ret);
 
 	Py_DECREF(args);
     Py_DECREF(pysim);
 
-    return v;
+    if (v < 0) {
+        PyErr_PrintEx(1);
+        throw DREAM::DREAMException(
+            "The Python termination function must return a single bool."
+        );
+    }
+
+    return (v != 0);
 }
 

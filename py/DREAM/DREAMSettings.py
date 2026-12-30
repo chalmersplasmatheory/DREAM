@@ -247,10 +247,12 @@ class DREAMSettings:
         data = DREAMIO.LoadHDF5AsDict(filename, path=path, lazy=lazy)
 
         # Is this an output file (which contains a separate settings object)?
-        if 'settings' in data:
-            self.fromdict(data['settings'], filename=filename)
-        else:
-            self.fromdict(data, filename=filename)
+        s = data['settings'] if 'settings' in data else data
+        self.fromdict(s, filename=filename)
+
+        # Python functions cannot be saved to file
+        if 'timestep' in s and 'terminatefunc' in s['timestep']:
+            print("WARNING: The settings in '{}' were saved with a Python termination function, which cannot be loaded from file. Set it again with 'setTerminationFunction()' if needed.".format(filename))
 
 
     def save(self, filename):
