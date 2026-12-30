@@ -263,12 +263,6 @@ void SimulationGenerator::ConstructEquation_D_I(
 		true	// Solved externally
 	);
 
-	// The coefficient is found from the previous iterations (labelled by
-	// the time at the end of the step only), and is solved externally, so
-	// that it is neither checked nor extrapolated by the adaptive time
-	// stepper
-	eqsys->AddNotRollbackSafe("frozen current mode");
-
 	real_t v = 0;
 	eqsys->SetInitialValue(eqsys->GetUnknownID(OptionConstants::UQTY_D_I), &v);
 }
