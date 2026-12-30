@@ -81,6 +81,7 @@ void ConvergenceChecker::AllocateBuffer(const len_t size) {
         DeallocateBuffer();
 
     this->dx_buffer = new real_t[size];
+    this->dx_size = size;
 }
 
 /**
@@ -89,6 +90,9 @@ void ConvergenceChecker::AllocateBuffer(const len_t size) {
 void ConvergenceChecker::DeallocateBuffer() {
     if (this->dx_buffer != nullptr)
         delete [] this->dx_buffer;
+
+    this->dx_buffer = nullptr;
+    this->dx_size = 0;
 }
 
 /**
@@ -138,9 +142,31 @@ const real_t ConvergenceChecker::GetErrorScale(const len_t uqty) {
 
     len_t idx = std::distance(this->nontrivials.begin(), it);
 
+    // The tolerances are indexed by unknown quantity ID, while the
+    // norms are indexed by non-trivial quantity index
     return
-        this->absTols[idx] +
-        this->relTols[idx]*x_2norm[idx];
+        this->absTols[uqty] +
+        this->relTols[uqty]*x_2norm[idx];
+}
+
+/**
+ * Returns the absolute tolerance of the specified unknown quantity.
+ *
+ * uqty: ID of unknown quantity to get the tolerance for.
+ */
+real_t ConvergenceChecker::GetAbsoluteTolerance(const len_t uqty) const {
+    auto it = this->absTols.find(uqty);
+    return (it == this->absTols.end() ? 0 : it->second);
+}
+
+/**
+ * Returns the relative tolerance of the specified unknown quantity.
+ *
+ * uqty: ID of unknown quantity to get the tolerance for.
+ */
+real_t ConvergenceChecker::GetRelativeTolerance(const len_t uqty) const {
+    auto it = this->relTols.find(uqty);
+    return (it == this->relTols.end() ? 0 : it->second);
 }
 
 /**

@@ -49,6 +49,7 @@ def setup_interactive(do, glob):
     glob['settings'] = do.settings
     glob['solver'] = do.solver
     glob['timings'] = do.timings
+    glob['timestepper'] = do.timestepper
     glob['do'] = do
     glob['time2index'] = time2index
     glob['t2i'] = time2index
@@ -58,6 +59,9 @@ def setup_interactive(do, glob):
     print('Loaded {} unknowns ({})'.format(len(do.eqsys.keys()), do.getFileSize_s()))
     print(do.grid)
     who()
+
+    if do.timestepper is not None and len(do.timestepper) > 0:
+        print(f'\nAdaptive time stepper: {len(do.timestepper)} intervals (see timestepper and timestepper.plot())')
 
     if len(do.solver.warnings) > 0:
         print(f'\nThe simulation has {len(do.solver.warnings)} warnings.')

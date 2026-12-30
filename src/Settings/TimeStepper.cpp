@@ -3,7 +3,9 @@
  */
 
 #include <cmath>
+#include "DREAM/Constants.hpp"
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/IO.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
 #include "DREAM/TimeStepper/TimeStepper.hpp"
 #include "DREAM/TimeStepper/TimeStepperAdaptive.hpp"
@@ -26,14 +28,17 @@ using namespace std;
  * s: Settings object to define settings in.
  */
 void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
+    s->DefineSetting(MODULENAME "/accept", "Adaptive time stepper: solution kept after a checked step (1 = full step, 2 = two half steps, 3 = extrapolated)", (int_t)OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED);
 	s->DefineSetting(MODULENAME "/automaticstep", "Step length for the automatic determination of the time step in the ionization time stepper.", (real_t)1e-12);
     s->DefineSetting(MODULENAME "/checkevery", "Check the error every N'th step (0 = check error after _every_ time step)", (int_t)0);
     s->DefineSetting(MODULENAME "/constantstep", "Override the adaptive stepper and force a constant time step (DEBUG OPTION)", (bool)false);
     s->DefineSetting(MODULENAME "/dt", "Length of each time step", (real_t)0.0);
-	s->DefineSetting(MODULENAME "/dtmax", "Maximum allowed time step for the adaptive ionization time stepper.", (real_t)0);
-	s->DefineSetting(MODULENAME "/minsavedt", "Minimum time required to elapse between time steps to save in adaptive ioniz time stepper.", (real_t)0);
+	s->DefineSetting(MODULENAME "/dtmax", "Maximum allowed time step for the adaptive and ionization time steppers (0 = no limit).", (real_t)0);
+	s->DefineSetting(MODULENAME "/dtmin", "Minimum allowed time step for the adaptive time stepper (0 = no limit). The simulation is aborted if a step of this length fails.", (real_t)0);
+	s->DefineSetting(MODULENAME "/minsavedt", "Minimum time required to elapse between time steps to save in the adaptive and ionization time steppers (0 = save every step).", (real_t)0);
     s->DefineSetting(MODULENAME "/nsavesteps", "Number of time steps to save to output (downsampling)", (int_t)0);
     s->DefineSetting(MODULENAME "/nt", "Number of time steps to take", (int_t)0);
+	s->DefineSetting(MODULENAME "/saveinfo", "Adaptive time stepper: if true, saves the time step, outcome, largest error and the limiting quantity of every interval to the output.", (bool)true);
 	s->DefineSetting(MODULENAME "/safetyfactor", "Safety factor to use when automatically determining the baseline timestep for the adaptive ionization time stepper.", (real_t)50);
     s->DefineSetting(MODULENAME "/tmax", "Maximum simulation time", (real_t)0.0);
 	s->DefineSetting(MODULENAME "/alpha", "Scaling factor for the ionization time. If not zero, timesteps are updated as: dt = min(dtmax, alpha * t_ioniz)", (real_t)0.0);
@@ -151,17 +156,159 @@ TimeStepperAdaptive *SimulationGenerator::ConstructTimeStepper_adaptive(
     real_t dt = s->GetReal(MODULENAME "/dt");
     bool verbose = s->GetBool(MODULENAME "/verbose");
     bool conststep = s->GetBool(MODULENAME "/constantstep");
+	real_t dtmax = s->GetReal(MODULENAME "/dtmax");
+	real_t dtmin = s->GetReal(MODULENAME "/dtmin");
+	real_t minSaveDt = s->GetReal(MODULENAME "/minsavedt");
+	bool saveInfo = s->GetBool(MODULENAME "/saveinfo");
+	enum OptionConstants::timestepper_adaptive_accept accept =
+		(enum OptionConstants::timestepper_adaptive_accept)s->GetInteger(MODULENAME "/accept");
 
 	vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
 
     if (dt == 0)
         dt = 1;
 
+	// The adaptive stepper retries time steps from an earlier solution, so
+	// models keeping state from one time step to the next must restore it
+	if (!eqsys->GetNotRollbackSafe().empty())
+		throw SettingsException(
+			MODULENAME ": The adaptive time stepper cannot yet be used with: %s. "
+			"These models keep state from one time step to the next which is "
+			"not restored when the stepper retries a time step.",
+			eqsys->GetNotRollbackSafe().c_str()
+		);
+
+	if (accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_FULL_STEP &&
+		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_HALF_STEPS &&
+		accept != OptionConstants::TIMESTEPPER_ADAPTIVE_ACCEPT_EXTRAPOLATED)
+		throw SettingsException(
+			MODULENAME ": Unrecognized value for 'accept': " INT_T_PRINTF_FMT ".", (int_t)accept
+		);
+
     ConvergenceChecker *cc = LoadToleranceSettings(
         MODULENAME, s, eqns, u, *nontrivials
     );
 
-    return new TimeStepperAdaptive(tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose, conststep);
+	// Without any checked unknown, every step would be accepted and the time
+	// step would grow without error control
+	if (!conststep) {
+		bool anyChecked = false;
+		for (len_t id : *nontrivials)
+			if (cc->GetAbsoluteTolerance(id) > 0 || cc->GetRelativeTolerance(id) > 0) {
+				anyChecked = true;
+				break;
+			}
+
+		if (!anyChecked) {
+			delete cc;
+			throw SettingsException(
+				MODULENAME ": The error of no unknown is checked by the adaptive "
+				"time stepper, so the time step would not be controlled. Set "
+				"the tolerance of at least one unknown."
+			);
+		}
+	}
+
+	// The error estimate is the difference between two solutions of the
+	// non-linear solver, which are only accurate to within the tolerances
+	// of the solver. Smaller absolute tolerances than those of the solver
+	// make the time step follow the solver error, so they are raised to a
+	// multiple of the solver tolerances.
+	enum OptionConstants::solver_type stype =
+		(enum OptionConstants::solver_type)s->GetInteger("solver/type");
+	if (stype == OptionConstants::SOLVER_TYPE_NONLINEAR) {
+		const real_t SOLVER_TOLERANCE_FACTOR = 10;
+		ConvergenceChecker *ccSolver = LoadToleranceSettings(
+			"solver", s, eqns, u, *nontrivials
+		);
+
+		string raised;
+		for (len_t id : *nontrivials) {
+			const real_t abstol = cc->GetAbsoluteTolerance(id);
+			const real_t reltol = cc->GetRelativeTolerance(id);
+
+			// Error check disabled for this unknown
+			if (abstol == 0 && reltol == 0)
+				continue;
+
+			const string& name = u->GetUnknown(id)->GetName();
+			const real_t abstolMin = SOLVER_TOLERANCE_FACTOR*ccSolver->GetAbsoluteTolerance(id);
+			if (abstol < abstolMin) {
+				cc->SetAbsoluteTolerance(id, abstolMin);
+				raised += " " + name;
+			}
+
+			const real_t reltolSolver = ccSolver->GetRelativeTolerance(id);
+			if (reltol > 0 && reltol < SOLVER_TOLERANCE_FACTOR*reltolSolver)
+				DREAM::IO::PrintWarning(
+					MODULENAME ": The relative tolerance of '%s' (%e) is less than "
+					"%g times the relative tolerance of the solver (%e). The error "
+					"estimate may then be dominated by the solver error.",
+					name.c_str(), reltol, SOLVER_TOLERANCE_FACTOR, reltolSolver
+				);
+			else if (reltol == 0 && reltolSolver > 0)
+				DREAM::IO::PrintWarning(
+					MODULENAME ": '%s' has only an absolute tolerance (%e). The "
+					"solver error grows with the size of '%s' (relative tolerance "
+					"%e), so the error estimate may be dominated by the solver "
+					"error, and the time step may become very short.",
+					name.c_str(), max(abstol, abstolMin), name.c_str(), reltolSolver
+				);
+		}
+		delete ccSolver;
+
+		if (!raised.empty())
+			DREAM::IO::PrintInfo(
+				MODULENAME ": absolute tolerances raised to %g times those of the solver for:%s",
+				SOLVER_TOLERANCE_FACTOR, raised.c_str()
+			);
+	}
+
+	// The runaway and hot-electron current densities are e*c times the
+	// corresponding densities (or less), so their absolute tolerances are
+	// made consistent with those of the densities. Otherwise, e.g. the
+	// default absolute tolerance of j_re (e*c*1e-10 A/m^2) keeps controlling
+	// the time step while n_re is far below its absolute tolerance.
+	const char *densityCurrent[][2] = {
+		{OptionConstants::UQTY_N_RE, OptionConstants::UQTY_J_RE},
+		{OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_J_HOT}
+	};
+	string raisedCurrents;
+	for (auto &dc : densityCurrent) {
+		if (!u->HasUnknown(dc[0]) || !u->HasUnknown(dc[1]))
+			continue;
+
+		const len_t idn = u->GetUnknownID(dc[0]), idj = u->GetUnknownID(dc[1]);
+		bool nontrivialN = false, nontrivialJ = false;
+		for (len_t id : *nontrivials) {
+			nontrivialN = nontrivialN || (id == idn);
+			nontrivialJ = nontrivialJ || (id == idj);
+		}
+		if (!nontrivialN || !nontrivialJ)
+			continue;
+
+		const real_t abstolJ = cc->GetAbsoluteTolerance(idj);
+		const real_t reltolJ = cc->GetRelativeTolerance(idj);
+		// Error check disabled for the current density
+		if (abstolJ == 0 && reltolJ == 0)
+			continue;
+
+		const real_t abstolJMin = Constants::ec*Constants::c*cc->GetAbsoluteTolerance(idn);
+		if (abstolJ < abstolJMin) {
+			cc->SetAbsoluteTolerance(idj, abstolJMin);
+			raisedCurrents += string(" ") + dc[1];
+		}
+	}
+	if (!raisedCurrents.empty())
+		DREAM::IO::PrintInfo(
+			MODULENAME ": absolute tolerances of current densities raised to e*c times those of the densities for:%s",
+			raisedCurrents.c_str()
+		);
+
+    return new TimeStepperAdaptive(
+		tmax, dt, u, eqsys, *nontrivials, eqns, cc, checkevery, verbose,
+		conststep, dtmax, dtmin, minSaveDt, accept, saveInfo
+	);
 }
 
 /**

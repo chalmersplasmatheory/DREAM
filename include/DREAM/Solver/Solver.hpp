@@ -95,6 +95,11 @@ namespace DREAM {
         void BuildMatrix(const real_t, const real_t, FVM::BlockMatrix*, real_t*);
         void BuildVector(const real_t, const real_t, real_t*, FVM::BlockMatrix*);
         void RebuildTerms(const real_t, const real_t);
+        // Evaluate the terms with the current values of the unknowns (e.g.
+        // the converged solution, before quantities which the terms
+        // evaluate are saved)
+        virtual void EvaluateAtSolution(const real_t t, const real_t dt)
+        { RebuildTerms(t, dt); }
 
         void CalculateNonTrivial2Norm(const real_t*, real_t*);
 

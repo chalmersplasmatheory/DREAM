@@ -243,6 +243,13 @@ class DREAMSettings:
         for key, setting in self.settings.items():
             data[key] = setting.todict(verify=False)
 
+        # Without the runaway grid there is no f_re, which is then not
+        # given a tolerance (see ToleranceSettings.todict())
+        if not self.runawaygrid.enabled:
+            for key in ['timestep', 'solver']:
+                if 'tolerance' in data[key]:
+                    data[key]['tolerance'] = self.settings[key].tolerance.todict(exclude=['f_re'])
+
         data['init'] = {}
 
         if ('eqsysignore' in self.init) and (len(self.init['eqsysignore']) > 0):

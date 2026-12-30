@@ -5,6 +5,11 @@ from . import EquationSystem
 from .. helpers import scal
 
 
+# Unknowns with default absolute tolerances in the kernel
+# (ConvergenceChecker::GetDefaultAbsTol())
+DEFAULT_ABSTOL_UNKNOWNS = ['n_re', 'j_re', 'f_re']
+
+
 class ToleranceSettings:
     
     def __init__(self):
@@ -20,9 +25,10 @@ class ToleranceSettings:
     def disable(self, unknown=None):
         """
         Disable tolerance checking for the given unknowns. If 'unknown'
-        is ``None``, tolerance checking is disabled for all unknowns.
-        This can be reset for each unknown by explicitly calling
-        :automethod:`set` for them.
+        is ``None``, tolerance checking is disabled for all unknowns
+        (the general relative tolerance is set to zero, see
+        :py:meth:`todict`). This can be reset for each unknown by
+        explicitly calling :automethod:`set` for them.
         """
         if unknown is None:
             self.reltol = 0.0
@@ -125,17 +131,31 @@ class ToleranceSettings:
             raise DREAMException("ToleranceSettings.set(): Unrecognized type of parameter 'unknown': {}.".format(type(unknown)))
 
 
-    def todict(self):
+    def todict(self, exclude=None):
         """
         Convert this object to a dict.
+
+        With a general relative tolerance of zero, unknowns without
+        tolerances of their own are not checked. The unknowns which have
+        default absolute tolerances in the kernel are then given zero
+        tolerances explicitly.
+
+        :param list exclude: Unknowns which do not exist in the simulation, and which are therefore not given zero tolerances.
         """
         data = {'reltol': self.reltol}
 
-        if len(self.overrides) > 0:
+        overrides = list(self.overrides)
+        if self.reltol == 0:
+            names = [u['name'] for u in overrides]
+            for name in DEFAULT_ABSTOL_UNKNOWNS:
+                if name not in names and (exclude is None or name not in exclude):
+                    overrides.append({'name': name, 'abstol': 0.0, 'reltol': 0.0})
+
+        if len(overrides) > 0:
             data['names'] = ''
             data['abstols'] = []
             data['reltols'] = []
-            for u in self.overrides:
+            for u in overrides:
                 data['names'] += '{};'.format(u['name'])
                 data['abstols'].append(u['abstol'])
                 data['reltols'].append(u['reltol'])
