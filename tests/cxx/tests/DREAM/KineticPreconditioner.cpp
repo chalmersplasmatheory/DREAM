@@ -174,6 +174,10 @@ bool DREAMTESTS::_DREAM::KineticPreconditioner::Run(bool) {
     f.method = Method::FORWARD;
     if (!coupled.Accept(f, 1))
         return false;
+    f.rows = {0};
+    f.method = Method::MOMENTS;
+    if (!coupled.Accept(f, 2))
+        return false;
 
     Problem q;
     if (!q.Reject({}, Status::UNSUPPORTED) || !q.Reject({{1, 6, 4}, {24, 6, 4}}, Status::UNSUPPORTED) ||

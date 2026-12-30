@@ -304,9 +304,11 @@ the kinetic feedback approximation. The default ``KINETIC_PLAIN`` (0)
 retains the original symmetric block iteration. ``KINETIC_FORWARD`` (1)
 uses the local kinetic responses to ``E_field``, ``T_cold`` and ``n_cold``
 to correct the small, global fluid solve.
+``KINETIC_MOMENTS`` (2) uses transposed responses of the ``j_hot``,
+``T_cold``, ``n_hot`` and ``n_re`` equations with two local refinements.
 
 Responses are rebuilt for each system. Each surface uses at most three
-forward columns. Empty or wider selections leave the original
+forward columns or four moment rows. Empty or wider selections leave the original
 method available. All fluid equations and the full residual checks remain
 in use. ``kinetic_method`` records the last method actually iterated (-1
 if none). ``kinetic_attempts`` counts started trials and

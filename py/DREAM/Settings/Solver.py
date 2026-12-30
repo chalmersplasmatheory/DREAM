@@ -21,6 +21,7 @@ LINEAR_SOLVER_GMRES   = 5
 
 KINETIC_PLAIN = 0
 KINETIC_FORWARD = 1
+KINETIC_MOMENTS = 2
 
 
 class Solver:
@@ -112,7 +113,7 @@ class Solver:
 
     @staticmethod
     def _checkFeedback(enabled, feedback):
-        if type(feedback) is not int or not KINETIC_PLAIN <= feedback <= KINETIC_FORWARD:
+        if type(feedback) is not int or not KINETIC_PLAIN <= feedback <= KINETIC_MOMENTS:
             raise DREAMException("Invalid kinetic feedback method.")
         if feedback and not enabled:
             raise DREAMException("Kinetic feedback requires the kinetic solver.")

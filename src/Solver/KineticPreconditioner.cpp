@@ -326,6 +326,30 @@ namespace {
                 }
             }
         }
+
+        // Solve U^T and then L^T by scattering along the same packed rows.
+        template <bool upper> void Transpose(Vector &x) const {
+            for (Index k = 0; k < nxi; k++) {
+                const Index h = upper ? k : nxi - 1 - k;
+                const auto &l = lines[h];
+                for (Index j = 0; j < np; j++) {
+                    const Index i = upper ? j : np - 1 - j;
+                    double &v = x[start + h * np + i];
+                    const double *r = lu.data() + l.base + size_t(i) * l.stride;
+                    if (upper)
+                        v *= r[l.blocks[l.diag].center];
+                    const size_t end = upper ? l.blocks.size() : size_t(l.diag) + 1;
+                    for (size_t b = upper ? l.diag : 0; b < end; b++) {
+                        const auto &g = l.blocks[b];
+                        const int lo = std::max<Index>(-i, g.pitch == h && upper ? 1 : -width);
+                        const int hi = std::min<Index>(np - 1 - i, g.pitch == h && !upper ? -1 : width);
+                        const Index base = start + g.pitch * np + i;
+                        for (int d = lo; d <= hi; d++)
+                            x[base + d] -= r[g.center + d] * v;
+                    }
+                }
+            }
+        }
     };
 
     // One slot per selected quantity that actually touches a surface.
@@ -338,7 +362,7 @@ namespace {
 
         bool Build(const System &a, const std::vector<Index> &fluid, const std::vector<Index> &map,
             const std::vector<Surface> &surfaces, const std::vector<SurfaceLU> &blocks,
-            const std::vector<Index> &indices, Vector &product
+            const std::vector<Index> &indices, Vector &product, bool moments
         ) {
             const Index n = fluid.size();
             if (indices.empty())
@@ -362,7 +386,7 @@ namespace {
                 auto &ids = keys[owner[i]];
                 const size_t q = std::find(ids.begin(), ids.end(), j) - ids.begin();
                 if (q == ids.size()) {
-                    if (q == 3u)
+                    if (q == (moments ? 4u : 3u))
                         return false;
                     ids.push_back(j);
                     if (q == w.size())
@@ -371,7 +395,15 @@ namespace {
                 w[q][i] = value;
                 return true;
             };
-{
+            if (moments) {
+                for (Index j = 0; j < n; j++) {
+                    if (!selected[j])
+                        continue;
+                    for (Index p = a.row[fluid[j]]; p < a.row[fluid[j]+1]; p++)
+                        if (map[a.col[p]] < 0 && a.value[p] != 0 && !collect(a.col[p], j, a.value[p]))
+                            return false;
+                }
+            } else {
                 for (Index i = 0; i < a.n; i++) {
                     if (map[i] >= 0)
                         continue;
@@ -385,8 +417,13 @@ namespace {
             if (w.empty())
                 return false;
 
+            Vector defect(moments ? a.n : 0);
             for (size_t s = 0; s < surfaces.size(); s++)
                 for (size_t q = 0; q < keys[s].size(); q++) {
+                    if (moments) {
+                        Moment(a, fluid[keys[s][q]], surfaces[s], blocks[s], w[q], defect);
+                        continue;
+                    }
                     blocks[s].Sweep<true>(w[q]);
                     blocks[s].Sweep<false>(w[q]);
                 }
@@ -394,6 +431,21 @@ namespace {
             // Unscaled feedback matrix. FluidLU restricts both axes to
             // the forced subsystem before subtracting it from D.
             product.assign(n*n, 0);
+            if (moments) {
+                // U^T B includes all ion and other fluid input columns.
+                for (Index i = 0; i < a.n; i++) {
+                    if (map[i] >= 0)
+                        continue;
+                    const auto &ids = keys[owner[i]];
+                    for (Index p = a.row[i]; p < a.row[i+1]; p++) {
+                        const Index j = map[a.col[p]];
+                        if (j >= 0 && a.value[p] != 0)
+                            for (size_t q = 0; q < ids.size(); q++)
+                                product[ids[q]*n+j] += w[q][i] * a.value[p];
+                    }
+                }
+                return true;
+            }
             // C W includes all fluid output equations.
             for (Index j = 0; j < n; j++)
                 for (Index p = a.row[fluid[j]]; p < a.row[fluid[j]+1]; p++) {
@@ -407,13 +459,42 @@ namespace {
             return true;
         }
 
-        void Apply(const std::vector<Surface> &surfaces, Vector &v, const Vector &y) const {
+        // Refine only the selected moment responses, locally. Radial
+        // terms remain in the full matrix used to verify every pass.
+        static void Moment(const System &a, Index row, const Surface &s, const SurfaceLU &block,
+            Vector &u, Vector &defect
+        ) {
+            const Index end = s.first + s.np*s.nxi;
+            block.Transpose<true>(u);
+            block.Transpose<false>(u);
+            for (int step = 0; step < 2; step++) {
+                std::fill(defect.begin()+s.first, defect.begin()+end, 0);
+                for (Index p = a.row[row]; p < a.row[row+1]; p++)
+                    if (a.col[p] >= s.first && a.col[p] < end)
+                        defect[a.col[p]] = a.value[p];
+                for (Index i = s.first; i < end; i++)
+                    for (Index p = a.row[i]; p < a.row[i+1]; p++)
+                        if (a.col[p] >= s.first && a.col[p] < end)
+                            defect[a.col[p]] -= a.value[p] * u[i];
+                block.Transpose<true>(defect);
+                block.Transpose<false>(defect);
+                for (Index i = s.first; i < end; i++)
+                    u[i] += defect[i];
+            }
+        }
+
+        void Apply(const std::vector<Surface> &surfaces, Vector &v, Vector &y, bool transpose) const {
             for (size_t s = 0; s < surfaces.size(); s++) {
                 const auto &g = surfaces[s];
                 const Index end = g.first + g.np*g.nxi;
                 for (size_t q = 0; q < keys[s].size(); q++) {
                     const Index j = keys[s][q];
-{
+                    if (transpose) {
+                        double dot = 0;
+                        for (Index i = g.first; i < end; i++)
+                            dot += w[q][i] * v[i];
+                        y[j] -= dot;
+                    } else {
                         for (Index i = g.first; i < end; i++)
                             v[i] -= w[q][i] * y[j];
                     }
@@ -532,10 +613,11 @@ namespace {
         Response response;
         FluidLU schur;
         const bool forward = method == Method::FORWARD;
+        const bool moments = method == Method::MOMENTS;
         if (method != Method::PLAIN) {
             Vector product;
-            const auto &indices = feedback.columns;
-            if (!response.Build(a, fluid, map, surfaces, blocks, indices, product))
+            const auto &indices = moments ? feedback.rows : feedback.columns;
+            if (!response.Build(a, fluid, map, surfaces, blocks, indices, product, moments))
                 return result;
             if (!schur.Factor(a, fluid, map, product)) {
                 result.status = Status::BREAKDOWN;
@@ -556,7 +638,12 @@ namespace {
             // update always sees all of C, including kinetic ionization.
             for (size_t j = 0; j < fluid.size(); j++)
                 y[j] = r[fluid[j]];
-            d.Solve(y);
+            if (moments) {
+                // t = (D - U^T B)^{-1} (r_f - U^T r_k)
+                response.Apply(surfaces, r, y, true);
+                schur.Solve(y);
+            } else
+                d.Solve(y);
             if (forward)
                 predictor = y;
 
@@ -588,7 +675,7 @@ namespace {
                 // z = M^{-1}(r_k - B predictor), s = -(D - C W)^{-1} C z
                 // Return (z - W s, predictor + s).
                 schur.Solve(y);
-                response.Apply(surfaces, dx, y);
+                response.Apply(surfaces, dx, y, false);
                 for (size_t j = 0; j < fluid.size(); j++)
                     y[j] += predictor[j];
             } else

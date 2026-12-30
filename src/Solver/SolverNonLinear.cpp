@@ -748,6 +748,10 @@ bool SolverNonLinear::TryKineticSolve(bool physical) {
                 name == OptionConstants::UQTY_N_COLD)
                 for (len_t j = 0; j < count; j++)
                     feedback.columns.push_back(static_cast<PetscInt>(offset+j));
+            if (name == OptionConstants::UQTY_J_HOT || name == OptionConstants::UQTY_T_COLD ||
+                name == OptionConstants::UQTY_N_HOT || name == OptionConstants::UQTY_N_RE)
+                for (len_t j = 0; j < count; j++)
+                    feedback.rows.push_back(static_cast<PetscInt>(offset+j));
         }
         if (name == OptionConstants::UQTY_F_HOT || name == OptionConstants::UQTY_F_RE) {
             const auto *g = u->GetGrid();
