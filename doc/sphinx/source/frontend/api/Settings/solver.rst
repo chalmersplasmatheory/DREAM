@@ -86,6 +86,24 @@ rate or field. A scalar normalization condition determines the update.
 Choose PETSc LU or MKL PARDISO. With ``MKL_SCHUR`` the dense external row
 is treated separately when present.
 
+For a warm start at marginality, first solve a nearby fixed-field
+``LOSS`` problem on the same grid and background. Supply its resolved
+shape as the initial guess. A positive birth functional lets the solver
+update the field and the shape together from the first correction, using
+the configured interpolation. The field guess is still prescribed separately.
+This initializes a stationary calculation, with no physical restart.
+
+.. code-block:: python
+
+   # decaying is a converged FIXED_FIELD, LOSS output on this grid.
+   init = ds.eqsys.f_hot.init
+   ds.eqsys.f_hot.setInitialValue(
+       f=decaying.eqsys.f_hot[-1].copy(), r=init['r'], p=init['p'], xi=init['xi']
+   )
+   ds.solver.setAvalancheMode(Solver.MARGINAL, reservoir=Solver.LOSS)
+   ds.eqsys.E_field.setPrescribedData(field_guess)
+   root = runiface(ds, 'warm.h5')
+
 Inspect ``out.solver.residual``, ``shapeChange``, ``scalarChange``,
 ``mirrorResidual``, ``reservoirResidual`` and ``negativeFraction``.
 The residual uses phase-space volume weights and the internal production
