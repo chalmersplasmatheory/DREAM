@@ -49,8 +49,11 @@
         }
 
         for (len_t i = 0; i < np1; i++){
-            real_t envelope = ThresholdEnvelope(ir,i);
-            real_t common = envelope * dp1[i] / VpVol;
+            const real_t envelope = ThresholdEnvelope(ir,i);
+#ifdef DIFF_ENVELOPE
+            const real_t diffEnvelope = DIFF_ENVELOPE;
+#endif
+            real_t common = dp1[i] / VpVol;
 
             X(j0*np1+i, common * Vp[j0*np1+i] * dxi_first);
             for (len_t j = j0+1; j < jmax-1; j++){
