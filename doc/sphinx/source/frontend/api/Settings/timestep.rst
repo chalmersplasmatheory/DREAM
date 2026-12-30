@@ -358,13 +358,15 @@ With any time stepper, the simulation can be stopped before ``tmax`` once an
 unknown crosses a threshold. The condition is checked after each accepted time
 step, and the step at which the simulation stops is always saved to the output.
 If several conditions are given, the simulation stops when any of them is met.
+Only unknowns of the equation system can be used, not other quantities (such
+as ``I_re``).
 
 .. code-block:: python
 
    ds = DREAMSettings()
    ...
-   # Stop when the runaway current exceeds 5 MA
-   ds.timestep.addTerminationCondition('I_re', above=5e6)
+   # Stop when the runaway density exceeds 1e17 m^-3 anywhere
+   ds.timestep.addTerminationCondition('n_re', above=1e17)
    # Stop when T_cold is below 10 eV everywhere
    ds.timestep.addTerminationCondition('T_cold', below=10, measure='max')
    # Stop when T_cold is below 10 eV in the innermost radial cell
@@ -374,12 +376,15 @@ If several conditions are given, the simulation stops when any of them is met.
 
 The ``measure`` keyword sets which value of the unknown is compared to the
 threshold: the largest element (``'max'``), the smallest element (``'min'``) or
-the volume average (``'mean'``). By default, ``'max'`` is used with ``above``
+the volume average (``'mean'``), weighted with the cell volumes in the same way
+as ``integral()`` in the output. By default, ``'max'`` is used with ``above``
 and ``'min'`` with ``below``, so that the simulation stops when any element
 crosses the threshold. The volume average can be used for scalar quantities and
-quantities with one value per radial cell. A condition is not checked before
-its ``tmin``, which is useful when the unknown starts on the wrong side of the
-threshold.
+quantities with one value per radial cell. With ``index``, a single element is
+compared; for quantities with several values per radial cell, such as ``n_i``,
+the index runs over the elements in the order they are stored. A condition is
+not checked before its ``tmin``, which is useful when the unknown starts on the
+wrong side of the threshold.
 
 For conditions which cannot be written as thresholds, a Python function can be
 given with ``setTerminationFunction()`` when DREAM is run as a Python library
@@ -392,12 +397,13 @@ steps are saved, so it should read the solution of the step just taken with
 
    def terminate(sim):
        T = sim.unknowns.getCurrentData('T_cold')['x']
-       return T.max() < 10
+       return sim.getCurrentTime() > 1e-3 and T.max() < 10
 
    ds.timestep.setTerminationFunction(terminate)
 
-``getData()`` instead returns the saved steps only. The step at which the
-function stops the simulation is always saved.
+``getData()`` instead returns the saved steps only, and ``getCurrentTime()``
+returns the time of the step just taken. The step at which the function stops
+the simulation is always saved.
 
 When a new simulation continues from the output of a previous one, through
 ``DREAMSettings(ds)`` (or ``DREAMSettings`` with a settings dictionary and

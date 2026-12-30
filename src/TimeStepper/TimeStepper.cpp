@@ -98,6 +98,10 @@ bool TimeStepper::IsTerminateConditionMet(const real_t t) {
                 if (N == 1)
                     v = data[0];
                 else {
+                    // Cell volumes V' dr, as in 'integral()' of the
+                    // Python output. (Not 'FVM::Grid::Integral()', which
+                    // on a fluid grid includes a factor 2*pi from the
+                    // momentum-space Jacobian.)
                     FVM::RadialGrid *rg = uqty->GetGrid()->GetRadialGrid();
                     const real_t *VpVol = rg->GetVpVol();
                     const real_t *dr = rg->GetDr();

@@ -286,6 +286,12 @@ void EquationSystem::Solve() {
 
             timestepper->ValidateStep();
 
+            // The solution is now that of the new time (seen e.g. by
+            // the Python library in time step callbacks and the
+            // termination function). The next step sets the time again
+            // from the time stepper, also if this step fails below.
+            this->currentTime = tNext;
+
             // Post-process solution (should be done before saving any
             // time step)
             this->postProcessor->Process(tNext);
@@ -310,7 +316,7 @@ void EquationSystem::Solve() {
 
         // Stop if a termination condition from the settings, or the
         // Python termination function, says so. This is checked after
-        // saving, since the Python function reads the saved solutions,
+        // saving, since the Python function may read the saved solutions,
         // and outside the 'try' block, so that an error in the checks
         // is not handled as a failed time step.
         if (stepAccepted && (

@@ -203,27 +203,34 @@ class TimeStepper:
         ``below``, so that the simulation stops when any element crosses
         the threshold. With ``measure='max'`` and ``below``, it instead
         stops when all elements are below the threshold. With ``index``,
-        the element with that index is compared instead.
+        the element with that index is compared instead. The index counts
+        the elements of the unknown in the order they are stored: for a
+        quantity with one value per radial cell, it is the radial index,
+        while for e.g. ``n_i`` it runs over the radial cells of the first
+        charge state, then of the second, and so on.
+
+        Only unknowns of the equation system can be used, not other
+        quantities (such as ``I_re``).
 
         The condition is not checked before the time ``tmin``. This is
         useful when the unknown starts on the wrong side of the threshold,
         e.g. a temperature that first rises and then falls.
 
-        :param str unknown:  Name of the unknown to check.
+        :param str unknown:  Name of the unknown to check (e.g. ``'T_cold'`` or ``'n_re'``).
         :param float above:  Stop when the value is above this threshold.
         :param float below:  Stop when the value is below this threshold.
         :param str measure:  Value of the unknown to compare: ``'max'``, ``'min'`` or ``'mean'``.
-        :param int index:    Index of the element to compare (e.g. radial index for a fluid quantity).
+        :param int index:    Index of the element to compare (the radial index for a quantity with one value per radial cell).
         :param float tmin:   Time before which the condition is not checked.
         """
         if (above is None) == (below is None):
             raise DREAMException("TimeStepper: Exactly one of 'above' and 'below' must be given in a termination condition.")
         if measure is not None and index is not None:
             raise DREAMException("TimeStepper: 'measure' and 'index' cannot both be given in a termination condition.")
-        if tmin < 0:
-            raise DREAMException("TimeStepper: 'tmin' must be non-negative in a termination condition.")
-        if index is not None and int(index) < 0:
-            raise DREAMException("TimeStepper: 'index' must be non-negative in a termination condition.")
+        if isinstance(tmin, bool) or not isinstance(tmin, (int, float, np.integer, np.floating)) or tmin < 0:
+            raise DREAMException("TimeStepper: 'tmin' must be a non-negative number in a termination condition.")
+        if index is not None and (isinstance(index, bool) or not isinstance(index, (int, np.integer)) or index < 0):
+            raise DREAMException("TimeStepper: 'index' must be a non-negative integer in a termination condition.")
 
         if above is not None:
             op, threshold = _TERMINATE_ABOVE, above

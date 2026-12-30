@@ -35,11 +35,12 @@ class UnknownQuantityHandler:
     def getCurrentData(self, name):
         """
         Returns the most recent solution for the named unknown quantity,
-        also if it has not been saved: e.g. in a terminate function, the
-        solution which the function is evaluated for, and in a time step
-        callback, the solution of the step just taken. The method returns
-        a dict with the same keys as ``getData()``, apart from 't', with
-        the data of a single time point in 'x'.
+        also if it has not been saved. In a termination function, this is
+        the solution of the step just taken. (Time step callbacks are only
+        called for saved steps, so there it equals the last saved solution.)
+        The method returns a dict with the same keys as ``getData()``, apart
+        from 't'. 'x' keeps the time dimension, with length 1, so that e.g.
+        ``x[0,:]`` is the radial profile of a fluid quantity.
         """
         d = libdreampy.get_unknown_current_data(self.ptr, name)[name]
         # (The data has no time of its own)
