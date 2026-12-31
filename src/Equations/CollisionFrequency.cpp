@@ -12,10 +12,18 @@
 #include "FVM/UnknownQuantityHandler.hpp"
 #include "DREAM/NotImplementedException.hpp"
 #include "FVM/FVMException.hpp"
+#include <algorithm>
 #include <string>
 #include "gsl/gsl_sf_bessel.h"
 
 using namespace DREAM;
+
+// On p/xi grids the linear collision model and Coulomb logarithms
+// depend on p alone at fixed radius. Keep the full arrays for callers.
+static void CopyPitchRow(real_t *values, len_t np, len_t nxi) {
+    for (len_t j = 1; j < nxi; ++j)
+        std::copy_n(values, np, values + j*np);
+}
 
 /**
  * Constructor.
@@ -285,8 +293,9 @@ void CollisionFrequency::AssembleQuantity(real_t **&collisionQuantity,  len_t nr
 
     len_t Nc = np1*np2;
     len_t nrNc = nr*Nc;
-    for(len_t ir=0; ir<nr; ir++)
-        for(len_t pind=0; pind<Nc; pind++){
+    const len_t count = isPXiGrid ? np1 : Nc;
+    for(len_t ir=0; ir<nr; ir++) {
+        for(len_t pind=0; pind<count; pind++){
             // the collision frequencies are linear in ncold
             collQty = ncold[ir]*nColdContribution[Nc*ir + pind];
             len_t ind0 = ir*Nc + pind;
@@ -295,8 +304,11 @@ void CollisionFrequency::AssembleQuantity(real_t **&collisionQuantity,  len_t nr
                 // when subtracting the lnLambda terms, the collision frequencies are linear in ion densities
                 collQty += ionDensities[ir][indZ]*(ionContribution[ind] - ionLnLContrib[ind]);
             }
-            collisionQuantity[ir][pind] = collQty; 
+            collisionQuantity[ir][pind] = collQty;
         }
+        if (isPXiGrid)
+            CopyPitchRow(collisionQuantity[ir], np1, np2);
+    }
 }
 
 
@@ -880,26 +892,18 @@ void CollisionFrequency::SetNiPartialContribution(real_t **nColdTerm, real_t *io
 
 
 void CollisionFrequency::SetNColdPartialContribution(real_t **nColdTerm,real_t *preFactor, real_t *const* lnLee, len_t nr, len_t np1, len_t np2, real_t *&partQty){
-    len_t N = np1*np2*nr;
-    if(partQty==nullptr)
-        partQty = new real_t[N];
-    for(len_t it=0; it < N; it++)
-        partQty[it] = 0;
+    const len_t N = np1*np2;
+    if (partQty == nullptr)
+        partQty = new real_t[nr*N];
 
-    len_t pind, pindStore;
-    N = np1*np2;
-    for(len_t i = 0; i<np1; i++)
-        for(len_t j = 0; j<np2; j++){
-            pind = np1*j+i;
-            if(isPXiGrid)
-                pindStore = i;
-            else
-                pindStore = pind;
-            
-            // TODO: Possible optimization: if(isPXiGrid), calculate RHS outside the j loop
-            for(len_t ir = 0; ir<nr; ir++)
-                partQty[N*ir + pind] = nColdTerm[ir][pindStore]*preFactor[pindStore]*lnLee[ir][pind];
-        }
+    const len_t count = isPXiGrid ? np1 : N;
+    for (len_t ir = 0; ir < nr; ++ir) {
+        real_t *row = partQty + ir*N;
+        for (len_t i = 0; i < count; ++i)
+            row[i] = nColdTerm[ir][i]*preFactor[i]*lnLee[ir][i];
+        if (isPXiGrid)
+            CopyPitchRow(row, np1, np2);
+    }
 }
 
 
@@ -909,26 +913,18 @@ void CollisionFrequency::SetNColdPartialContribution(real_t **nColdTerm,real_t *
  * assume a simple T^-1.5 dependence of the coefficient.
  */
 void CollisionFrequency::SetTColdPartialContribution(real_t **nColdTerm, real_t *ionTerm, real_t *preFactor, real_t *const* lnLee,  const real_t *pIn, len_t nr, len_t np1, len_t np2, real_t *&TColdPartialContribution){
-    len_t N = np1*np2*nr;
-    if(TColdPartialContribution==nullptr)
-        TColdPartialContribution = new real_t[N];    
-    for(len_t it=0; it < N; it++)
-        TColdPartialContribution[it] = 0;
+    const len_t N = np1*np2;
+    if (TColdPartialContribution == nullptr)
+        TColdPartialContribution = new real_t[nr*N];
 
-    len_t pind;
-    
     const real_t *ncold = unknowns->GetUnknownData(id_ncold);
-    N = np1*np2;
     if(isPXiGrid)
         for(len_t i=0;i<np1;i++)
             for(len_t ir=0; ir<nr; ir++){
                 real_t DDTElectronTerm = evaluateDDTElectronTermAtP(ir,pIn[i],collQtySettings->collfreq_mode);
                 real_t dLnL = lnLambdaEE->evaluatePartialAtP(ir,pIn[i],id_Tcold,0);
-                for(len_t j=0;j<np2;j++){
-                    pind = np1*j+i;
-                    TColdPartialContribution[N*ir + pind] = ncold[ir] * preFactor[i] *
-                        (lnLee[ir][pind]*DDTElectronTerm + dLnL * nColdTerm[ir][i]);
-                }
+                TColdPartialContribution[N*ir+i] = ncold[ir] * preFactor[i] *
+                    (lnLee[ir][i]*DDTElectronTerm + dLnL * nColdTerm[ir][i]);
             }
     else
         for(len_t pind=0;pind<N;pind++)
@@ -953,16 +949,13 @@ void CollisionFrequency::SetTColdPartialContribution(real_t **nColdTerm, real_t 
                                 Zfact = Z0*Z0;
                             real_t PZFactor = Zfact * preFactor[i] * ionTerm[indZ*np1*np2_store+i];
                             real_t TCold_tmp = PZFactor * lnLEI_partialT * ionDensities[ir][indZ];
-                            len_t ind0 = N*ir + i;
-                            len_t Nmax = ind0 + N;
-                            for(len_t j=ind0;j<Nmax;j+=np1)
-                                TColdPartialContribution[j] += TCold_tmp;
+                            TColdPartialContribution[N*ir+i] += TCold_tmp;
                         }
                 }
         } else
             for(len_t i=0;i<np1;i++)
                 for(len_t j=0;j<np2;j++){
-                    pind = np1*j+i;
+                    const len_t pind = np1*j+i;
                     for(len_t iz = 0; iz<nZ; iz++)
                         for(len_t Z0=0; Z0<=Zs[iz]; Z0++){
                             indZ = ionIndex[iz][Z0];
@@ -976,6 +969,10 @@ void CollisionFrequency::SetTColdPartialContribution(real_t **nColdTerm, real_t 
                         }
                 }
             }
+    // Copy only after all ion contributions have been accumulated.
+    if (isPXiGrid)
+        for (len_t ir = 0; ir < nr; ++ir)
+            CopyPitchRow(TColdPartialContribution + ir*N, np1, np2);
 }
 
 /**
