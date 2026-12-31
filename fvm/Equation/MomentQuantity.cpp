@@ -366,20 +366,31 @@ bool MomentQuantity::SetJacobianBlock(
  * rhs: Equation right-hand-side.
  */
 void MomentQuantity::SetMatrixElements(Matrix *mat, real_t*) {
-    #define X(ID,V) \
-        IND_ARR[N_IND] = offset + (ID); \
-        VAL_ARR[N_IND]= (V) * integrand[offset + (ID)]; \
-        N_IND++; 
-    #define ApplyX(IR) \
-        mat->SetRow((IR),N_IND,IND_ARR, VAL_ARR); \
-        N_IND = 0;
-    len_t N_IND = 0;
-    const len_t SIZE = GetNumberOfNonZerosPerRow();
-    PetscInt *IND_ARR = new PetscInt[SIZE];
-    PetscScalar *VAL_ARR = new PetscScalar[SIZE];
+    const len_t size = GetNumberOfNonZerosPerRow();
+    PetscInt *cols = new PetscInt[size];
+    PetscScalar *vals = new PetscScalar[size];
+
+    // The quadrature visits one momentum at a time. Pack the selected
+    // pitch strip in increasing column order before inserting it. Only
+    // zero volume excludes a cell. A zero integrand may change later.
+    auto setRow = [&](len_t ir, len_t offset, const real_t *Vp, len_t begin, len_t end) {
+        len_t n = 0;
+        for (len_t col = begin; col < end; ++col) {
+            if (Vp[col] == 0)
+                continue;
+            cols[n] = offset + col;
+            vals[n] = vals[col-begin];
+            ++n;
+        }
+        if (n)
+            mat->SetRow(ir, n, cols, vals);
+    };
+
+    #define X(ID,V) vals[(ID)-j0*np1] = (V) * integrand[offset+(ID)];
+    #define ApplyX(IR) setRow((IR), offset, Vp, j0*np1, jmax*np1);
     #   include "MomentQuantity.setel.cpp"
-    delete [] IND_ARR;
-    delete [] VAL_ARR;
+    delete [] cols;
+    delete [] vals;
     #undef ApplyX
     #undef X
 }
