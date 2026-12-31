@@ -165,6 +165,53 @@ bool DREAMTESTS::FVM::AdvectionTerm::CheckInterpolation() {
             return false;
         }
     }
+    // With unit flow and a constant distribution, every active interior
+    // stencil must reproduce one. Unused stencils must stay cleared.
+    for (len_t nx : {16,17}) {
+        std::unique_ptr<Grid> g(InitializeGridGeneralRPXi(3,8,nx));
+        UnknownQuantityHandler state;
+        const len_t id = state.InsertUnknown("f","test distribution",g.get());
+        std::vector<real_t> ones(g->GetNCells(),1);
+        state.SetInitialValue(id,ones.data());
+        bool sawInterior = false;
+        for (auto axis : {FLUXGRIDTYPE_P1, FLUXGRIDTYPE_P2, FLUXGRIDTYPE_RADIAL}) {
+            std::vector<real_t> plane(9*(nx+1),1);
+            real_t *A[] = {plane.data(),plane.data(),plane.data(),plane.data()};
+            for (auto method : {Face::AD_INTERP_CENTRED, Face::AD_INTERP_UPWIND,
+                    Face::AD_INTERP_UPWIND_2ND_ORDER, Face::AD_INTERP_DOWNWIND,
+                    Face::AD_INTERP_QUICK, Face::AD_INTERP_SMART, Face::AD_INTERP_MUSCL,
+                    Face::AD_INTERP_OSPRE, Face::AD_INTERP_TCDF}) {
+                Face face(g.get(),axis);
+                face.SetUnknownId(id);
+                face.SetInterpolationMethod(method);
+                face.SetJacobianMode(DREAM::OptionConstants::AD_INTERP_JACOBIAN_FULL);
+                face.SetCoefficient(A,nullptr,&state);
+                face.SetCoefficient(A,nullptr,&state);
+                face.SetCoefficient(A,nullptr,&state,.6);
+                for (len_t j=1; j<nx; ++j) {
+                    const bool mirror = g->IsNegativePitchTrappedIgnorableCell(1,j);
+                    const bool interior = mirror && g->IsNegativePitchTrappedIgnorableCell(1,j-1);
+                    sawInterior |= interior;
+                    const bool skip = (axis==FLUXGRIDTYPE_P1 && mirror) ||
+                                      (axis==FLUXGRIDTYPE_P2 && interior);
+                    for (auto mode : {Face::AD_INTERP_MODE_FULL, Face::AD_INTERP_MODE_JACOBIAN}) {
+                        const real_t *w = face.GetCoefficient(1,3,j,mode);
+                        const real_t sum = w[0]+w[1]+w[2]+w[3];
+                        if (skip ? (w[0] || w[1] || w[2] || w[3]) : !(std::abs(sum-1)<tolerance)) {
+                            PrintError("Unexpected stencil at axis %d, method %d, pitch %d, mode %d.",
+                                int(axis),int(method),int(j),int(mode));
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        if (!sawInterior) {
+            PrintError("Test grid has no interior mirrored face.");
+            return false;
+        }
+    }
+
     PrintOK("SMART and MUSCL limit stretched faces and relax each face independently");
     return true;
 }
