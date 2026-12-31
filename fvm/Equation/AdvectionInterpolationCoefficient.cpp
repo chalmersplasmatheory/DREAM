@@ -139,8 +139,27 @@ void AdvectionInterpolationCoefficient::SetCoefficient(real_t **A, real_t **/*D*
                 throw FVMException("AdvectionInterpolationCoefficient: Invalid flux grid type specified.");
         }
         
+        // A mirrored pitch cell has no independent momentum equation.
+        // Skip its p faces, but only pitch faces strictly inside the
+        // mirrored interval. Both ends and all radial faces are used.
+        len_t skipBegin = 0, skipEnd = 0;
+        if (fgType != FLUXGRIDTYPE_RADIAL && grid->HasTrapped()) {
+            const len_t nxi = grid->GetNp2(ir);
+            while (skipBegin < nxi && !grid->IsNegativePitchTrappedIgnorableCell(ir, skipBegin))
+                ++skipBegin;
+            skipEnd = skipBegin;
+            while (skipEnd < nxi && grid->IsNegativePitchTrappedIgnorableCell(ir, skipEnd))
+                ++skipEnd;
+            if (fgType == FLUXGRIDTYPE_P2 && skipBegin < skipEnd)
+                ++skipBegin;
+        }
+
         for(len_t i=0; i<n1[ir]; i++)
             for(len_t j=0; j<n2[ir]; j++){
+                // ResetCoefficient already zeroed both interpolation arrays.
+                if (j >= skipBegin && j < skipEnd)
+                    continue;
+
                 for(len_t k=0; k<2*STENCIL_WIDTH; k++)
                     delta_tmp[k] = 0;
 
