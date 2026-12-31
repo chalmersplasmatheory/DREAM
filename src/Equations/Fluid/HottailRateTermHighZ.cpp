@@ -62,8 +62,12 @@ bool HottailRateTermHighZ::GridRebuilt(){
     this->HottailRateTerm::GridRebuilt();
 
     Deallocate();
+    // Zero is the starting point of the first root search in
+    // evaluateCriticalMomentum() (five thermal momenta are used instead)
     pCrit_prev = new real_t[nr];
-    hasPCritPrev = false;
+    for (len_t ir = 0; ir < nr; ir++)
+        pCrit_prev[ir] = 0;
+    pCrit_hist = new StepHistory(N_PCRIT_HISTORY, nr);
 
     return true;
 }
@@ -76,23 +80,29 @@ bool HottailRateTermHighZ::GridRebuilt(){
  */
 void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::UnknownQuantityHandler*) {
     this->dt = dt;
-    bool newTimeStep = (t!=tPrev);
-    if(newTimeStep)
-        tPrev = t;
-    // Without a critical momentum from a previous step (first step of a
-    // simulation, or after a restart), it is evaluated in the first rebuild
-    // of the step, where the unknowns still hold the solution the step
-    // starts from
-    const bool firstEvaluation = !hasPCritPrev;
-    hasPCritPrev = true;
-    for(len_t ir=0; ir<nr; ir++){
-        if(newTimeStep && !firstEvaluation)
-            pCrit_prev[ir] = pCrit[ir];
 
+    // Critical momentum at the start of the step, i.e. at the end of the
+    // solve which produced the previous solution
+    const real_t tStart = unknowns->GetUnknownDataPreviousTime(id_ncold);
+    const real_t *pc0 = pCrit_hist->FindEnd(tStart);
+    // Without such a solve (first step of a simulation, or after a
+    // restart), the critical momentum is evaluated in the first rebuild
+    // of the step from the solution the step starts from. (The prescribed
+    // quantities, e.g. a prescribed electric field, already hold their
+    // values at the end of the step, which would make the critical
+    // momentum at the start depend on the length of the step.)
+    const bool firstEvaluation = (pc0 == nullptr);
+    for(len_t ir=0; ir<nr; ir++){
+        if (firstEvaluation) {
+            real_t f0, dfdp0;
+            pCrit_prev[ir] = evaluateCriticalMomentum(ir, f0, dfdp0, true);
+        } else
+            pCrit_prev[ir] = pc0[ir];
+    }
+
+    for(len_t ir=0; ir<nr; ir++){
         real_t fAtPc, dfdpAtPc;
         pCrit[ir] = evaluateCriticalMomentum(ir, fAtPc, dfdpAtPc);
-        if (firstEvaluation)
-            pCrit_prev[ir] = pCrit[ir];
 
         // No generation without a time step (dt = 0 when an equation
         // is only evaluated)
@@ -109,6 +119,19 @@ void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::Unknown
         // set derivative of gamma with respect to pCrit (used for jacobian)
         dGammaDPc[ir] = -(2*pCrit[ir]*dotPc*fAtPc + pCrit[ir]*pCrit[ir]*fAtPc/dt + pCrit[ir]*pCrit[ir]*dotPc*dfdpAtPc);
     }
+
+    // Keep the critical momentum at the start of the step (if it was
+    // evaluated here) and at the end of the step (after the most recent
+    // iteration)
+    if (firstEvaluation) {
+        real_t *pcStart = pCrit_hist->Store(tStart, tStart);
+        for(len_t ir=0; ir<nr; ir++)
+            pcStart[ir] = pCrit_prev[ir];
+    }
+
+    real_t *pcEnd = pCrit_hist->Store(tStart, t);
+    for(len_t ir=0; ir<nr; ir++)
+        pcEnd[ir] = pCrit[ir];
 }
 
 /**
@@ -163,13 +186,23 @@ void HottailRateTermHighZ::PcFunc_fdf(real_t p, void *par, real_t *f, real_t *df
 
 /**
  * Evaluates the 'alternative' critical momentum pc using Ida's MSc thesis (4.35) 
+ *
+ * atStart: If 'true', evaluates the critical momentum with the cold-electron
+ *          density, electric field and collision time at the start of the
+ *          time step (the previous solution).
  */
-real_t HottailRateTermHighZ::evaluateCriticalMomentum(len_t ir, real_t &f, real_t &dfdp){
+real_t HottailRateTermHighZ::evaluateCriticalMomentum(len_t ir, real_t &f, real_t &dfdp, bool atStart){
     gsl_params.ir = ir;
     gsl_params.lnL   = lnL->evaluateAtP(ir,0);
-    gsl_params.ncold = unknowns->GetUnknownData(id_ncold)[ir];
-    gsl_params.Eterm = unknowns->GetUnknownData(id_Efield)[ir];
-    gsl_params.tau   = unknowns->GetUnknownData(id_tau)[ir];
+    if (atStart) {
+        gsl_params.ncold = unknowns->GetUnknownDataPrevious(id_ncold)[ir];
+        gsl_params.Eterm = unknowns->GetUnknownDataPrevious(id_Efield)[ir];
+        gsl_params.tau   = unknowns->GetUnknownDataPrevious(id_tau)[ir];
+    } else {
+        gsl_params.ncold = unknowns->GetUnknownData(id_ncold)[ir];
+        gsl_params.Eterm = unknowns->GetUnknownData(id_Efield)[ir];
+        gsl_params.tau   = unknowns->GetUnknownData(id_tau)[ir];
+    }
     
     real_t root = (pCrit_prev[ir] == 0) ? 5*distHT->GetInitialThermalMomentum(ir) : pCrit_prev[ir];
     RunawayFluid::FindRoot_fdf_bounded(0,std::numeric_limits<real_t>::infinity(),root, gsl_func, fdfsolver, RELTOL_FOR_PC, ABSTOL_FOR_PC);
@@ -249,4 +282,9 @@ bool HottailRateTermHighZ::SetJacobianBlock(const len_t /*uqtyId*/, const len_t 
 void HottailRateTermHighZ::Deallocate(){
     if(pCrit_prev != nullptr)
         delete [] pCrit_prev;
+    if(pCrit_hist != nullptr)
+        delete pCrit_hist;
+
+    pCrit_prev = nullptr;
+    pCrit_hist = nullptr;
 }
