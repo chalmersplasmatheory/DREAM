@@ -261,9 +261,6 @@ void SimulationGenerator::ConstructEquation_E_field_selfconsistent(
 
 		bool localized = (hypres_mode == OptionConstants::EQTERM_HYPERRESISTIVITY_MODE_ADAPTIVE_LOCAL);
 
-		// The on/off state of the hyperresistivity is kept between time steps
-		eqsys->AddNotRollbackSafe("adaptive hyperresistivity");
-
 		FVM::Operator *hypTerm = new FVM::Operator(fluidGrid);
 		AdaptiveHyperresistiveDiffusionTerm *ahrdt = new AdaptiveHyperresistiveDiffusionTerm(
 			fluidGrid, eqsys->GetUnknownHandler(), eqsys->GetIonHandler(),
@@ -272,6 +269,8 @@ void SimulationGenerator::ConstructEquation_E_field_selfconsistent(
 		);
 
 		hypTerm->AddTerm(ahrdt);
+		// The on/off state of the hyperresistivity is kept for each time step
+		eqsys->AddStepStateHolder(ahrdt);
 		oqty_terms->psi_p_hyperresistive = ahrdt;
 
 		eqsys->SetOperator(OptionConstants::UQTY_E_FIELD, OptionConstants::UQTY_J_TOT, hypTerm);
