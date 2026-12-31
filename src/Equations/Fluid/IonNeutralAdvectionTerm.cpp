@@ -14,7 +14,7 @@ IonNeutralAdvectionTerm::~IonNeutralAdvectionTerm(){}
 void IonNeutralAdvectionTerm::Rebuild(const real_t t, const real_t dt , FVM::UnknownQuantityHandler* uqty){
     this->SetCoeffs(t);
     
-    this->FVM::AdvectionTerm::RebuildFluxLimiterDamping(t, dt);
+    this->FVM::AdvectionTerm::RebuildFluxLimiterDamping(t, dt, uqty);
     this->FVM::AdvectionTerm::RebuildInterpolationCoefficients(uqty, nullptr, nullptr, nullptr);
 }
 		

@@ -61,7 +61,7 @@ class AdvectionInterpolation:
         :param int ad_jac_r:             Jacobian interpolation mode to use for the radial coordinate.
         :param int ad_jac_p1:            Jacobian interpolation mode to use for the first momentum coordinate.
         :param int ad_jac_p2:            Jacobian interpolation mode to use for the second momentum coordinate.
-        :param float fluxlimiterdamping: Damping parameter used to under-relax the interpolation coefficients during non-linear iterations (should be between 0 and 1).
+        :param float fluxlimiterdamping: Weight in [0, 1] for updating SMART or MUSCL coefficients during nonlinear iterations. OSPRE and TCDF ignore this setting.
         """
         self.fluxlimiterdamping = fluxlimiterdamping
         if ad_int is not None:

@@ -276,6 +276,7 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
 }
 
 void SolverNonLinear::_InternalSolve() {
+    this->unknowns->BeginNonlinearSolve();
 	// Take Newton steps
 	len_t iter = 0;
 	const real_t *x, *dx;
@@ -289,6 +290,7 @@ REDO_ITER:
 			dx = this->TakeNewtonStep();
 			// Solution rejected (solver likely switched)
 			if (dx == nullptr) {
+                this->unknowns->BeginNonlinearSolve();
 				if (iter < this->MaxIter())
 					goto REDO_ITER;
 				else

@@ -340,7 +340,7 @@ class RunawayElectrons(UnknownQuantity,PrescribedInitialParameter):
         
         :param int ad_int:               Interpolation method to use for the radial coordinate.
         :param int ad_jac:               Jacobian interpolation mode to use for the radial coordinate.
-        :param float fluxlimiterdamping: Damping parameter used to under-relax the interpolation coefficients during non-linear iterations (should be between 0 and 1).
+        :param float fluxlimiterdamping: Weight in [0, 1] for updating SMART or MUSCL coefficients during nonlinear iterations. OSPRE and TCDF ignore this setting.
         """
         self.advectionInterpolation.setMethod(ad_int=ad_int, ad_jac=ad_jac, fluxlimiterdamping=fluxlimiterdamping)
     
