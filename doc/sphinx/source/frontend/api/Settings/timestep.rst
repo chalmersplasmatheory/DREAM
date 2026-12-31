@@ -201,10 +201,9 @@ plasma, and the solution kept is more accurate than that of a single step.
 
    Some models keep information from one time step to the next which is not yet
    restored when an interval is retried. The adaptive time stepper therefore
-   stops with an error if it is used together with shattered pellet injection,
-   the adaptive MHD-like transport, the adaptive hyperresistivity, prescribed
-   distribution functions, the frozen current mode, or the analytic hot-tail
-   generation.
+   stops with an error if it is used together with the adaptive MHD-like
+   transport, the adaptive hyperresistivity, prescribed distribution functions,
+   the frozen current mode, or the analytic hot-tail generation.
 
 Basic usage
 ***********
@@ -339,8 +338,9 @@ is reduced where needed to keep the solution physical:
   :math:`W_{\rm cold} = 3n_{\rm cold}T_{\rm cold}/2`) hold only to within the
   error of the step.
 - **Models** which keep information for each interval can prevent the
-  extrapolation (:math:`\theta=0`), e.g. when they switch at a different time in
-  the single step than in the two half steps.
+  extrapolation (:math:`\theta=0`): in an interval in which a pellet shard
+  burns out, its terms switch off at different times in the single step and in
+  the two half steps, so no extrapolation is made.
 
 The extrapolation is only more accurate when the solution changes smoothly in
 time. With sources that switch on or off abruptly, for example at a threshold,

@@ -285,6 +285,39 @@ void SPIHandler::AllocateQuantities(){
 		nbrShiftGridCell[ip] = 0;
 		shift_store[ip] = 0;
 	}
+
+    // The quantities kept for each time step (see 'StoreStepStart()') are
+    // copied also when the model which sets them is not used (e.g. the
+    // drift quantities without drift), and so must be initialized
+    for (len_t ip = 0; ip < nShard; ip++) {
+        rCoordPPrevious[ip] = 0;
+        thetaCoordPPrevious[ip] = 0;
+        phiCoordPPrevious[ip] = 0;
+        YpdotPrevious[ip] = 0;
+        cosThetaDrift[ip] = 0;
+        shift_r[ip] = 0;
+        shift_store_major_radius[ip] = 0;
+        plasmoidAbsorbtionFactor[ip] = 0;
+    }
+
+    // Plasma quantities at the solution a time step starts from
+    startProfiles = new real_t[N_START_PROFILES*nr];
+    for (len_t i = 0; i < N_START_PROFILES*nr; i++)
+        startProfiles[i] = 0;
+    sigmaStart = startProfiles;
+    tauEEStart = startProfiles + nr;
+    niTotStart = startProfiles + 2*nr;
+    qtotStart  = startProfiles + 3*nr;
+    EeffStart  = startProfiles + 4*nr;
+
+    // Quantities evaluated once per time step
+    stepHist = new StepHistory(
+        N_STEP_STARTS,
+        StepStartFingerprintSize() + N_STEP_VALUES*nShard + N_START_PROFILES*nr + 2*nShard
+    );
+    carriedShift = new int_t[nShard];
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = 0;
 }
 
 /**
@@ -327,6 +360,247 @@ void SPIHandler::DeallocateQuantities(){
     delete [] ZavgDrift;
     delete [] plasmoidAbsorbtionFactor;
     delete [] cosThetaDrift;
+
+    delete [] startProfiles;
+    startProfiles = sigmaStart = tauEEStart = niTotStart = qtotStart = EeffStart = nullptr;
+
+    delete stepHist;
+    stepHist = nullptr;
+    delete [] carriedShift;
+    carriedShift = nullptr;
+}
+
+/**
+ * Returns true if the given copy of a solution which a time step started
+ * from equals the solution the current time step starts from (in the shard
+ * sizes and positions, and the cold electron density and temperature).
+ */
+bool SPIHandler::IsSameStepStart(const real_t *d) const {
+    for (len_t ip = 0; ip < nShard; ip++)
+        if (d[ip] != YpPrevious[ip])
+            return false;
+    d += nShard;
+    for (len_t i = 0; i < 3*nShard; i++)
+        if (d[i] != xpPrevious[i])
+            return false;
+    d += 3*nShard;
+    for (len_t ir = 0; ir < nr; ir++)
+        if (d[ir] != ncoldPrevious[ir] || d[nr+ir] != TcoldPrevious[ir])
+            return false;
+
+    return true;
+}
+
+/**
+ * Restore the quantities which are evaluated once per time step, if they
+ * have been evaluated for the current time step (i.e. for a step from the
+ * same solution to the same end time, e.g. when the step is retried).
+ * Returns false if they have not.
+ *
+ * tStart: Time of the solution which the current time step starts from.
+ * tEnd:   Time at the end of the current time step.
+ */
+bool SPIHandler::RestoreStepStart(const real_t tStart, const real_t tEnd) {
+    const real_t *d = stepHist->Find(tStart, tEnd);
+    if (d == nullptr || !IsSameStepStart(d))
+        return false;
+
+    const real_t *v = d + StepStartFingerprintSize();
+    for (len_t ip = 0; ip < nShard; ip++) {
+        rCoordPPrevious[ip]          = v[0*nShard+ip];
+        thetaCoordPPrevious[ip]      = v[1*nShard+ip];
+        phiCoordPPrevious[ip]        = v[2*nShard+ip];
+        YpdotPrevious[ip]            = v[3*nShard+ip];
+        cosThetaDrift[ip]            = v[4*nShard+ip];
+        shift_r[ip]                  = v[5*nShard+ip];
+        shift_store[ip]              = v[6*nShard+ip];
+        shift_store_major_radius[ip] = v[7*nShard+ip];
+        plasmoidAbsorbtionFactor[ip] = v[8*nShard+ip];
+    }
+
+    v += N_STEP_VALUES*nShard;
+    for (len_t i = 0; i < N_START_PROFILES*nr; i++)
+        startProfiles[i] = v[i];
+
+    // The analytical drift is evaluated once per time step, while the
+    // prescribed drift is updated in every iteration
+    v += N_START_PROFILES*nr;
+    if (spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_ANALYTICAL)
+        for (len_t ip = 0; ip < nShard; ip++)
+            nbrShiftGridCell[ip] = (int_t)v[ip];
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = (int_t)v[nShard+ip];
+
+    return true;
+}
+
+/**
+ * Restore the plasma quantities at the solution the current time step
+ * starts from, if they have been evaluated for a step from the same
+ * solution (possibly to another end time). Returns false if they have not.
+ *
+ * tStart: Time of the solution which the current time step starts from.
+ */
+bool SPIHandler::RestoreStartProfiles(const real_t tStart) {
+    for (len_t k = 0; k < stepHist->Count(); k++) {
+        // (Not from the solve of the initial state, which ends where it
+        // starts, since not all unknowns are initialised there)
+        if (stepHist->StartTime(k) != tStart || stepHist->EndTime(k) == tStart ||
+            !IsSameStepStart(stepHist->Data(k)))
+            continue;
+
+        const real_t *v = stepHist->Data(k) + StepStartFingerprintSize() + N_STEP_VALUES*nShard;
+        for (len_t i = 0; i < N_START_PROFILES*nr; i++)
+            startProfiles[i] = v[i];
+        v += N_START_PROFILES*nr;
+        for (len_t ip = 0; ip < nShard; ip++)
+            carriedShift[ip] = (int_t)v[nShard+ip];
+
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * Use the drift of the step from time tStart to tEnd, if it is kept, in
+ * the output and as the shift carried to the next step. The adaptive time
+ * stepper calls this after accepting a solution. When it keeps the
+ * solution after two half steps (or the extrapolated solution), whose last
+ * step is the second half step, the terms have been rebuilt with the kept
+ * solution, which restores the values of the single step over the same
+ * interval.
+ *
+ * tStart: Time of the solution which the step starts from.
+ * tEnd:   Time at the end of the step.
+ */
+void SPIHandler::UseStepState(const real_t tStart, const real_t tEnd) {
+    const real_t *d = stepHist->Find(tStart, tEnd);
+    if (d == nullptr)
+        return;
+
+    const real_t *v = d + StepStartFingerprintSize();
+    const real_t *shift = v + N_STEP_VALUES*nShard + N_START_PROFILES*nr;
+    for (len_t ip = 0; ip < nShard; ip++) {
+        shift_store[ip]              = v[6*nShard+ip];
+        shift_store_major_radius[ip] = v[7*nShard+ip];
+        nbrShiftGridCell[ip]         = (int_t)shift[ip];
+    }
+}
+
+/**
+ * Returns 'false' if a shard burns out during the given checked step of
+ * the adaptive time stepper: it exists at the start of the interval
+ * (Y_p > 0) and has Y_p <= 0 after the two half steps or after the single
+ * step. Its ablation and deposition then switch off at a time which
+ * differs between the two solutions, which are not smooth in the time
+ * step, and the extrapolation could bring the shard back (depositing its
+ * material again) or make it larger than at the start. (The drift of the
+ * two solutions may differ by whole grid cells, which the extrapolation
+ * handles as any other difference.)
+ */
+bool SPIHandler::AllowExtrapolation(const CheckedStep &step) {
+    const real_t *Y0 = step.Start(id_Yp);
+    const real_t *Yh = step.Half(id_Yp);
+    const real_t *Yf = step.Full(id_Yp);
+    if (Y0 == nullptr)
+        return true;
+
+    for (len_t ip = 0; ip < nShard; ip++)
+        if (Y0[ip] > 0 && std::min(Yh[ip], Yf[ip]) <= 0)
+            return false;
+
+    return true;
+}
+
+/**
+ * Evaluate the plasma quantities at the solution the current time step
+ * starts from. This is done in the first iteration of the first step from
+ * that solution, where the unknowns still hold it.
+ */
+void SPIHandler::EvaluateStartProfiles() {
+    // The drift shift at this point is that of the step which ended at
+    // the solution the current step starts from
+    for (len_t ip = 0; ip < nShard; ip++)
+        carriedShift[ip] = nbrShiftGridCell[ip];
+
+    for (len_t ir = 0; ir < nr; ir++) {
+        sigmaStart[ir] = rf->GetElectricConductivity(ir);
+        tauEEStart[ir] = rf->GetElectronCollisionTimeThermal(ir);
+        niTotStart[ir] = 0;
+        for (len_t iZ = 0; iZ < NZ; iZ++)
+            niTotStart[ir] += rf->GetIonHandler()->GetTotalIonDensity(ir, iZ);
+
+        if (spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_KINETIC_NGS) {
+            // From the solution the step starts from (the current values
+            // of prescribed unknowns are already those at the end of the step)
+            const real_t qh = unknowns->GetUnknownDataPrevious(id_qhot)[ir];
+            const real_t Wc = unknowns->GetUnknownDataPrevious(id_Wcold)[ir];
+            const real_t Wh = unknowns->GetUnknownDataPrevious(id_Whot)[ir];
+            const real_t nt = unknowns->GetUnknownDataPrevious(id_ntot)[ir];
+            qtotStart[ir] = (qh + 4.0*sqrt(2.0/(M_PI*Constants::me))*ncoldPrevious[ir]*pow(Constants::ec*TcoldPrevious[ir],3.0/2.0))/4.0;
+            EeffStart[ir] = 4.0/3.0*(Wc+Wh)/nt;
+        } else {
+            qtotStart[ir] = 0;
+            EeffStart[ir] = 0;
+        }
+    }
+}
+
+/**
+ * Ablation rate at the start of the time step (in the cell the shard is
+ * in at the end of the step), used for the drift.
+ */
+void SPIHandler::CalculateYpdotPrevious() {
+    for (len_t ip = 0; ip < nShard; ip++) {
+        if (!(YpPrevious[ip]>0 && irp[ip]<nr))
+            YpdotPrevious[ip] = 0;
+        else if (spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_KINETIC_NGS)
+            YpdotPrevious[ip] = -NGSConstantFactor[ip]*pow(qtotStart[irp[ip]],1.0/3.0)*pow(EeffStart[irp[ip]],7.0/6.0);
+        else
+            YpdotPrevious[ip] = -NGSConstantFactor[ip]*pow(TcoldPrevious[irp[ip]],5.0/3.0)*cbrt(ncoldPrevious[irp[ip]]);
+    }
+}
+
+/**
+ * Store the quantities which are evaluated once per time step, for the
+ * current time step (replacing those stored for the same step, if any).
+ *
+ * tStart: Time of the solution which the current time step starts from.
+ * tEnd:   Time at the end of the current time step.
+ */
+void SPIHandler::StoreStepStart(const real_t tStart, const real_t tEnd) {
+    real_t *d = stepHist->Store(tStart, tEnd);
+    for (len_t ip = 0; ip < nShard; ip++)
+        d[ip] = YpPrevious[ip];
+    for (len_t i = 0; i < 3*nShard; i++)
+        d[nShard+i] = xpPrevious[i];
+    for (len_t ir = 0; ir < nr; ir++) {
+        d[4*nShard+ir]    = ncoldPrevious[ir];
+        d[4*nShard+nr+ir] = TcoldPrevious[ir];
+    }
+
+    real_t *v = d + StepStartFingerprintSize();
+    for (len_t ip = 0; ip < nShard; ip++) {
+        v[0*nShard+ip] = rCoordPPrevious[ip];
+        v[1*nShard+ip] = thetaCoordPPrevious[ip];
+        v[2*nShard+ip] = phiCoordPPrevious[ip];
+        v[3*nShard+ip] = YpdotPrevious[ip];
+        v[4*nShard+ip] = cosThetaDrift[ip];
+        v[5*nShard+ip] = shift_r[ip];
+        v[6*nShard+ip] = shift_store[ip];
+        v[7*nShard+ip] = shift_store_major_radius[ip];
+        v[8*nShard+ip] = plasmoidAbsorbtionFactor[ip];
+    }
+    v += N_STEP_VALUES*nShard;
+    for (len_t i = 0; i < N_START_PROFILES*nr; i++)
+        v[i] = startProfiles[i];
+
+    v += N_START_PROFILES*nr;
+    for (len_t ip = 0; ip < nShard; ip++) {
+        v[ip]        = nbrShiftGridCell[ip];
+        v[nShard+ip] = carriedShift[ip];
+    }
 }
 /**
 * Calculates the radius and ablation of each shard
@@ -346,11 +620,8 @@ void SPIHandler::AssignShardSpecificDriftParameters(len_t ip){
     neBgDrift = ncoldPrevious[irp[ip]];
     TeBgDrift = TcoldPrevious[irp[ip]];
     BBgDrift = sqrt(this->rGrid->GetFSA_B2(irp[ip])) * rGrid->GetBmin(irp[ip]);
-    sigmaBgDrift = rf->GetElectricConductivity(irp[ip]);
-    niBgDrift = 0;
-    for(len_t iZ=0;iZ<NZ;iZ++){
-        niBgDrift += rf->GetIonHandler()->GetTotalIonDensity(irp[ip], iZ);
-    }
+    sigmaBgDrift = sigmaStart[irp[ip]];
+    niBgDrift = niTotStart[irp[ip]];
 }
 
 /**
@@ -381,7 +652,7 @@ void SPIHandler::AssignDriftComputationParameters(len_t ip){
     
        
     // Calculate the fraction of the heat flux being absorbed in the cloud, using eq. 4.77 in Nicos MSc thesis
-    real_t x = rf->GetElectronCollisionTimeThermal(irp[ip])*neBgDrift/n0Drift*(1+Zavg0Drift)*sqrt(2*TeBgDrift*qe/me)/LcInitDrift;// Ratio of mean free path and cloud length
+    real_t x = tauEEStart[irp[ip]]*neBgDrift/n0Drift*(1+Zavg0Drift)*sqrt(2*TeBgDrift*qe/me)/LcInitDrift;// Ratio of mean free path and cloud length
     plasmoidAbsorbtionFactor[ip] = 1-1/(x*x)*(exp(-1/sqrt(x))*(-0.5*sqrt(x)+0.5*x+x*sqrt(x)+x*x)-0.5*gsl_sf_expint_Ei(-1/sqrt(x)));
 
 }
@@ -542,6 +813,24 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
     ncoldPrevious=unknowns->GetUnknownDataPrevious(id_ncold);
     TcoldPrevious=unknowns->GetUnknownDataPrevious(id_Tcold);
 
+    // Some quantities are only evaluated in the first iteration of a time
+    // step, from the solution the step starts from and the prescribed shard
+    // positions at the end of the step. If they have already been evaluated
+    // for the same step (e.g. when it is retried), the same values are
+    // used. Both the solution the step starts from and the end time
+    // identify the step, since the time steppers can take steps of
+    // different length from the same solution, and steps from different
+    // solutions to the same time. The plasma quantities they need at the
+    // solution the step starts from are evaluated in the first iteration
+    // of the first step from that solution, where the unknowns still hold
+    // it, and reused by later steps from the same solution. (The solve of
+    // the initial state (dt = 0), where not all unknowns are initialised
+    // yet, keeps its values for its own iterations only.)
+    const real_t tStart = unknowns->GetUnknownDataPreviousTime(id_Yp);
+    const bool newStep = !RestoreStepStart(tStart, t);
+    if (newStep && (dt == 0 || !RestoreStartProfiles(tStart)))
+        EvaluateStartProfiles();
+
     // We need the time step to calculate the transient factor in the deposition rate
     this->dt=dt;
 
@@ -560,13 +849,15 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
                        (xp[3*ip+1]-xpPrevious[3*ip+1])*(xp[3*ip+1]-xpPrevious[3*ip+1])+
                        (xp[3*ip+2]-xpPrevious[3*ip+2])*(xp[3*ip+2]-xpPrevious[3*ip+2]));
                        
-            // If distP is zero (or at least very small), perhaps because some shards have not started to move yet
-            // it is not suitable to use as a length scale to set the tolerance
+            // If distP is zero (or at least very small), perhaps because some shards have not started to move yet,
+            // or because the positions differ only by round-off (e.g. after two half time steps instead of one),
+            // it is not suitable to use as a length scale to set the tolerance (which could then be below
+            // round-off, so that the coordinate transformation never converges)
             // Here we instead use a hardcoded length scale of 1 cm
-            if(distP<1e-20)
+            if(distP<1e-6)
             	distP=0.01;
             	
-            if(t!=t_old)
+            if(newStep)
                 rGrid->GetRThetaPhiFromCartesian(&rCoordPPrevious[ip], &thetaCoordPPrevious[ip], &phiCoordPPrevious[ip], xpPrevious[3*ip], xpPrevious[3*ip+1], xpPrevious[3*ip+2], distP, rCoordPPrevious[ip]);
             rGrid->GetRThetaPhiFromCartesian(&rCoordPNext[ip], &thetaCoordPNext[ip], &phiCoordPNext[ip], xp[3*ip], xp[3*ip+1], xp[3*ip+2], distP, rCoordPPrevious[ip]);
         }
@@ -575,7 +866,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         	// If the shards do not move, we can not use the distance 
         	// the shards travel in one time step as a length scale to set the tolerance.
         	// Here we use a hardcoded length scale of 1 cm
-            if(t!=t_old)
+            if(newStep)
                 rGrid->GetRThetaPhiFromCartesian(&rCoordPPrevious[ip], &thetaCoordPPrevious[ip], &phiCoordPPrevious[ip], xpPrevious[3*ip], xpPrevious[3*ip+1], xpPrevious[3*ip+2], 0.01, rCoordPPrevious[ip]);
                 
             rGrid->GetRThetaPhiFromCartesian(&rCoordPNext[ip], &thetaCoordPNext[ip], &phiCoordPNext[ip], xp[3*ip], xp[3*ip+1], xp[3*ip+2], 0.01, rCoordPPrevious[ip]);
@@ -588,9 +879,8 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
     // Calculate ablation rate (if any)
     if(spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_FLUID_NGS){
         CalculateYpdotNGSParksTSDW();
-        if(t!=t_old)
-            for(len_t ip=0; ip<nShard; ip++)
-                YpdotPrevious[ip] = Ypdot[ip];       
+        if(newStep)
+            CalculateYpdotPrevious();
     }else if(spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_KINETIC_NGS){ 
     
         for(len_t ir=0;ir<nr;ir++){
@@ -602,9 +892,8 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
             Eeff[ir]=4.0/3.0*(Wcold[ir]+Whot[ir])/ntot[ir];
         }
         CalculateYpdotNGSParksTSDWKinetic();
-        if(t!=t_old)
-            for(len_t ip=0; ip<nShard; ip++)
-                YpdotPrevious[ip] = Ypdot[ip]; 
+        if(newStep)
+            CalculateYpdotPrevious();
     }else if(spi_ablation_mode==OptionConstants::EQTERM_SPI_ABLATION_MODE_NEGLECT){
         for(len_t ip=0;ip<nShard;ip++){
             Ypdot[ip]=0;
@@ -618,7 +907,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
     if(spi_magnetic_field_dependence_mode==OptionConstants::EQTERM_SPI_MAGNETIC_FIELD_DEPENDENCE_MODE_JOREK)
         for(len_t ip = 0; ip<nShard; ip++){
             Ypdot[ip]*=CalculateBFieldDampingJOREK(irp[ip]);
-            if(t!=t_old)
+            if(newStep)
                 YpdotPrevious[ip]*=CalculateBFieldDampingJOREK(irp[ip]);
         }
     // Calculate radius of the neutral cloud (if any)
@@ -646,7 +935,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         // by this factor. This can be seen by noting that the angle between Yhat and yhat in Vallhagen et al JPP 2023
         // will everywhere be modified by thetaDrift for shards not on the outboard midplane, and after performing the 
         // integral in eq. 2.8 an overall modifying factor of cos(thetaDrift) falls out.
-        if(t!=t_old){
+        if(newStep){
             for(len_t ip=0;ip<nShard;ip++){
                 if(rCoordPPrevious[ip]<rGrid->GetR_f(nr)){
                     rGrid->GetGradRCartesian(gradRCartesianPrevious,rCoordPPrevious[ip],thetaCoordPPrevious[ip],phiCoordPPrevious[ip]);
@@ -668,7 +957,7 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
     
         if(spi_shift_mode==OptionConstants::EQTERM_SPI_SHIFT_MODE_ANALYTICAL){
             // We only calculate the drift once per time step, to avoid a discontinuity between Newton iterations
-            if(t!=t_old){
+            if(newStep){
                 for(len_t ip=0;ip<nShard;ip++){
                     if (YpPrevious[ip]>0 && irp[ip]<nr){
                         YpConversion(ip);
@@ -691,6 +980,9 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
             // should be negative if the shift is towards smaller radii, while nbrShiftGridCellPrescribed 
             // is always positive
             for(len_t ip=0;ip<nShard;ip++){
+                // A shard moving outwards keeps the shift it had after the
+                // previous step
+                nbrShiftGridCell[ip] = carriedShift[ip];
                 if(cosThetaDrift[ip]<0){// Is the radial projection of the drift negative?
                     nbrShiftGridCell[ip] = std::abs((int_t)irp[ip]-nbrShiftGridCellPrescribed[ip])-(int_t)irp[ip];
                     
@@ -741,7 +1033,9 @@ void SPIHandler::Rebuild(real_t dt, real_t t){
         for(len_t ir=0;ir<nr;ir++)
             heatAbsorbtionRate[ir]=0;
     }else {throw DREAMException("SPIHandler: unrecognized SPI heat absorbtion mode");}
-    this->t_old=t;	
+
+    if (newStep)
+        StoreStepStart(tStart, t);
 }
 
 /**

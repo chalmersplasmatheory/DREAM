@@ -15,11 +15,13 @@ namespace DREAM { class SPIHandler; }
 #include "DREAM/Constants.hpp"
 #include "DREAM/DREAMException.hpp"
 #include "DREAM/NotImplementedException.hpp"
+#include "DREAM/StepHistory.hpp"
+#include "DREAM/StepStateHolder.hpp"
 #include "DREAM/Constants.hpp"
 #include "DREAM/Equations/RunawayFluid.hpp"
 
 namespace DREAM{
-    class SPIHandler{
+    class SPIHandler : public StepStateHolder {
     private:
         //FVM::ScalarGrid *sGrid;
         FVM::RadialGrid *rGrid;
@@ -128,11 +130,49 @@ namespace DREAM{
         real_t v0Drift, neBgDrift, niBgDrift, TeBgDrift, BBgDrift, sigmaBgDrift, qBgDrift;
         real_t CSTDrift, CST0Drift, G, n0Drift, a0Drift, tDetachDrift, LcInitDrift, nBarDrift, vLabInitDrift, ReffBgDrift;
         
-        // We store the time at the end of the time step for the previous iteration 
-        // to be able to tell if the current iteration is the first one on the current time step
-        // This is useful for e.g. the drift calculation, which is only rebuilt in the first iteration
-        // of every time step to avoid a discontinuity in the jacobian when using a delta fucntion kernel
-        real_t t_old=-1;
+        // Some quantities (e.g. the drift) are only evaluated once per time
+        // step, in its first iteration, to avoid a discontinuity in the
+        // jacobian when using a delta function kernel. They depend on the
+        // solution the step starts from and, through the prescribed shard
+        // positions, on the time the step ends at. They are kept for the
+        // N_STEP_STARTS most recent time steps, identified by the time of the
+        // solution the step starts from, a copy of (part of) that solution,
+        // and the end time of the step, so that a time step which is retried
+        // (as with the adaptive time stepper) uses the same values.
+        static const len_t N_STEP_STARTS = 6;
+        // Number of per-shard arrays of real values kept for each step
+        static const len_t N_STEP_VALUES = 9;
+        // For each step: copy of the solution the step starts from,
+        // N_STEP_VALUES per-shard arrays, the plasma quantities at the
+        // solution the step starts from, and the drift shifts in grid
+        // cells (of the step and carried from the previous step)
+        StepHistory *stepHist = nullptr;
+
+        len_t StepStartFingerprintSize() const { return 4*nShard + 2*nr; }
+        bool IsSameStepStart(const real_t*) const;
+        bool RestoreStepStart(const real_t, const real_t);
+        void StoreStepStart(const real_t, const real_t);
+
+        // Plasma quantities at the solution a time step starts from, which
+        // the quantities evaluated once per time step depend on: electric
+        // conductivity, thermal electron collision time, total ion density,
+        // and (with kinetic ablation) total heat flux and effective energy
+        // of the incoming electrons. They are evaluated in the first
+        // iteration of the first step from a solution, and kept with the
+        // quantities above. A later step from the same solution (e.g. the
+        // full step of the adaptive time stepper, whose iterations start
+        // from another estimate of the solution) uses the same values.
+        static const len_t N_START_PROFILES = 5;
+        real_t *startProfiles=nullptr;
+        real_t *sigmaStart=nullptr, *tauEEStart=nullptr, *niTotStart=nullptr;
+        real_t *qtotStart=nullptr, *EeffStart=nullptr;
+        // Prescribed drift shift (in grid cells) after the step which ended
+        // at the solution the current step starts from. The prescribed shift
+        // of a shard moving outwards keeps this value.
+        int_t *carriedShift=nullptr;
+        bool RestoreStartProfiles(const real_t);
+        void EvaluateStartProfiles();
+        void CalculateYpdotPrevious();
 
         void CalculateYpdotNGSParksTSDW();
         void CalculateYpdotNGSParksTSDWKinetic();
@@ -193,6 +233,9 @@ namespace DREAM{
         { return this->shift_store_major_radius; }
 
         void Rebuild(real_t dt, real_t t);
+
+        virtual void UseStepState(const real_t tStart, const real_t tEnd) override;
+        virtual bool AllowExtrapolation(const CheckedStep&) override;
 
         bool setJacobianYpdotNGS(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);
         bool setJacobianYpdotNGSKinetic(FVM::Matrix *jac,len_t derivId, real_t scaleFactor);

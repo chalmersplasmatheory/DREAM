@@ -16,6 +16,9 @@
 #
 # A rejected check must leave no trace: the first accepted interval after it
 # must agree with a fresh simulation which takes that interval directly.
+#
+# The material ablated from a moving pellet shard must be deposited in the
+# plasma also when the solution after the half steps is kept.
 
 import h5py
 import matplotlib.pyplot as plt
@@ -366,6 +369,46 @@ def genSettingsRecombination(tMax, dt, solver=Solver.LINEAR_IMPLICIT, reltol=1e-
     return ds
 
 
+def genSettingsSPI(tMax, dt, solver=Solver.NONLINEAR):
+    """
+    Generate settings for a moving pellet shard which ablates in a plasma
+    with prescribed temperature, with the ablated material deposited along
+    the path of the shard during each time step. (The pellet model requires
+    the non-linear solver.)
+    """
+    import DREAM.Settings.Equations.SPI as SPI
+
+    ds = DREAM.DREAMSettings()
+    ds.radialgrid.setB0(5)
+    ds.radialgrid.setNr(5)
+    ds.radialgrid.setMinorRadius(0.5)
+    ds.radialgrid.setWallRadius(0.6)
+
+    ds.eqsys.E_field.setPrescribedData(0.01)
+    ds.eqsys.T_cold.setPrescribedData(1e3)
+    ds.eqsys.n_i.addIon(name='D', Z=1, iontype=Ions.IONS_PRESCRIBED_FULLY_IONIZED, n=5e19)
+    ds.eqsys.n_i.addIon(name='D_inj', Z=1, isotope=2, iontype=Ions.IONS_DYNAMIC_NEUTRAL, n=1, SPIMolarFraction=1.0)
+
+    ds.eqsys.spi.setInitialData(rp=2e-3, xp=[0.45, 0, 0], vp=[-500, 0, 0])
+    ds.eqsys.spi.setVpVolNormFactor(3)
+    ds.eqsys.spi.setVelocity(SPI.VELOCITY_MODE_PRESCRIBED)
+    ds.eqsys.spi.setAblation(SPI.ABLATION_MODE_FLUID_NGS)
+    ds.eqsys.spi.setDeposition(SPI.DEPOSITION_MODE_LOCAL_LAST_FLUX_TUBE)
+    ds.eqsys.spi.setCloudRadiusMode(SPI.CLOUD_RADIUS_MODE_PRESCRIBED_CONSTANT)
+    ds.eqsys.spi.setRclPrescribedConstant(0.01)
+
+    ds.hottailgrid.setEnabled(False)
+    ds.runawaygrid.setEnabled(False)
+    ds.solver.setType(Solver.NONLINEAR)
+    ds.solver.setLinearSolver(linsolv=Solver.LINEAR_SOLVER_LU)
+
+    ds.timestep.setType(TimeStepper.TYPE_ADAPTIVE)
+    ds.timestep.setTmax(tMax)
+    ds.timestep.setDt(dt)
+    ds.timestep.setAccept(TimeStepper.ACCEPT_EXTRAPOLATED)
+    return ds
+
+
 BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLINEAR)]
 
 # Cases for the replay test: name and a function generating settings for a
@@ -373,6 +416,7 @@ BOTH_SOLVERS = [('linear', Solver.LINEAR_IMPLICIT), ('non-linear', Solver.NONLIN
 # which the first check is rejected, and the solvers to test.
 REPLAY_CASES = [
     ('ion recombination', lambda tMax, dt, solver: genSettingsRecombination(tMax, dt, solver=solver, reltol=1e-6), 1e-5, BOTH_SOLVERS),
+    ('pellet shard', genSettingsSPI, 1e-4, [('non-linear', Solver.NONLINEAR)]),
 ]
 
 
@@ -444,6 +488,50 @@ def runReplay(quiet=True):
     return success
 
 
+def runPelletInventory(quiet=True):
+    """
+    Check that the material ablated from a moving pellet shard is deposited
+    in the plasma, when the solution after the two half steps or the
+    extrapolated solution is kept (the shard positions of the half steps and
+    of the single step must then follow the prescribed trajectory).
+    """
+    import DREAM.Settings.Equations.SPI as SPI
+
+    # Material data of the injected deuterium
+    iD = [i for i in range(len(SPI.ZMolarMassList)) if SPI.ZMolarMassList[i] == 1 and SPI.isotopesMolarMassList[i] == 2][0]
+    jD = [i for i in range(len(SPI.ZSolidDensityList)) if SPI.ZSolidDensityList[i] == 1 and SPI.isotopesSolidDensityList[i] == 2][0]
+    particleDensity = SPI.solidDensityList[jD] / SPI.molarMassList[iD] * scipy.constants.N_A
+
+    success = True
+    for name, accept in [('half steps', TimeStepper.ACCEPT_HALF_STEPS), ('extrapolated', TimeStepper.ACCEPT_EXTRAPOLATED)]:
+        # (With local deposition, the material is deposited where it is
+        # ablated, and the shard crosses a flux surface during the run)
+        ds = genSettingsSPI(2e-4, 1e-5)
+        ds.eqsys.spi.setDeposition(SPI.DEPOSITION_MODE_LOCAL)
+        ds.timestep.setAccept(accept)
+        do = DREAM.runiface(ds, quiet=quiet)
+
+        rp = do.eqsys.Y_p.data[:,0]**(3/5)
+        ablated = 4*np.pi/3 * (rp[0]**3 - rp[-1]**3) * particleDensity
+        nInj = do.eqsys.n_i['D_inj']
+        # (The volume element is normalized by the factor set with
+        # 'setVpVolNormFactor()')
+        deposited = ds.eqsys.spi.VpVolNormFactor * (do.grid.integrate(nInj.getDensity(t=-1)) - do.grid.integrate(nInj.getDensity(t=0)))
+        do.close()
+
+        # (The tolerance allows for the extrapolated solution: the ablated
+        # material depends non-linearly on the shard size, so that the two
+        # then agree only to within the error of the steps)
+        if ablated <= 0 or abs(deposited/ablated - 1) > 1e-4:
+            dreamtests.print_error("pellet inventory, {}: {:.6e} particles ablated, but {:.6e} deposited.".format(name, ablated, deposited))
+            success = False
+
+    if success:
+        dreamtests.print_ok("The material ablated from a pellet shard is deposited.")
+
+    return success
+
+
 def testrun():
     """
     Simple test run to make sure everything works.
@@ -504,6 +592,7 @@ def run(args):
     success = runErrorControl(quiet=QUIET) and success
     success = runDiagnostics(quiet=QUIET) and success
     success = runReplay(quiet=QUIET) and success
+    success = runPelletInventory(quiet=QUIET) and success
 
     return success
 

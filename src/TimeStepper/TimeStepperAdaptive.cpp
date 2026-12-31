@@ -114,7 +114,9 @@ TimeStepperAdaptive::TimeStepperAdaptive(
         OptionConstants::UQTY_N_HOT, OptionConstants::UQTY_N_RE,
         OptionConstants::UQTY_ION_SPECIES, OptionConstants::UQTY_WI_ENER,
         OptionConstants::UQTY_NI_DENS, OptionConstants::UQTY_F_HOT,
-        OptionConstants::UQTY_F_RE
+        OptionConstants::UQTY_F_RE, OptionConstants::UQTY_Y_P,
+        OptionConstants::UQTY_N_ABL, OptionConstants::UQTY_T_ABL,
+        OptionConstants::UQTY_W_ABL
     };
     for (const char *name : nonNegative)
         if (uqh->HasUnknown(name))
