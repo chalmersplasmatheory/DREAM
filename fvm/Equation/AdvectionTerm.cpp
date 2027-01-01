@@ -4,6 +4,7 @@
 
 #include "FVM/Equation/AdvectionTerm.hpp"
 #include "FVM/Grid/Grid.hpp"
+#include <algorithm>
 
 using namespace DREAM::FVM;
 
@@ -461,6 +462,12 @@ bool AdvectionTerm::SetJacobianBlock(
 
     for(len_t n=0; n<nMultiples; n++){
         SetPartialJacobianContribution(0, JACOBIAN_SET_CENTER, n, jac, x);
+        // Only interior radial faces can couple different radii. Each
+        // multiple stores all its faces contiguously, including both ends.
+        const auto faces = dfr + n*(nr+1);
+        if (std::all_of(faces[1], faces[nr], [](real_t v){ return v == 0; }))
+            continue;
+
         SetPartialJacobianContribution(-1,JACOBIAN_SET_LOWER, n, jac, x);
         SetPartialJacobianContribution(+1,JACOBIAN_SET_UPPER, n, jac, x);
     }
