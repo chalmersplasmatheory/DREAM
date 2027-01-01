@@ -4,6 +4,7 @@
 
 #include "FVM/Equation/AdvectionTerm.hpp"
 #include "FVM/Grid/Grid.hpp"
+#include <algorithm>
 
 using namespace DREAM::FVM;
 
@@ -461,6 +462,12 @@ bool AdvectionTerm::SetJacobianBlock(
 
     for(len_t n=0; n<nMultiples; n++){
         SetPartialJacobianContribution(0, JACOBIAN_SET_CENTER, n, jac, x);
+        // Only interior radial faces can couple different radii. Each
+        // multiple stores all its faces contiguously, including both ends.
+        const auto faces = dfr + n*(nr+1);
+        if (std::all_of(faces[1], faces[nr], [](real_t v){ return v == 0; }))
+            continue;
+
         SetPartialJacobianContribution(-1,JACOBIAN_SET_LOWER, n, jac, x);
         SetPartialJacobianContribution(+1,JACOBIAN_SET_UPPER, n, jac, x);
     }
@@ -477,6 +484,12 @@ void AdvectionTerm::SetPartialJacobianContribution(int_t diagonalOffset, jacobia
         SetVectorElements(JacobianColumn, x, dfr+n*(nr+1),
                             df1+n*nr, df2+n*nr, df1pSqAtZero+n*nr, set_mode);
 
+    // A distribution which is initially zero can acquire a local
+    // electric-field derivative after PETSc has packed the rows.
+    MatInfo info;
+    const bool reserve = reserveLocalColumn && diagonalOffset == 0 &&
+        grid->GetNCells() >= 200000 && !MatGetInfo(jac->mat(), MAT_LOCAL, &info) &&
+        info.assemblies == 0;
     len_t offset = 0;
     for (len_t ir = 0; ir < nr; ir++) {
         const len_t m = n1[ir]*n2[ir];
@@ -485,6 +498,13 @@ void AdvectionTerm::SetPartialJacobianContribution(int_t diagonalOffset, jacobia
             continue;
         }
         const len_t col = n*nr + ir + diagonalOffset;
+        if (reserve) {
+            PetscInt c = col;
+            const PetscScalar zero = 0;
+            for (len_t k = 0; k < m; ++k)
+                if (JacobianColumn[offset+k] == 0)
+                    jac->SetRow(offset+k, 1, &c, &zero, ADD_VALUES);
+        }
         jac->SetColumn(
             offset, col, m, JacobianColumn + offset
         );
@@ -512,7 +532,33 @@ void AdvectionTerm::ResetJacobianColumn(){
 void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
     jacobian_interp_mode set = NO_JACOBIAN;
     mat->BeginBufferedSet(ADD_VALUES, (PetscInt)this->GetNumberOfNonZerosPerRow());
-    #define f(K,I,J,V) mat->SetElement(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V))
+
+    // A flat TCDF profile can drop an immediate p1 neighbour. A change
+    // of upwind direction can also activate the opposite outer neighbour.
+    // Reserve both p1 directions even on modest multi-radius grids.
+    constexpr len_t minCells = 200000;
+    bool reserveP1 = false;
+    if (interp_mode == AdvectionInterpolationCoefficient::AD_INTERP_MODE_JACOBIAN &&
+        grid->GetNr() > 1 &&
+        delta1->HasWideJacobianStencil()) {
+        MatInfo info;
+        if (!MatGetInfo(mat->mat(), MAT_LOCAL, &info))
+            reserveP1 = (info.assemblies == 0);
+    }
+
+    const bool reserveP2 = reserveP1 && grid->GetNCells() >= minCells && delta2->HasWideJacobianStencil();
+    auto insert = [mat, reserveP1](PetscInt row, PetscInt col, PetscScalar v, bool p1Neighbour) {
+        if (reserveP1 && p1Neighbour && v == 0)
+            mat->SetRow(row, 1, &col, &v, ADD_VALUES); // SetElement skips zeros
+        else
+            mat->SetElement(row, col, v);
+    };
+    #define f(K,I,J,V) insert(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V), \
+                             (I)+1 == i || (I) == i+1 || \
+                             (I)+2 == i || (I) == i+2 || \
+                             (reserveP2 && ((J)+1 == j || (J) == j+1 || \
+                                ((J)+2 == j && F2(ir,i,j,f2) > 0) || \
+                                ((J) == j+2 && F2(ir,i,j+1,f2) < 0))))
     #   include "AdvectionTerm.set.cpp"
     #undef f
     mat->EndBufferedSet();

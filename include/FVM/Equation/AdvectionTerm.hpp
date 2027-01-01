@@ -38,6 +38,7 @@ namespace DREAM::FVM {
         real_t *JacobianColumn = nullptr;
 
         bool coefficientsShared = false;
+        bool reserveLocalColumn = false;
 
         // Interpolation coefficients
         AdvectionInterpolationCoefficient *deltar=nullptr, *delta1=nullptr, *delta2=nullptr;
