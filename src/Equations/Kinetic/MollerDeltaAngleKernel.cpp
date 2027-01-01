@@ -382,6 +382,11 @@ void MollerDeltaAngleKernel::AccumulateByAngle(
                     const real_t a0 = u[l], a1 = u[nl + l], a2 = u[2 * nl + l], a3 = u[3 * nl + l];
                     real_t *p0 = dest[0] + column.first, *p1 = dest[1] + column.first;
                     real_t *p2 = dest[2] + column.first, *p3 = dest[3] + column.first;
+                    // Each angle has at most one group per outgoing momentum.
+                    // The four pitch rows are disjoint and d is a separate table.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC ivdep
+#endif
                     for (len_t j = 0; j < column.count; ++j) {
                         p0[j] += a0 * d[j];
                         p1[j] += a1 * d[j];
