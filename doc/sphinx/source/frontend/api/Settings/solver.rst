@@ -249,7 +249,7 @@ default. Keep a working linear solver configured for fallback.
 
    ds.solver.setType(Solver.NONLINEAR)
    ds.solver.setLinearSolver(Solver.LINEAR_SOLVER_MKL)  # if available
-   ds.solver.setKineticSolver(True)
+   ds.solver.setKineticSolver(True, feedback=Solver.KINETIC_AUTO)
    ds.solver.setSaveStatistics(True)
 
 This is separate from the equation and unknown scaling controlled by
@@ -299,17 +299,16 @@ This implementation requires a serial PETSc SeqAIJ matrix, p-first
 :math:`(p,\\xi)` grids and at most 1024 nonkinetic unknown elements. Wide
 stencils, excessive fill, unsafe pivots and failed residual tests cause
 fallback to the selected solver on the original system. The existing backup
-solver remains available if that solver fails. After two failed attempts the
-next 12 systems go directly to the selected solver. A successful retry clears
-the failure history. A time-step change greater than 10% resets it immediately.
+solver remains available if that solver fails. After a second failed
+structured system without an intervening success, the next 12 systems go
+directly to the selected solver. Each further failure repeats the skip.
+A successful structured solve or a time-step change greater than 10%
+clears the failure history.
 
-For a known strong field response, try the forward method directly.
-For a changing coupled plasma, automatic selection can try the other
-methods on the same Newton system before invoking the configured solver.
-
-.. code-block:: python
-
-   ds.solver.setKineticSolver(True, feedback=Solver.KINETIC_AUTO)
+For a changing coupled plasma, start with the explicit automatic setting
+shown above. For a known strong field response, try ``KINETIC_FORWARD``
+directly. The shorter call ``setKineticSolver(True)`` selects plain
+iteration and does not try either feedback method.
 
 The optional ``feedback`` argument of ``setKineticSolver()`` selects
 the kinetic feedback approximation. The default ``KINETIC_PLAIN`` (0)
