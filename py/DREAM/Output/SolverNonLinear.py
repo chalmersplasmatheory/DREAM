@@ -22,6 +22,10 @@ class SolverNonLinear(Solver):
             self.iterations = solverdata['iterations'][:].astype(int)
         if 'backupinverter' in solverdata:
             self.backupinverter = solverdata['backupinverter'][:].astype(bool)
+        for key in ('kinetic_status', 'kinetic_iterations', 'kinetic_method', 'kinetic_attempts',
+                    'kinetic_backward_error', 'kinetic_relative_residual'):
+            if key in solverdata:
+                setattr(self, key, solverdata[key][:])
         if 'nontrivials' in solverdata:
             self.nontrivials = solverdata['nontrivials'][:].split(';')[:-1]
         if 'unknowns' in solverdata:

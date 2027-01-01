@@ -237,6 +237,123 @@ use of four different LU factorization algorithms, namely
 +---------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 
+Kinetic defect correction (experimental)
+****************************************
+For kinetic problems the nonlinear solver can try a structured iterative
+solve before invoking the selected linear solver. This option is off by
+default. Keep a working linear solver configured for fallback.
+
+.. code-block:: python
+
+   import DREAM.Settings.Solver as Solver
+
+   ds.solver.setType(Solver.NONLINEAR)
+   ds.solver.setLinearSolver(Solver.LINEAR_SOLVER_MKL)  # if available
+   ds.solver.setKineticSolver(True, feedback=Solver.KINETIC_AUTO)
+   ds.solver.setSaveStatistics(True)
+
+This is separate from the equation and unknown scaling controlled by
+``ds.solver.preconditioner``. The iterative solver uses the same Newton
+matrix as the selected solver. Each trial starts at zero. Trials on one Jacobian share the
+same kinetic and fluid factors. A new Jacobian rebuilds both. Both residual tolerances stay fixed.
+
+With diagonal preconditioning, the trial applies a common power of two to
+the linear right-hand side and solution. This reduces underflow in weakly
+populated regions. The exponent is bounded using the current residual,
+the diagonal weights and the system size. The trial forms its private
+right-hand side directly from the physical residual. It removes the scale
+when converting the solution to physical units. The selected direct solver
+and the nonlinear convergence check retain their usual scaling. Rescaled
+debug output and runs without diagonal preconditioning use the original
+linear coordinates without this additional shift.
+
+The kinetic block uses an incomplete LU per radius and evolved distribution
+(``f_hot`` or ``f_re``). Elimination retains the pitch connectivity, including
+trapped-particle constraints, and drops fill beyond six cells in momentum.
+The remaining equations use a small dense factorization. Each correction
+solves the fluid block, sweeps the kinetic blocks, then solves the fluid
+block again with the updated kinetic contribution. Radial kinetic coupling
+is retained in the residual. Strong radial transport can make this iteration
+ineffective.
+
+A candidate :math:`x` must satisfy both tests on the full system
+:math:`A x=b`, with :math:`r=b-A x`,
+
+.. math::
+
+   \\max_i \\frac{|r_i|}{(|A| |x|+|b|)_i} \\leq 5\\times10^{-14},
+   \\qquad \\|r\\|_\\infty \\leq 5\\times10^{-8}\\|b\\|_\\infty .
+
+A row with zero denominator contributes zero. Passes 21 through 24
+suppress roundoff-sized defects in the correction right-hand side only.
+One earlier filtered update is also allowed when the preceding full
+residual passed the infinity-norm test and the backward error is within
+a factor of 32 of its tolerance. This avoids waiting for pass 21 when
+roundoff from large equations limits convergence on much smaller ones.
+If only the infinity-norm test fails at pass 24, the iteration can continue
+for four unfiltered updates followed by up to four more with roundoff
+suppression. Both acceptance tests always use the complete residual
+in the trial coordinates.
+
+This implementation requires a serial PETSc SeqAIJ matrix, p-first
+:math:`(p,\\xi)` grids and at most 1024 nonkinetic unknown elements. Wide
+stencils, excessive fill, unsafe pivots and failed residual tests cause
+fallback to the selected solver on the original system. The existing backup
+solver remains available if that solver fails. After a second failed
+structured system without an intervening success, the next 12 systems go
+directly to the selected solver. Each further failure repeats the skip.
+A successful structured solve or a time-step change greater than 10%
+clears the failure history.
+
+For a changing coupled plasma, start with the explicit automatic setting
+shown above. For a known strong field response, try ``KINETIC_FORWARD``
+directly. The shorter call ``setKineticSolver(True)`` selects plain
+iteration and does not try either feedback method.
+
+The optional ``feedback`` argument of ``setKineticSolver()`` selects
+the kinetic feedback approximation. The default ``KINETIC_PLAIN`` (0)
+retains the original symmetric block iteration. ``KINETIC_FORWARD`` (1)
+uses the local kinetic responses to ``E_field``, ``T_cold`` and ``n_cold``
+to correct the small, global fluid solve.
+``KINETIC_MOMENTS`` (2) uses transposed responses of the ``j_hot``,
+``T_cold``, ``n_hot`` and ``n_re`` equations with two local refinements.
+``KINETIC_AUTO`` (3) initially uses the original method. After an iteration
+limit it retries from zero with the forward method and then the moment
+method if needed. A successful enhancement is tried first for up to 12
+subsequent systems. A time-step change greater than 10% clears the preference.
+The ordinary method is still available if the preferred method fails to
+converge. An arithmetic or factorization failure ends the structured trial.
+
+Without a remembered preference, AUTO can postpone a slow plain trial
+after three passes. It compares the largest selected fluid updates in
+passes two and three when the componentwise error is still large. If
+neither enhancement is available or converges within its budget, AUTO
+restarts the plain method with its full budget. This test only changes
+the order of attempts. It cannot accept a correction.
+
+Responses are rebuilt for each system. Each surface uses at most three
+forward columns or four moment rows. Empty or wider selections leave the original
+method available. All fluid equations and the full residual checks remain
+in use. ``kinetic_method`` records the last method actually iterated (-1
+if none). ``kinetic_attempts`` counts started trials and
+``kinetic_iterations`` includes passes in failed attempts.
+
+When statistics are enabled, ``do.solver.kinetic_status`` records one entry
+per main Newton system considered, including skipped trials. These records
+are separate from the per-step ``backupinverter`` flag.
+
+* 0 means the correction passed both tests.
+* 1 means the layout, matrix type or scaling is unsupported.
+* 2 means factorization, storage or arithmetic checks failed.
+* 3 means the iteration limit was reached.
+* 4 means a trial was skipped after repeated failures.
+
+``kinetic_iterations`` counts correction passes. ``kinetic_backward_error``
+and ``kinetic_relative_residual`` report the most recent complete checks
+or -1 when unavailable. The inversion timer includes any fallback cost.
+Benchmark representative time steps with and without this option.
+
+
 Backup linear solver
 --------------------
 Some linear solvers are less robust than others. The less robust solvers however

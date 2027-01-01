@@ -1,7 +1,7 @@
 /**
- * Implementation of a custom Newton solver which only utilizes
- * the linear solvers of PETSc.
+ * Implementation of the nonlinear Newton solver.
  */
+#include <cmath>
 #include <iostream>
 
 #include <string>
@@ -10,6 +10,8 @@
 #include "DREAM/OutputGeneratorSFile.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/QuitException.hpp"
+#include "DREAM/Solver/KineticPreconditioner.hpp"
+#include "FVM/Grid/PXiGrid/PXiMomentumGrid.hpp"
 
 using namespace DREAM;
 using namespace std;
@@ -236,6 +238,12 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
     // was used to complete last time step)
     this->SwitchToMainInverter();
 
+    // A nominally constant step may vary by a few ulps after t_new-t_old.
+    if (kineticSolver && (this->nTimeStep == 0 || std::abs(dt-this->dt) > 0.1*this->dt)) {
+        kineticFailed = false;
+        kineticSkip = 0;
+        kineticPreferred = kineticReuse = 0;
+    }
     this->nTimeStep++;
 
 	this->t  = t;
@@ -375,20 +383,32 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
 	this->BuildJacobian(this->t, this->dt, this->jacobian);
     this->timeKeeper->StopTimer(timerJacobian);
 
+    // Let the kinetic trial see the physical residual before multiplying
+    // by P can underflow. The matrix and the direct solve keep their usual
+    // scaling. Preserve the existing rescaled debug dump convention.
+    const bool attempt = kineticSolver && inverter == mainInverter;
+    const bool physical = attempt && diag_prec && !debugrescaled;
     // Print/save debug info and apply preconditioner (if enabled)
     if (this->debugrescaled) {
         this->Precondition(this->jacobian, this->petsc_F);
         this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
     } else {
         this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
-        this->Precondition(this->jacobian, this->petsc_F);
+        if (physical)
+            diag_prec->RescaleMatrix(jacobian);
+        else
+            this->Precondition(this->jacobian, this->petsc_F);
     }
 
 	// Solve J*dx = F
     this->timeKeeper->StartTimer(timerInvert);
-    inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
+    const bool solved = attempt && TryKineticSolve(physical);
+    if (physical)
+        diag_prec->RescaleRHSVector(petsc_F); // fallback and nonlinear residual check
+    if (!solved)
+        inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
 
-    if (inverter->GetReturnCode() != 0) {
+    if (!solved && inverter->GetReturnCode() != 0) {
         if (this->Verbose())
             DREAM::IO::PrintInfo("Switching to backup inverter... " INT_T_PRINTF_FMT, inverter->GetReturnCode());
 
@@ -404,7 +424,8 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
         this->SaveDebugInfoAfter(this->nTimeStep, this->iteration);
         this->UnPrecondition(this->petsc_dx);
     } else {
-        this->UnPrecondition(this->petsc_dx);
+        if (!(physical && solved))
+            this->UnPrecondition(this->petsc_dx);
         this->SaveDebugInfoAfter(this->nTimeStep, this->iteration);
     }
 
@@ -707,6 +728,96 @@ void SolverNonLinear::SetDebugMode(
 
 
 /**
+ * Re-read the current layout for each attempt. A field may be prescribed,
+ * absent or separated from another distribution by fluid unknowns.
+ */
+bool SolverNonLinear::TryKineticSolve(bool physical) {
+    using namespace KineticPreconditioner;
+    Feedback feedback;
+    feedback.method = static_cast<Method>(kineticFeedback);
+    feedback.preferred = static_cast<Method>(kineticPreferred);
+    vector<Surface> surfaces;
+    const len_t n = jacobian->GetNRows();
+    len_t offset = 0;
+    for (len_t id : nontrivial_unknowns) {
+        auto *u = unknowns->GetUnknown(id);
+        const auto& name = u->GetName();
+        const len_t count = u->NumberOfElements();
+        if (count > n-offset)
+            break;
+        if (feedback.method != Method::PLAIN) {
+            if (name == OptionConstants::UQTY_E_FIELD || name == OptionConstants::UQTY_T_COLD ||
+                name == OptionConstants::UQTY_N_COLD)
+                for (len_t j = 0; j < count; j++)
+                    feedback.columns.push_back(static_cast<PetscInt>(offset+j));
+            if (name == OptionConstants::UQTY_J_HOT || name == OptionConstants::UQTY_T_COLD ||
+                name == OptionConstants::UQTY_N_HOT || name == OptionConstants::UQTY_N_RE)
+                for (len_t j = 0; j < count; j++)
+                    feedback.rows.push_back(static_cast<PetscInt>(offset+j));
+        }
+        if (name == OptionConstants::UQTY_F_HOT || name == OptionConstants::UQTY_F_RE) {
+            const auto *g = u->GetGrid();
+            len_t first = offset;
+            for (len_t ir=0; ir<g->GetNr(); ir++) {
+                const len_t np = g->GetNp1(ir), nxi = g->GetNp2(ir);
+                if (!dynamic_cast<const FVM::PXiGrid::PXiMomentumGrid*>(g->GetMomentumGrid(ir))
+                    || np == 0 || nxi == 0 || nxi > (offset+count-first)/np)
+                    break;
+                surfaces.push_back({static_cast<PetscInt>(first), static_cast<PetscInt>(np),
+                    static_cast<PetscInt>(nxi)});
+                first += np*nxi;
+            }
+            if (first != offset+count)
+                break;
+        }
+        offset += count;
+    }
+
+    Result result;
+    if (kineticSkip > 0) {
+        kineticSkip--;
+        result.status = Status::SKIPPED;
+    } else if (offset == n && !surfaces.empty()) {
+        result = TrySolve(jacobian->mat(), petsc_F, petsc_dx, surfaces,
+            physical ? diag_prec->GetEquationWeights() : nullptr,
+            physical ? diag_prec->GetUnknownWeights() : nullptr, feedback);
+        // Reprobe the inexpensive iteration periodically and whenever
+        // the existing time-step guard resets the failure history.
+        if (feedback.method == Method::AUTO) {
+            if (result.status != Status::CONVERGED || result.method <= 0)
+                kineticPreferred = kineticReuse = 0;
+            else if (result.method != kineticPreferred) {
+                kineticPreferred = result.method;
+                kineticReuse = 12;
+            } else if (--kineticReuse == 0)
+                kineticPreferred = 0;
+        }
+        // Strong radial transport can defeat the surface-local inverse.
+        // After two failed trials, use the selected solver for the next
+        // 12 corrections. Retry earlier if the step changes by over 10%.
+        if (result.status == Status::CONVERGED)
+            kineticFailed = false;
+        else if (kineticFailed)
+            kineticSkip = 12;
+        else
+            kineticFailed = true;
+    }
+    if (saveStatistics) {
+        kineticStatus.push_back(static_cast<int32_t>(result.status));
+        kineticIterations.push_back(result.iterations);
+        kineticMethod.push_back(result.method);
+        kineticAttempts.push_back(result.attempts);
+        kineticBackwardError.push_back(result.backwardError);
+        kineticRelativeResidual.push_back(result.relativeResidual);
+    }
+    if (Verbose())
+        IO::PrintInfo("Kinetic solve status %d, method %d, attempts %d, passes %d, backward error %.3e, relative residual %.3e",
+            static_cast<int>(result.status), result.method, result.attempts,
+            result.iterations, result.backwardError, result.relativeResidual);
+    return result.status == Status::CONVERGED;
+}
+
+/**
  * Override switch to backup inverter.
  */
 void SolverNonLinear::SwitchToBackupInverter() {
@@ -745,6 +856,16 @@ void SolverNonLinear::WriteDataSFile(SFile *sf, const std::string& name) {
 
 		sf->WriteList(name+"/backupinverter", ubi, nubi);
 		delete [] ubi;
+
+        if (!kineticStatus.empty()) {
+            const len_t count = kineticStatus.size();
+            sf->WriteList(name+"/kinetic_method", kineticMethod.data(), count);
+            sf->WriteList(name+"/kinetic_attempts", kineticAttempts.data(), count);
+            sf->WriteList(name+"/kinetic_status", kineticStatus.data(), count);
+            sf->WriteList(name+"/kinetic_iterations", kineticIterations.data(), count);
+            sf->WriteList(name+"/kinetic_backward_error", kineticBackwardError.data(), count);
+            sf->WriteList(name+"/kinetic_relative_residual", kineticRelativeResidual.data(), count);
+        }
 	}
 
 	if (this->checkResidual)

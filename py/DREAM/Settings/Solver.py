@@ -19,6 +19,12 @@ LINEAR_SOLVER_SUPERLU = 4
 LINEAR_SOLVER_GMRES   = 5
 
 
+KINETIC_PLAIN = 0
+KINETIC_FORWARD = 1
+KINETIC_MOMENTS = 2
+KINETIC_AUTO = 3
+
+
 class Solver:
     
 
@@ -46,6 +52,8 @@ class Solver:
         self.debug_rescaled = False
 
         self.backupsolver = None
+        self.kinetic = False
+        self.kineticfeedback = KINETIC_PLAIN
         self.tolerance = ToleranceSettings()
         self.preconditioner = Preconditioner()
         self.setOption(linsolv=linsolv, maxiter=maxiter, verbose=verbose, checkresidual=checkresidual, saveconvergenceinfo=False, savestatistics=savestatistics)
@@ -94,6 +102,22 @@ class Solver:
         solver fails. Set to ``None`` to disable (default).
         """
         self.backupsolver = backup
+
+
+    def setKineticSolver(self, enabled=True, feedback=KINETIC_PLAIN):
+        """Try kinetic defect correction for each Newton system before the selected solver."""
+        if type(enabled) is not bool:
+            raise DREAMException("The kinetic solver switch must be boolean.")
+        self._checkFeedback(enabled, feedback)
+        self.kinetic = enabled
+        self.kineticfeedback = feedback
+
+    @staticmethod
+    def _checkFeedback(enabled, feedback):
+        if type(feedback) is not int or not KINETIC_PLAIN <= feedback <= KINETIC_AUTO:
+            raise DREAMException("Invalid kinetic feedback method.")
+        if feedback and not enabled:
+            raise DREAMException("Kinetic feedback requires the kinetic solver.")
 
 
     def setLinearSolver(self, linsolv):
@@ -192,6 +216,8 @@ class Solver:
         """
         self.type = int(scal(data['type']))
         self.linsolv = int(scal(data['linsolv']))
+        self.kinetic = bool(scal(data['kinetic'])) if 'kinetic' in data else False
+        self.kineticfeedback = scal(data['kineticfeedback']) if 'kineticfeedback' in data else KINETIC_PLAIN
         
         if 'maxiter' in data:
             self.maxiter = int(scal(data['maxiter']))
@@ -277,6 +303,10 @@ class Solver:
                 data['backupsolver'] = self.backupsolver
 
             data['savestatistics'] = self.savestatistics
+            if self.kinetic:
+                data['kinetic'] = True
+                if self.kineticfeedback:
+                    data['kineticfeedback'] = self.kineticfeedback
 
         return data
 
@@ -285,6 +315,9 @@ class Solver:
         """
         Verifies that the settings of this object are consistent.
         """
+        self._checkFeedback(self.kinetic, self.kineticfeedback)
+        if self.kinetic and self.type != NONLINEAR:
+            raise DREAMException("Kinetic defect correction requires the nonlinear solver.")
         if self.type == LINEAR_IMPLICIT:
             self.verifyLinearSolverSettings()
 

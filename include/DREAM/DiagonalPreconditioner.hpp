@@ -37,6 +37,10 @@ namespace DREAM {
 		real_t GetEquationScale(const len_t i) { return this->eqn_scales[i]; }
 		real_t GetUnknownScale(const len_t i) { return this->uqn_scales[i]; }
 
+        // Borrow these diagonal weights read-only during a kinetic trial.
+        Vec GetEquationWeights() const { return eqn; }
+        Vec GetUnknownWeights() const { return iuqn; }
+
         void Build();
         void SetEquationScale(const len_t, const real_t);
         void SetUnknownScale(const len_t, const real_t);
