@@ -528,9 +528,8 @@ void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
 
     // A flat TCDF profile can drop an immediate p1 neighbour. A change
     // of upwind direction can also activate the opposite outer neighbour.
-    // Keep the wider reservation limited to large grids.
+    // Reserve both p1 directions even on modest multi-radius grids.
     constexpr len_t minCells = 200000;
-    const bool reserveOuterP1 = grid->GetNCells() >= minCells;
     bool reserveP1 = false;
     if (interp_mode == AdvectionInterpolationCoefficient::AD_INTERP_MODE_JACOBIAN &&
         grid->GetNr() > 1 &&
@@ -540,7 +539,7 @@ void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
             reserveP1 = (info.assemblies == 0);
     }
 
-    const bool reserveP2 = reserveP1 && reserveOuterP1 && delta2->HasWideJacobianStencil();
+    const bool reserveP2 = reserveP1 && grid->GetNCells() >= minCells && delta2->HasWideJacobianStencil();
     auto insert = [mat, reserveP1](PetscInt row, PetscInt col, PetscScalar v, bool p1Neighbour) {
         if (reserveP1 && p1Neighbour && v == 0)
             mat->SetRow(row, 1, &col, &v, ADD_VALUES); // SetElement skips zeros
@@ -549,7 +548,7 @@ void AdvectionTerm::SetMatrixElements(Matrix *mat, real_t*) {
     };
     #define f(K,I,J,V) insert(row, offset + ((K)-ir)*np2*np1 + (J)*np1 + (I), (V), \
                              (I)+1 == i || (I) == i+1 || \
-                             (reserveOuterP1 && ((I)+2 == i || (I) == i+2)) || \
+                             (I)+2 == i || (I) == i+2 || \
                              (reserveP2 && ((J)+1 == j || (J) == j+1 || \
                                 ((J)+2 == j && F2(ir,i,j,f2) > 0) || \
                                 ((J) == j+2 && F2(ir,i,j+1,f2) < 0))))
