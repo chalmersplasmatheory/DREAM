@@ -114,7 +114,9 @@ bool MollerProductionRateTerm::SetJacobianBlock(
 void MollerProductionRateTerm::SetMatrixElements(FVM::Matrix *mat, real_t * /*rhs*/) {
     // Intended usage: equation row is fluid (n_re or S_particle), derivative w.r.t n_tot.
     // The coupling is local in radius: d/dn_tot[ir] (n_tot[ir]*rate[ir]) = rate[ir].
+    // Keep the density coupling even when the previous distribution is empty.
     for (len_t ir = 0; ir < grid->GetNr(); ++ir) {
-        mat->SetElement(ir, ir, rate[ir]);
+        PetscInt col = ir;
+        mat->SetRow(ir, 1, &col, &rate[ir]);
     }
 }

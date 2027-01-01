@@ -3,6 +3,8 @@
 
 #include <memory>
 #include <string>
+#include "DREAM/Equations/Kinetic/MollerScatteringGrid.hpp"
+#include "DREAM/Settings/OptionConstants.hpp"
 #include "FVM/config.h"
 
 class SFile;
@@ -10,11 +12,13 @@ class SFile;
 namespace DREAM::FVM {
     class Grid;
     class TimeKeeper;
+    class UnknownQuantityHandler;
 }
 
 namespace DREAM {
 class MollerEnergyKernel;
 class MollerDeltaAngleKernel;
+class RosenbluthPutvinskiBoltzmann;
 
 /**
  * Helper to manage the unknown-independent parts of the Boltzmann operator.
@@ -38,13 +42,15 @@ class MollerKernelHandler {
     Bundle hot_hot;
     Bundle hot_re;
     Bundle re_re;
+    std::unique_ptr<RosenbluthPutvinskiBoltzmann> rp;
 
     static void ValidateParams(
         real_t pCutoff, len_t nXiStars, len_t poloidalOrder, len_t pitchOrder
     );
     static Bundle MakeBundle(
         const FVM::Grid *target, const FVM::Grid *primary, real_t pCutoff, len_t nXiStars,
-        len_t poloidalOrder, len_t pitchOrder
+        len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model, len_t fieldNodes,
+        len_t scatteringResolution, bool linearPitch, bool printTiming
     );
 
     std::unique_ptr<FVM::TimeKeeper> timeKeeper;
@@ -52,10 +58,16 @@ class MollerKernelHandler {
 
    public:
     MollerKernelHandler(
-        const FVM::Grid *hottailGrid, const FVM::Grid *runawayGrid, real_t pCutoff, len_t nXiStars,
-        len_t poloidalOrder, len_t pitchOrder
+        const FVM::Grid *hottailGrid, const FVM::Grid *runawayGrid,
+        FVM::UnknownQuantityHandler *unknowns, real_t pCutoff, len_t nXiStars,
+        len_t poloidalOrder, len_t pitchOrder, OptionConstants::boltzmann_model model,
+        real_t pRe = 0, len_t fieldNodes = 257,
+        len_t scatteringResolution = MollerScatteringGrid::DEFAULT_RESOLUTION,
+        bool linearPitch = false, bool printTiming = false
     );
     ~MollerKernelHandler();
+
+    RosenbluthPutvinskiBoltzmann *GetRP() const { return rp.get(); }
 
     bool HasHotHot() const { return hot_hot.IsValid(); }
     bool HasHotRe() const { return hot_re.IsValid(); }

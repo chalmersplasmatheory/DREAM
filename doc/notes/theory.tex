@@ -594,26 +594,39 @@ C_{ij} &= \frac{\int_{p_{i-1/2}}^{p_{i+1/2}}\rd p \int_{\xi_{j-1/2}}^{\xi_{j+1/2
 &= n\sub{tot}\frac{V'}{\mathcal{V}'_{ij}}\frac{1}{\Delta p}\int_{p_{i-1/2}}^{p_{i+1/2}}\rd p \int_{p_0}^\infty\rd p_1\,\frac{p_1}{\gamma_1}\frac{p}{\gamma}\Sigma(\gamma,\,\gamma_1)\Delta_j(p,\,p_1) \nonumber \\ 
 \Delta_j &= \frac{1}{V' \Delta \xi_j}\int_{\xi_{j-1/2}}^{\xi_{j+1/2}}\rd \xi_0 \mathcal{V}'(r,\,p,\,\xi_0)\{\Delta\}.
 \end{align}
-This is the exact cell-averaged source term. If we now make the assumption that
-\begin{align}
-\Delta_j(p,\,p_1) \approx \Delta_{ij} \equiv \Delta_j(p_i,\,p_1),
-\end{align}
-e.g. that the knock-on source takes the pitch dependence of the mid-point in the momentum cell, and utilize the flux form of the scattering rate
+The scattering cosine changes across the receiving momentum cell. To
+retain this dependence we write the differential rate in flux form,
 \begin{align}
 \frac{p}{\gamma}\Sigma &= \frac{\partial S}{\partial p} \\
 S &=  \frac{2\pi r_0^2 c}{\gamma_1^2-1}\biggl[ \gamma_1^2\left(\frac{1}{\gamma_1-\gamma} - \frac{1}{\gamma-1}\right) 
 + \gamma \nonumber \\
 &\hspace{18mm} - \frac{2\gamma_1 - 1}{\gamma_1-1}\ln\frac{\gamma-1}{\gamma_1-\gamma} \biggr],
 \end{align}
-we can exchange integration order of the momentum integrals and obtain
+and exchange the momentum integrations. At fixed $p_1$ define the
+admitted interval $I_i=[\rho_1,\rho_2]$ by
 \begin{align}
-C_{ij} &\approx n\sub{tot}\frac{V'}{\mathcal{V}'_{ij}}\frac{1}{\Delta p_i}\int_{p_{i-1/2}}^{p_{i+1/2}}\rd p \int_{p_0}^\infty\rd p_1\,\frac{p_1}{\gamma_1}\frac{\partial S}{\partial p}\Delta_{ij}
-\nonumber \\
-&= n\sub{tot}\frac{V'}{\mathcal{V}'_{ij}}\int_{p_0(\rho_1)}^\infty \rd p_1 \, \frac{p_1}{\gamma_1}\frac{S(\rho_2) - S(\rho_1)}{\Delta p_i}\Delta_{ij}(p_1), \nonumber \\
-\rho_1 &= \max\left(p_{i-1/2}, ~p\sub{cut}\right) \\
-\rho_2 &= \min\left[p_{i+1/2}, ~ \sqrt{ \left(\frac{1+\gamma_1}{2} \right)^2 - 1} \right].
+ \rho_1 &= \max(p_{i-1/2},p\sub{cut}), &
+ \rho_2 &= \min\left(p_{i+1/2},
+ \sqrt{\left(\frac{1+\gamma_1}{2}\right)^2-1}\right).
 \end{align}
-It remains to massage the angle-dependence term:
+Intervals with $\rho_2\le\rho_1$ give zero. On every other interval write
+$\Delta S_i=S(\rho_2,p_1)-S(\rho_1,p_1)$ and define
+\begin{align}
+ \overline\Delta_{ij}(p_1)
+ &= \frac{1}{\Delta S_i}\int_{I_i}\Delta_j(p,p_1)\,\rd S, \\
+ C_{ij}
+ &= n\sub{tot}\frac{V'}{\mathcal V'_{ij}}
+ \int_{p_0(\rho_1)}^\infty \rd p_1\,
+ \frac{p_1}{\gamma_1}\frac{\Delta S_i}{\Delta p_i}
+ \overline\Delta_{ij}(p_1).
+\end{align}
+The denominator is the full grid width even for a cut cell. Using
+$\Delta_j(p_i,p_1)$ for $\overline\Delta_{ij}$ gives the former point
+approximation. It preserves the total rate but may put births in the
+wrong pitch cells. Below we integrate the interpolated angular distribution
+against $\rd S$.
+
+First consider the angular dependence at fixed $p,p_1$,
 \begin{align}
 \Delta_j =  \frac{(2\pi)^2}{V' \Delta \xi_j} \frac{1}{\pi} \int_{\xi_{j-1/2}}^{\xi_{j+1/2}}\rd \xi_0 \oint \rd\theta \int_{\cos(\theta_p+\theta^\star)}^{\cos(\theta_p-\theta^\star)}\rd \xi_1 \frac{\sqrt{g}(r,\,\theta,\,p_1,\,\xi)f(r,\,\theta,\,p_1,\,\xi_1)}{\sqrt{1-{\xi^\star}^2-\xi_1^2-\xi^2+2\xi^\star\xi_1\xi}},
 \end{align}
@@ -702,49 +715,37 @@ Now, thanks to the symmetry property $\delta(-x,\,-y) = \delta(x,\,y)$ it follow
 \end{align}
 
 
-\subsubsection{Chiu-Harvey and Rosenbluth-Putvinski approximations}
-The approximate knock-on terms are obtained by using idealized distribution functions. By noting that the runaway-electron density is 
+\subsubsection{Chiu--Harvey and Rosenbluth--Putvinski limits}
+The Chiu--Harvey (CH) approximation concentrates the primary pitch
+distribution at $u=\xi_{01}=\pm1$ at each $p_1$. With $F_s$ the primary
+number density per unit $p_1$ assigned to sign $s$, this gives
 \begin{align}
-\langle n\sub{RE}\rangle = \frac{1}{V'} \int \rd p \int \rd \xi_0 \, \mathcal{V}' f,
+ f_{\rm CH}(p_1,u)
+ &=\frac{V'}{\mathcal V'(p_1,u)}
+   \sum_{s=\pm1}F_s(p_1)\delta(u-s), &
+ \sum_s F_s(p_1)&=\frac{1}{V'}\int_{-1}^1\mathcal V'f\,\rd u .
 \end{align}
-we can first retrieve the Chiu-Harvey approximation as the unit-pitch limit
+The pole deltas have unit mass on their respective endpoints. The local
+secondary pitch is $s\chi$, where $\chi=\xi^\star(p,p_1)$. Write
+$P_j^s(\chi)$ for the probability of deposition in stored pitch row $j$,
+including the trapped-sign convention. Then
 \begin{align}
-f(r,\,p,\,\xi_0) &= \frac{V'(r)}{\mathcal{V}'(r,\,p,\,\xi_0)}F(p) \delta(\xi_0-1) \\
-F(p) &= \frac{1}{V'}\int_{-1}^1 \rd \xi_0 \,\mathcal{V}'f,
+ C_{ij}^{\rm CH}
+ &=\frac{n\sub{tot}V'}{\mathcal V'_{ij}\Delta p_i\Delta\xi_j}
+ \sum_s\int\rd p_1\,F_s(p_1)\frac{p_1}{\gamma_1}
+ \int_{I_i}P_j^s(\chi)\,\rd S .
 \end{align}
-such that $\langle n\sub{RE}\rangle = \int F(p)\,\rd p$,
-in which case
+The Rosenbluth--Putvinski (RP) limit takes $p_1\to\infty$ in this kernel.
+Thus $p_1/\gamma_1\to1$, $\chi_\infty=p/(\gamma+1)$,
+$S_\infty=-2\pi r_0^2 c/(\gamma-1)$ and $\rho_2=p_{i+1/2}$.
+The primary integral reduces to the two densities $n_s=\int F_s\,\rd p_1$,
 \begin{align}
-\Delta_j =  F(p) \delta_j(p,\,p_1,\,1) \times \begin{cases}
-1, & \zeta_{j2}=1 \\
-0, & \mathrm{otherwise}
-\end{cases}
+ C_{ij}^{\rm RP}
+ &=\frac{n\sub{tot}V'}{\mathcal V'_{ij}\Delta p_i\Delta\xi_j}
+ \sum_s n_s \int_{\rho_1}^{p_{i+1/2}} P_j^s(\chi_\infty)\,\rd S_\infty .
 \end{align}
-where $\zeta_{j2}=1$ iff $t_1 \leq \xi^\star \leq t_2$ for any $\theta$, and 
-\begin{align}
-\delta_j(p,\,p_1,\,1) &= \frac{(2\pi)^2}{\mathcal{V}'(r,\,p_1,\,\xi_{0,1}=1)\Delta \xi_j}\int_{\theta_1}^{\theta_2}\rd \theta \,\sqrt{g}(r,\,\theta,\,p_1,\,\xi_1=1) \nonumber \\
-&= \frac{1}{\Delta \xi_j} \frac{\int_{\theta_1}^{\theta_2}\rd \theta \,\mathcal{J}B}{\int_{-\pi}^{\pi}\rd \theta \,\mathcal{J}B}
-\end{align}
-integrated over all $\theta_{b1}(\xi_{j+1/2}) < \theta < \theta_{b2}(\xi_{j+1/2})$ for which $\xi_{j-1/2} < \xi_0(\xi^\star,\,\theta) < \xi_{j+1/2}$.
-Consequently, the Chiu-Harvey collision term can be formulated as
-\begin{align}
-C_{ij}^{(\mathrm{CH})} = n\sub{tot}\frac{V'}{\mathcal{V}'_{ij}}\int_{p_0(\rho_1)}^\infty \rd p_1 \, \frac{p_1}{\gamma_1}\frac{S(\rho_2) - S(\rho_1)}{\Delta p_i} F(p_1) \frac{1}{\Delta \xi_j} \frac{\int_{\theta_1}^{\theta_2}\rd \theta \,\mathcal{J}B}{\int_{-\pi}^{\pi}\rd \theta \,\mathcal{J}B}.
-\end{align}
-
-The Rosenbluth-Putvinski approximation is obtained by further simplifying
-\begin{align}
-F(p) = \langle n\sub{RE} \rangle \delta(p-\infty) = \frac{n\sub{RE}}{B}\langle B \rangle \delta(p-\infty),
-\end{align}
-in which case we get to use
-\begin{align}
-S(p,\,p_1=\infty) &= -\frac{2\pi r_0^2 c}{\gamma-1}.
-\end{align}
-This gives a relatively simple form for the Rosenbluth-Putvinski term
-\begin{align}
-C_{ij}^\mathrm{(RP)} = n\sub{tot}\frac{n\sub{RE}}{B}\langle B \rangle \frac{V'}{\mathcal{V}'_{ij} }\frac{2\pi r_0^2 c}{\Delta p_i\Delta \xi_j}\left(\frac{1}{\gamma(\rho_1)-1} - \frac{1}{\gamma(\rho_2)-1}\right) \frac{\int_{\theta_1}^{\theta_2}\rd \theta \,\mathcal{J}B}{\int_{-\pi}^{\pi}\rd \theta \,\mathcal{J}B}.
-\end{align}
-
-In these expressions the trapping corrections from the general case do not need to be carried out; $\xi_{01}=1$ is always passing, and since $\xi^\star>0$ the knock-ons always have positive pitch.
+The choice of which primaries enter $n_s$ is separate from the limit of
+the kernel. The resolved threshold and off-grid closure are specified below.
 
 \subsubsection{Total production rate}
 An analytic integration shows that 
@@ -780,8 +781,8 @@ For the represented pieces $R_l$ of a primary cell, the continuum quantities are
 \end{align}
 The primary distribution is constant on each original stored cell. The
 implementation integrates the unnormalized orbit numerator $h\delta_j$,
-without dividing by the singular pointwise volume near a separatrix. The angular quadrature is described below; the outgoing pitch integral
-remains analytic, and the momentum approximation for $\chi$ is unchanged.
+without dividing by the singular pointwise volume near a separatrix. The outgoing pitch integral is analytic at fixed local primary pitch.
+The angular quadrature and the integration over $\chi$ are described below.
 All virtual subcell and quadrature contributions are accumulated before the
 single column normalization
 \begin{align}
@@ -805,30 +806,305 @@ outgoing boundary cell is assigned to the positive boundary row with the
 grids. This row assignment never transfers primary particle inventory.
 
 
-\subsubsection{Numerical angular quadrature}
-For $u=\xi_{01}$ and $\chi=\xi^\star$, both the primary-pitch and poloidal
-integrals are split at scattering-cone contacts with outgoing cell faces and
-at changes of orbit accessibility. With $\beta(\theta)=1-B\sub{min}/B(\theta)$,
-contacts at reachable faces satisfy
+\subsubsection{Cumulative magnetic-field distribution}
+Define $\beta(\theta)=1-B\sub{min}/B(\theta)$,
+$\beta_{\max}=1-B\sub{min}/B\sub{max}=\xi_T^2$ and
+\begin{align}
+ Z &= \int_0^{2\pi}\mathcal J\frac{B}{B\sub{min}}\,\rd\theta, &
+ F_r(b) &= \frac{1}{Z}\int_{\beta(\theta)\le b}
+              \mathcal J\frac{B}{B\sub{min}}\,\rd\theta .
+\end{align}
+For any function of $\beta$ the weighted poloidal average is an integral
+over $0<z<1$ with $\beta=F_r^{-1}(z)$. On a surface with two monotone
+branches about the field minimum, invert successive field levels on both
+branches and integrate the newly admitted intervals. Tabulate $F_r$ linearly
+in $t$ with $b=\beta_{\max}\sin^2(\pi t/2)$. This resolves the square-root
+behaviour at smooth extrema and gives a monotone inverse. A constant field
+has a unit point mass at $\beta=0$.
+
+\paragraph{Full M\o ller gain.}
+At fixed $\beta$ the local primary pitch corresponding to $u$ is
+$x=\operatorname{sgn}(u)\sqrt{(u^2-\beta)/(1-\beta)}$ on each accessible
+branch. Clip unreachable endpoints to zero. Since
+$|u/x|\,\rd u=(1-\beta)\,\rd x$, exchanging the primary pitch and
+poloidal integrals eliminates the singular bounce factor. For one pair
+of physical pitch intervals the contribution to $A_{jl}$ is
+\begin{align}
+ A_{jl}(\chi) &=
+ \frac{(2\pi)^2 Z}{\Delta\xi_j}\int_0^1\rd z\,(1-\beta)
+ \int_{x_l^-}^{x_l^+}\rd x\,D_j(\chi,x,\beta),
+ \qquad \beta=F_r^{-1}(z).
+\end{align}
+Here $D_j$ is the analytic gyro probability above, evaluated with the local
+receiving faces. Sum over represented intervals and signs before normalizing.
+Split the $z$ integral at bounces and scattering-cone contacts of incident
+and outgoing faces. At fixed $\beta$ a local receiving face $y$ gives
+contacts $x=\chi y\pm\sqrt{(1-\chi^2)(1-y^2)}$. Use both signs of $\chi$
+when folding trapped particles. On each resulting panel $[a,b]$ apply
+Gauss--Legendre quadrature after mapping $t\in(0,1)$ to
+$a+(b-a)\sin^2(\pi t/2)$ and rescaling weights to preserve constants.
+
+\paragraph{Optional linear reconstruction of the primary.}
+For a resolved incident distribution, let $c_l$ be the centre of
+pitch cell $l$ and $a_l$ its reconstructed height at fixed primary
+momentum. Define $d_-=\min(u-c_l,0)$ and $d_+=\max(u-c_l,0)$.
+Let $r_s$ denote the adjacent centre on side $s$ and put
+$\phi_s=d_s/(c_{r_s}-c_l)$. The trial function is
 \begin{equation}
- (\xi-\chi\xi_1)^2=(1-\chi^2)(1-\xi_1^2),\qquad
- \xi_1^2=\frac{u^2-\beta}{1-\beta},\quad
- \xi^2=\frac{v^2-\beta}{1-\beta},
+ f_h(u)=a_l+\sum_{s=\pm}\phi_s(u)(a_{r_s}-a_l).
 \end{equation}
-where $v$ is an outgoing invariant-pitch face; unreachable faces are clipped
-to $\xi=0$. Contact field levels are inverted
-on each monotone magnetic branch; primary-pitch cuts also include zero,
-$\pm\xi_T$, and contact--bounce coincidences. Additional geometrically spaced
-poloidal panels resolve separatrix layers and nearby bounce singularities.
+Join centres within a single orbit branch. At the ends of the branch
+continue the last line to the face, using the same neighbour on both
+sides. Leave isolated cells and cells crossing an orbit boundary
+constant. A uniform field has a single branch through zero.
 
-On each panel $[a,b]$, Gauss--Legendre quadrature in $0<t<1$ is applied after
-$x=a+(b-a)\sin^2(\pi t/2)$. Positive mapped weights are rescaled to sum to
-$b-a$, so order one is the panel midpoint rule. The raw numerator is accumulated
-before the single column normalization above. Constant-field surfaces require
-no poloidal quadrature. The panel orders control angular integration separately
-from the momentum-grid approximation and the piecewise constant representation
-of the primary distribution.
+Every evaluation of $D_j$ supplies the three integrals for $1,d_-,d_+$
+by multiplication with the trial functions at
+$u=\operatorname{sgn}(x)\sqrt{\beta+(1-\beta)x^2}$. The scattering
+contacts and quadrature nodes are shared. No additional panel at the
+centre is needed for this approximation. A change of slope at $c_l$
+can therefore contribute quadrature error.
 
+The kinetic unknown represents a cell mean. Write $t_{ls}$ for the
+orbit-weighted mean of $\phi_s$ over the whole incident cell. Compute
+it once, integrating the two halves separately with unit receiving
+probability. Define the tridiagonal averaging matrix $T$ by
+\begin{align}
+ (Ta)_l &= a_l+\sum_s t_{ls}(a_{r_s}-a_l).
+\end{align}
+On an interior uniform cylindrical grid this gives the stencil
+$(1,6,1)/8$. Set $H=\operatorname{diag}(H_l^{\mathrm{grid}})$.
+Given a vector of discrete inventories $W$ at a fixed momentum,
+solve $(HTH^{-1})v=W$ to obtain the corresponding centre inventories.
+The factorization is shared by all momenta on the surface.
+
+Let $D_{jl}$ denote the normalized constant response at one $\chi$
+and $B_{jls}$ the integral for $\phi_s$ divided by the same
+normalization. In general their quadratures need not give exactly the
+same average as $T$. Use the corrected moment
+\begin{equation}
+ Q_{jls}=B_{jls}+\left(t_{ls}-\sum_i\Delta\xi_i B_{ils}\right)D_{jl}.
+\end{equation}
+The contribution from cell $l$ is then
+\begin{equation}
+ D_{jl}v_l+\sum_s Q_{jls}
+ \left(\frac{H_l^{\mathrm{grid}}}{H_{r_s}^{\mathrm{grid}}}v_{r_s}-v_l\right).
+\end{equation}
+Integration in outgoing pitch gives $(HTH^{-1}v)_l=W_l$ at every
+scattering angle. Add the coefficients into the corresponding centre
+columns at initialization. Only one angular table and one tridiagonal
+solve per incident momentum are needed when applying the operator.
+It is linear in the kinetic unknown and may give negative local sources
+for sharp or under-resolved inputs. The default retains the constant
+reconstruction. The field-aligned reductions below have no resolved
+primary pitch to reconstruct.
+
+\paragraph{Field-aligned limit.}
+At a pole the local secondary pitch is $s\chi$. Conservation of magnetic
+moment gives $|\xi_0|^2=\chi^2+(1-\chi^2)\beta$. Hence the mass for a
+physical pitch interval with magnitudes $(a,b]$ along sign $s$ is
+\begin{align}
+ P^s((a,b]\mid\chi)
+ &=F_r\left(\frac{b^2-\chi^2}{1-\chi^2}\right)
+   -F_r\left(\frac{a^2-\chi^2}{1-\chi^2}\right).
+\end{align}
+Use $F_r=0$ below zero and $F_r=1$ at and above $\beta_{\max}$. At
+$\chi=1$ deposit at the pole. Reflect the negative branch, apply the
+same trapped folding, and divide by the receiving row width to obtain a
+pitch density. This CDF difference replaces repeated inversions of field
+levels for each column.
+
+\subsubsection{Integration over the receiving momentum cell}
+For a fixed primary cell or pole $l$, let $d_j(\chi)$ be the pitch
+density after folding and normalization, so that
+$\sum_j\Delta\xi_j d_j(\chi)=1$. All three models use the same
+kinematic envelope $p/(\gamma+1)\le\chi\le\sqrt{\gamma/(\gamma+1)}$
+over the target grid above the cutoff. The pole meets a reference
+pitch face $f$ at $|f|$ for $B_{\min}$ and at
+$\sqrt{(f^2-\beta_{\max})/(1-\beta_{\max})}$ for $B_{\max}$ if
+accessible. These contacts and those at the trapped boundary partition
+the pole distribution into smooth panels. In a constant field it is a
+step function, so one sample per open contact interval gives the exact
+integral. When DREAM assigns zero volume to the cell whose upper
+face is exactly $-\xi_{\rm T}$, its passing part is transferred to
+the positive boundary row before normalization.
+
+\paragraph{Automatic spacing.}
+A resolved primary pitch cell spreads each pole step over a finite
+interval. We sample this smoother kernel on a grid in the scattering
+angle $\alpha=\arccos\chi$. Starting at the smallest allowed $\chi$,
+decrease $\alpha$ in steps of
+\begin{equation}
+ h_\alpha(\chi)=\min\left\{\delta\min(1,K_0/K),\frac{1}{K}\max\left(\frac14,
+ \sqrt{\chi^2+(1-\chi^2)\beta_{\max}}\right)\right\}
+\end{equation}
+in radians, shortening the last step to end at the upper limit.
+The setting \emph{scattering\_resolution} gives $K$ (default $K_0=40$).
+We evaluate $\beta_{\max}$ separately on each flux surface. The rule
+tends continuously to the cylindrical spacing as $\beta_{\max}\to0$.
+The square root is the largest magnitude of the reference pitch
+reached by a field-aligned primary. It sets an empirical scale for the
+spacing. In a cylinder we concentrate samples near small $\chi$, where
+the cross section is large. Field variation spreads these births over
+a wider pitch interval. The bounds on the spacing apply even on coarse
+kinetic grids and do not guarantee a specified error.
+
+Here $\delta$ is the smaller angular width of the two outer incident
+pitch cells (use $\pi/2$ for a single pitch cell). For a primary cap
+of radius $\delta$ at the positive pole, rotation through $\alpha$
+illuminates the interval $[\alpha-\delta,\alpha+\delta]$ in outgoing
+polar angle, clipped at the poles. The negative cap is its reflection.
+At larger fields the accessible local cap widens. Requiring a step
+of at most $\delta$ gives overlap even when a fine receiving grid would
+resolve a gap between successive samples. Above the default resolution,
+doubling $K$ also halves the step set by the polar cap. A coarser
+setting can leave the step unchanged where overlap limits it.
+This is a support safeguard
+for the polar cells. It does not prevent interpolation from spreading
+mass beyond the physical cone for a fixed momentum pair.
+
+On each resulting panel $[a,a+h]$ interpolate \emph{in cosine}.
+For $t=(\chi-a)/h$, $L=d(a)$ and $R=d(a+h)$ use
+\begin{equation}
+ d(\chi)\simeq (1-t)L+tR.
+\end{equation}
+This convex combination preserves positivity and unit pitch integral.
+It also preserves a uniform incident pitch distribution in a cylinder
+up to the accuracy of the pitch integration, since each endpoint map
+has this property. Clipping a quadratic separately for each incident
+column can break that last identity.
+
+\paragraph{Sharp contacts and explicit resolution.}
+CH and RP retain the pole contacts. In the full operator the cost
+of a contact table depends on the number of receiving faces, while
+the step on the linear mesh can become small for a very thin polar
+cap. When $\delta<1/(4K_0)$ the cap limits every linear step at
+the default resolution. For an angular span $A$ and contact gaps $L_m$
+we can then compare the two sample counts before doing any quadrature,
+\begin{align}
+ N_{\rm lin}&=1+\lceil A/\delta\rceil,\\
+ N_{\rm quad}&=1+2\sum_m\max(1,\lceil K_0 L_m\rceil).
+\end{align}
+Use the contact mesh only in this regime and only when
+$N_{\rm quad}<N_{\rm lin}$. This comparison always uses $K_0$,
+so changing $K$ at fixed grids refines the same interpolant.
+For a finite primary cell the selected contact mesh subdivides gap $L$
+into $\max(\lceil K/K_0\rceil,\lceil KL\rceil)$ equal parts.
+For a pole in a varying field use
+\begin{equation}
+ n=\max\{\lceil K/10\rceil,\lceil \pi K L/2\rceil\},\qquad
+ \alpha_q=\alpha_0-L\sin^2\left(\frac{q\pi}{2n}\right),\quad 0\le q\le n.
+\end{equation}
+This concentrates panels near the square-root edges of the CDF.
+The minimum of four panels at the default resolution also resolves
+rapid changes across short gaps. The derivative of the sine-squared
+map bounds the largest angular step by $1/K$.
+
+For a finite primary face $u$, let $x$ and $y$ denote the magnitudes
+of the local pitches at $u$ and $f$ at either field extremum. The
+two cone edges meet $f$ at scattering cosines
+\begin{equation}
+ \left|xy\pm\sqrt{(1-x^2)(1-y^2)}\right|.
+\end{equation}
+Including every pair would give a quadratic number of contacts.
+We add these edges for primary faces satisfying
+$\arccos|u|<\pi/(2N_\xi)$, where $N_\xi$ counts receiving pitch cells.
+On the automatic contact mesh we also include all primary faces
+within $1/(4K_0)$ radian of a pole.
+
+A positive legacy \emph{nxi} setting $N_\star\ge 2$ selects
+the earlier contact mesh. Give each gap one panel and distribute
+$\lfloor N_\star/2\rfloor-1$ further panels by repeatedly increasing
+the subdivision count of the gap with largest current angular spacing.
+Each gap is subdivided uniformly in $\alpha$. A constant-field pole
+remains exact for every setting.
+
+For the default reconstruction on nonconstant contact panels keep $L,R$ and evaluate
+$M=d(a+h/2)$ at the
+midpoint in \emph{cosine}. The quadratic Bernstein representation is
+\begin{align}
+ d(\chi)&\simeq(1-t)^2 L+2t(1-t)P+t^2 R,\\
+ P^{(0)}&=2M-(L+R)/2,\qquad
+ P_j=\frac{[P^{(0)}_j]_+}{\sum_s\Delta\xi_s[P^{(0)}_s]_+}.
+\end{align}
+The unmodified control $P^{(0)}$ reproduces $M$ and has unit integral.
+Clipping and renormalizing it preserves positivity and total mass,
+at the cost of exact midpoint reproduction where the limiter acts.
+In particular, positivity alone does not ensure the exact support
+inside a panel. The operation depends only on the kernel and preserves
+linearity in the primary distribution.
+With the optional linear primary reconstruction use the unmodified
+control $P^{(0)}$ for the assembled signed columns. Its integral equals
+the corresponding column sum of $HTH^{-1}$, which need not be unity.
+
+At fixed pitch grids, consider the exact column as a function of
+$\chi$ on a continuous panel and let $\omega$ be its modulus of
+continuity in the pitch-width weighted $L^1$ norm. Since
+$|\Delta\chi|\le |\Delta\alpha|$, linear interpolation has error at
+most $\omega(1/K)$. The unconstrained middle control differs from the
+midpoint by at most $\omega(1/K)$. Clipping and normalizing changes it
+by at most twice that amount. Convex combination thus gives uniform
+convergence also on these contact panels. The constant-field pole steps
+are integrated exactly on their respective sides. Positive normalized
+momentum integration preserves this bound. This argument concerns the
+angular interpolation alone. The field table, angular quadratures and
+kinetic projection have separate errors.
+
+Let $D_{mjl}$ denote these controls, sharing endpoint columns, and
+$L_m(\chi)$ the associated basis functions. For primary momentum
+centre $k$ define
+\begin{align}
+ b_{ikm}&=\frac{\int_{I_i}L_m(\chi)\,\rd S}{\Delta S_i}, &
+ S_{ik}&=\frac{p_{1,k}}{\gamma_{1,k}}\frac{\Delta S_i}{\Delta p_i}.
+\end{align}
+On the intersection of one panel with the admitted cell, write
+$\rd M=\chi\,\rd S$ and $\rd N=\chi^2\,\rd S$. Form the differences
+on this intersection and set
+\begin{align}
+ T_1&=(\Delta M-a\Delta S)/h, &
+ T_2&=(\Delta N-2a\Delta M+a^2\Delta S)/h^2 .
+\end{align}
+Before normalization, a linear panel contributes $(\Delta S-T_1,T_1)$.
+The three quadratic contributions are
+$(\Delta S-2T_1+T_2,\,2(T_1-T_2),\,T_2)$. A constant panel receives
+all of $\Delta S$.
+
+To evaluate the moments let $\eta=[p_1/(\gamma_1+1)]^2$,
+$\kappa=2\pi r_0^2c$ and substitute $\gamma=(1+\eta\chi^2)/(1-\eta\chi^2)$
+in $S$. Up to additive constants,
+\begin{align}
+ S/\kappa &= \frac{A}{1-\chi^2}-\frac{B_0}{\chi^2}
+ -C\ln\frac{\chi^2}{1-\chi^2}+\frac{D}{1-\eta\chi^2},\\
+ M/\kappa &= \frac{A\chi}{1-\chi^2}-(A+2C)\operatorname{atanh}\chi
+ -\frac{2B_0}{\chi}\nonumber\\
+ &\quad+D\left[\frac{\chi}{1-\eta\chi^2}
+       -\frac{\operatorname{atanh}(\sqrt\eta\,\chi)}{\sqrt\eta}\right],\\
+ N/\kappa &= \frac{A}{1-\chi^2}+(A+C)\ln(1-\chi^2)+2B_0\ln\chi \nonumber\\
+ &\quad +\frac{D}{\eta}\left[\frac{1}{1-\eta\chi^2}
+                   +\ln(1-\eta\chi^2)\right],\\
+ (A,B_0,C,D) &= \frac{1}{8\eta^2}\left((1-\eta^2)^2,(1+\eta)^2,
+ (1+3\eta)(1-\eta)^2,4\eta(1-\eta)^2\right).
+\end{align}
+In the RP limit $\eta=1$, the mean on $[u,v]$ is $2uv/(u+v)$
+and $\Delta N/\kappa=\ln(v/u)$. Evaluate differences in factored
+form. If centring the moments is ill-conditioned or violates the
+bounds of a probability distribution on $[0,1]$, integrate the
+nonnegative basis directly with an eight-point Gauss rule.
+
+With $W_{kl}=\Delta p_{1,k}\Delta\xi_{01,l}\mathcal V'_{kl}f_{kl}^{\rm prev}$,
+the time step uses
+\begin{align}
+ U_{iml}&=\sum_k S_{ik} b_{ikm} W_{kl}, &
+ C_{ij}&=\frac{n\sub{tot}}{\mathcal V'_{ij}}\sum_{m,l}D_{mjl}U_{iml}.
+\end{align}
+With linear primary reconstruction, replace $W_{kl}$ in this sum by
+$v_{kl}$ from the inventory solve and use the signed centre responses.
+For full distributions, processing up to four outgoing momentum rows
+at a time reuses the same pitch column before proceeding to the next
+one. The order of each individual sum is unchanged.
+Only occupied ranges of $k$ and $j$ are stored. No tolerance is used to
+drop small coefficients. For each admitted pair $\sum_m b_{ikm}=1$,
+so the pitch-integrated gain equals the fluid production rate.
 
 \paragraph{Pole columns and primary weights.}
 For a fixed scattering cosine, use the same orbit numerator
@@ -849,6 +1125,50 @@ pieces of the primary cell, and $H_l^{\mathrm{trap}}$ includes both
 directions of motion. Void primary rows carry zero weight. Thus
 $W_k^++W_k^-$ is the same discrete momentum marginal as for full M\o ller
 scattering. The finite-energy momentum kernel and $\chi(p,p_1)$ are shared.
+
+\paragraph{Rosenbluth--Putvinski gain.}
+In the infinite incident energy limit, the momentum kernel factorizes.
+Set $\Delta p_k^+ = \max(0,p_{k+1/2}-\max(p_{k-1/2},p_{\rm re}))$ in the
+primary moment and sum over the kinetic grids,
+\begin{align}
+ n_{\rm p}^{\pm}
+ &= \frac{1}{V'} \sum_{k,l} \Delta p_k^+\,p_{1,k}^2
+    H_l^{\mathrm{grid}} f_{kl}^{\rm prev}\,w_l^{\pm}.
+\end{align}
+The threshold applies to resolved primaries only. The off-grid population
+uses the same infinite-energy spectrum for all three gain models, as
+described below.
+
+The source uses the two normalized pole columns at
+$\chi=\sqrt{(\gamma-1)/(\gamma+1)}$ and the infinite-energy flux
+antiderivative $-2\pi r_0^2 c/(\gamma-1)$. Integrate the pole columns against this flux over each outgoing
+momentum cell above $p_{\rm cut}$ and divide by its full width.
+The same antiderivative gives the fluid production above the kinetic
+boundary. Since all incident particles share the same spectrum, the
+half-primary-energy restriction of the finite-energy model is absent.
+
+\paragraph{Common off-grid gain.}
+Separate the choice of resolved-primary model from the off-grid closure:
+\begin{equation}
+ C = C_{\rm resolved}^{\rm model} + C_{\rm ext}^{\rm RP}, \qquad
+ n_{\rm ext}=\max\!\left(0,n_{\rm re}^{\rm prev}
+     - \frac{1}{V'}\int V'_{\rm re} f_{\rm re}^{\rm prev}\,dp\,d\xi_0\right).
+\end{equation}
+Omit the integral if there is no runaway grid. It always contains the
+\emph{full} runaway-grid density, regardless of the resolved RP threshold.
+Both primary inventories use the same previous integration step; the
+target density $n_{\rm tot}$ remains implicit. In the first external
+closure the entire $n_{\rm ext}$ belongs to the positive pole, independent
+of the electric field. Full M\o ller and Chiu--Harvey evaluate their
+resolved contribution with finite-energy kernels. RP instead adds
+$n_{\rm p}^\pm$ to the corresponding poles of the common spectrum.
+
+The integral of this spectrum over the hot grid, the runaway grid, and
+above the outermost face is partitioned between the kinetic and fluid
+equations. Since $n_{\rm re}$ already includes $f_{\rm re}$, its birth
+term contains the latter two regions. The particle balance contains all
+three. This is a gain-only closure: off-grid slowing down and inward
+boundary flux require a separate model and are not implied by it.
 
 \section{Reduced kinetic equation in strong-pitch-angle scattering limit}
 We proceed to solve the equation perturbatively in the limit of strong pitch angle scattering. We order $\nu_D \sim \delta^0$, $E \sim \delta$ and $\partial/\partial t \sim \nu_s \sim A \sim D \sim S \sim \delta^2$. In that case, writing $f=f_0+\delta f_1+\delta^2 f_2 + ...$, we obtain the system of equations

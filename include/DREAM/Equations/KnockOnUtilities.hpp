@@ -23,6 +23,13 @@
 #include "FVM/Grid/RadialGrid.hpp"
 
 namespace DREAM::KnockOnUtilities {
+class FieldDistribution;
+
+// Optional signed first moments for primary-pitch reconstruction.
+// The arrays use the same row order and normalization as the mass column.
+struct PitchSlopes {
+    std::vector<real_t> left, right;
+};
 
 // ============================================================================
 // Low-level analytic building blocks (no grid dependence)
@@ -157,6 +164,15 @@ void BuildPrimaryPoleFractions(const FVM::Grid *grid, std::vector<real_t> &posit
 void SetFieldAlignedDeltaColumnOnGrid(
     len_t ir, real_t xi_star, real_t primaryPole, const FVM::Grid *grid_knockon, real_t *deltaCol,
     Quadrature::OrbitGeometry &geometry, const Quadrature::GaussLegendreRule &poloidalRule
+);
+
+/** Integrate a primary pitch cell over the magnetic-field distribution.
+ * A null primary grid selects the field-aligned reduction (l=0: +1, l=1: -1).
+ * Returns the pre-normalization column integral relative to its native measure. */
+real_t SetFieldDistributionColumn(
+    len_t ir, real_t chi, len_t l, const FVM::Grid *target, const FVM::Grid *primary,
+    const FieldDistribution &, const Quadrature::GaussLegendreRule &fieldRule,
+    const Quadrature::GaussLegendreRule &pitchRule, real_t *column, PitchSlopes *slopes = nullptr
 );
 
 // Set a single momentum matrix element S_{ik} on a DREAM grid.
